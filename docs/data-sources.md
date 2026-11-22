@@ -68,7 +68,7 @@ Identical purchases do happen: two `-38.00` transit tickets on the same day, tol
 `Started Date` time.
 
 No owner, account number or IBAN appears anywhere in the file: which person/account it belongs to must come
-from ingest configuration (e.g. `penniless ingest --account revolut-<person> file.csv`).
+from ingest configuration (e.g. `ingest --account revolut-<person> file.csv`).
 
 Example (made up):
 ```csv

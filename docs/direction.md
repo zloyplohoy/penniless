@@ -1,4 +1,4 @@
-# Penniless — Direction
+# Direction
 
 > **This is direction, not a plan.** It says roughly where the project is heading and what it's meant to teach.
 > Much of it has not been thought through. Nothing here is binding: confirmed decisions live in
