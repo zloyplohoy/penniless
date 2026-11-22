@@ -32,10 +32,15 @@ Architectural decisions for Penniless that the owner has **confirmed**. Anything
   deduplicated transactions that services work with. **gold** = plain SQL views over silver, added when a
   screen needs one; no materialized gold tables unless a view gets slow or a frozen snapshot is needed.
 
-### D6 — Ingestion is idempotent  (2026-11-22)
-- **Why:** re-uploading a statement must be safe; duplicates silently corrupt totals.
-- **Means:** ingesting the same file again inserts no new transactions; ingestion reports inserted/skipped
-  counts. *How* a transaction is identified stays Open.
+### D7 — Reloading reconciles, not only skips  (2026-11-22)
+- **Why:** exports overlap and change over time: pending rows complete, Revolut rewrites merchant names,
+  and SEB adds purchases late as they post (see [data-sources.md](data-sources.md)). A reload that only
+  skips rows it has seen keeps stale data and can create duplicates.
+- **Means:** any file can be reloaded at any time and ends in the same correct state. Rows are identified
+  only by fields that stay the same across exports of that source (see `data-sources.md`). Changed rows are
+  updated rather than skipped, and ingestion reports inserted/updated/skipped counts. Rows from an earlier
+  export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
+  identified stays Open. *Supersedes D6.*
 
 ## Leaning
 
@@ -59,5 +64,10 @@ Architectural decisions for Penniless that the owner has **confirmed**. Anything
 
 ## Superseded
 
-_None yet._ When a decided entry changes, the new entry gets a new number and the old one moves here with
-a pointer to its replacement.
+When a decided entry changes, the new entry gets a new number and the old one moves here with a pointer to
+its replacement.
+
+### D6 — Ingestion is idempotent  (2026-11-22) → superseded by D7
+- **Why:** re-uploading a statement must be safe; duplicates silently corrupt totals.
+- **Means:** ingesting the same file again inserts no new transactions; ingestion reports inserted/skipped
+  counts. *How* a transaction is identified stays Open.

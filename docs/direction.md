@@ -27,6 +27,14 @@ arrive when real code needs it, with the reasoning understood.
 - Transaction list with recategorizing.
 - Monthly spend, category breakdown, trends.
 - Simple planning: projections, "can I afford X".
+- **Data freshness (after the MVP)** — exports can be incomplete near their export date (see
+  [data-sources.md](data-sources.md)):
+  - A file that contains pending transactions (Revolut `PENDING`) marks its period as provisional, with a
+    suggestion to reload it later.
+  - SEB data is not trusted by default for the last ~7 days before its export time, since reserved
+    purchases are left out of the export until they post. Those days count as provisional too.
+  - Every source is idempotently reloadable: reloading any file, old or new, yields the right final state
+    (no duplicates, pending rows replaced by their completed version, late-posted rows added).
 
 ## Concepts worth learning along the way
 
