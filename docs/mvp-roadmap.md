@@ -1,6 +1,6 @@
 # MVP roadmap — design (2026-11-22)
 
-A list of concepts, one per step, that takes Penniless from hello-world to an MVP. Each step is one concept
+A list of concepts, one per step, that takes the app from hello-world to an MVP. Each step is one concept
 and ends in something verifiable. The owner turns each step into a build plan with their own learning skill,
 so this document contains no tasks.
 
@@ -63,15 +63,15 @@ by the owner.
 7. Parser port + Revolut parser adapter (decides pandas vs Polars vs stdlib). **Check:** a test on a
    synthetic fixture returns N transactions.
 8. Ingest service with its dependencies passed in. **Check:** a test with fakes passes.
-9. Composition root + CLI entry point. **Check:** `penniless ingest revolut.csv` prints a count and a total.
+9. Composition root + CLI entry point. **Check:** `ingest revolut.csv` prints a count and a total.
 
 ### 2. Real storage
 10. Add DuckDB and pick a schema-creation approach (decides schema creation and migrations). **Check:** a
     database file appears in `data/`.
 11. DuckDB repository adapter + contract tests run against both adapters. **Check:** both pass.
-12. Swap the adapter in the composition root only. **Check:** data survives between runs; `penniless list`
+12. Swap the adapter in the composition root only. **Check:** data survives between runs; `list`
     shows it.
-13. First gold view (monthly in/out per account) behind a read port. **Check:** `penniless report monthly`
+13. First gold view (monthly in/out per account) behind a read port. **Check:** `report monthly`
     prints a table.
 
 ### 3. Bronze and idempotency
@@ -100,12 +100,12 @@ by the owner.
     gets flagged.
 
 ### 6. Categorization
-27. Merchant key normalization. **Check:** variants map to one key; `penniless merchants` lists keys with
+27. Merchant key normalization. **Check:** variants map to one key; `merchants` lists keys with
     counts.
 28. Category + mapping storage behind a port (YAML vs table gets decided here). **Check:** a mapping can be
     added from the CLI.
 29. Categorizer port + rules adapter. **Check:** unit tests pass.
-30. Re-categorize without re-ingesting. **Check:** after a rule is added, `penniless recategorize` changes
+30. Re-categorize without re-ingesting. **Check:** after a rule is added, `recategorize` changes
     the results.
 31. Gold: spend per category per month, excluding transfers. **Check:** the table prints.
 32. Gold: uncategorized merchants ranked by spend. **Check:** the table prints.

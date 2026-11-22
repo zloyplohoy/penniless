@@ -1,14 +1,9 @@
 # Architecture
 
-Architectural decisions for Penniless that the owner has **confirmed**. Anything not listed under
-*Decided* is not a rule. Goals and ideas live in [direction.md](direction.md); how entries get added is in
-`CLAUDE.md` ("Recording decisions").
+Architectural decisions that the owner has **confirmed**. Anything not listed under
+*Decided* is not a rule. Goals and ideas live in [direction.md](direction.md).
 
 ## Decided
-
-### D1 — Python 3.14, uv, Ruff, ty  (2026-11-22)
-- **Why:** modern Python; one fast Astral toolchain for env, deps, lint, format and type checking.
-- **Means:** `requires-python >= 3.14`; add deps with `uv add`; lint/format with Ruff; type-check with ty.
 
 ### D2 — DuckDB for storage  (2026-11-22)
 - **Why:** embedded, zero-ops, built for analytical queries over a local file.
@@ -40,7 +35,7 @@ Architectural decisions for Penniless that the owner has **confirmed**. Anything
   only by fields that stay the same across exports of that source (see `data-sources.md`). Changed rows are
   updated rather than skipped, and ingestion reports inserted/updated/skipped counts. Rows from an earlier
   export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
-  identified stays Open. *Supersedes D6.*
+  identified stays Open.
 
 ## Leaning
 
@@ -61,13 +56,3 @@ Architectural decisions for Penniless that the owner has **confirmed**. Anything
 - PDF and OFX parsing approach.
 - Charts library.
 - Test layout and tooling.
-
-## Superseded
-
-When a decided entry changes, the new entry gets a new number and the old one moves here with a pointer to
-its replacement.
-
-### D6 — Ingestion is idempotent  (2026-11-22) → superseded by D7
-- **Why:** re-uploading a statement must be safe; duplicates silently corrupt totals.
-- **Means:** ingesting the same file again inserts no new transactions; ingestion reports inserted/skipped
-  counts. *How* a transaction is identified stays Open.
