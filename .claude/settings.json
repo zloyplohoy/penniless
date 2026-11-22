@@ -1,0 +1,21 @@
+{
+  "extraKnownMarketplaces": {
+    "astral-sh": {
+      "source": {
+        "source": "github",
+        "repo": "astral-sh/agent-plugins"
+      }
+    },
+    "zloyplohoy": {
+      "source": {
+        "source": "github",
+        "repo": "zloyplohoy/claude-plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "astral@astral-sh": true,
+    "superpowers@anthropic-plugin-directory": true,
+    "learn-by-building@zloyplohoy": true
+  }
+}

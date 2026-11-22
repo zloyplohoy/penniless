@@ -1,0 +1,125 @@
+# MVP roadmap — design (2026-11-22)
+
+A list of concepts, one per step, that takes Penniless from hello-world to an MVP. Each step is one concept
+and ends in something verifiable. The owner turns each step into a build plan with their own learning skill,
+so this document contains no tasks.
+
+## Intent
+
+- **Why:** learn architecture by doing. Each step must give a visible "it works"
+  moment.
+- **MVP:** load transaction files from **Revolut** and **SEB**, store them in bronze, convert them to silver
+  (deduplicated, idempotent), recognize **transfers between own accounts** (neither income nor expense),
+  **categorize** them with custom categories mapped from merchant identifiers, and produce a few **gold
+  views**.
+
+## Goals, non-goals, anti-goals
+
+- **Goals:** two parsers behind one port; idempotent ingestion; transfer matching; a modular categorizer
+  (rules first, swappable later); gold SQL views shown through a CLI.
+- **Non-goals:** a web UI (it comes after the MVP and is optional); PDF/OFX/receipts; planning and
+  projections; ML/LLM categorization.
+- **Anti-goals:** real statements committed to git; scaffolding ahead of need; making undecided
+  architecture choices silently.
+
+## Constraints
+
+All confirmed architecture decisions apply, whatever they are when a step is built. Undecided items get
+decided at the step that first needs them; each decision is drafted as an architecture entry and confirmed
+by the owner.
+
+## Approaches considered
+
+- **A. Inside out, one layer at a time:** each concept is learned on its own, but nothing runs end to end
+  until late, and the model gets designed before the real files have been seen.
+- **B. Walking skeleton, then widen (chosen):** one Revolut file goes end to end early; each later step adds
+  one concept to something that already runs. This fits "grow on demand" and gives a verifiable result at
+  every step. Cost: early code gets reshaped as it widens.
+- **C. Data first:** raw SQL over the files before any architecture. Good for learning the data, but it
+  delays the architecture learning. Its useful part is kept as step 0.
+
+## Background for the transfer and categorization steps
+
+- **Transfers:** the common practice is pair matching (opposite amounts, different own accounts, small date
+  window; as in Actual Budget, Firefly III, YNAB), with description rules as a fallback. Full double-entry
+  (Beancount, GnuCash) is too heavy for this MVP. Matching runs across accounts, after both files are in
+  silver.
+- **Categorization:** rules (merchant key → category) first. A later adapter could learn from the owner's own
+  categorized history (the approach of Beancount's `smart_importer`), or use a local LLM. A hosted LLM
+  works against local-first.
+
+## Steps (each ends with its check)
+
+### 0. Look at the data
+1. Create `data/` and gitignore it. **Check:** `git status` doesn't show a statement placed there.
+2. Inspect a real Revolut export and a real SEB export (columns, date format, sign convention, currency,
+   CSV or Excel). **Check:** a short note of each file's columns.
+
+### 1. Walking skeleton (Revolut, in memory)
+3. Test tooling: pytest (decides test layout). **Check:** `uv run pytest` passes one trivial test.
+4. Domain model: `Transaction` value object, Decimal for money. **Check:** a test builds one.
+5. First Protocol: `TransactionRepository` in `ports.py`. **Check:** ty passes.
+6. In-memory adapter. **Check:** an add/list round-trip test passes.
+7. Parser port + Revolut parser adapter (decides pandas vs Polars vs stdlib). **Check:** a test on a
+   synthetic fixture returns N transactions.
+8. Ingest service with its dependencies passed in. **Check:** a test with fakes passes.
+9. Composition root + CLI entry point. **Check:** `penniless ingest revolut.csv` prints a count and a total.
+
+### 2. Real storage
+10. Add DuckDB and pick a schema-creation approach (decides schema creation and migrations). **Check:** a
+    database file appears in `data/`.
+11. DuckDB repository adapter + contract tests run against both adapters. **Check:** both pass.
+12. Swap the adapter in the composition root only. **Check:** data survives between runs; `penniless list`
+    shows it.
+13. First gold view (monthly in/out per account) behind a read port. **Check:** `penniless report monthly`
+    prints a table.
+
+### 3. Bronze and idempotency
+14. Source file registry (hash, name, when it was loaded). **Check:** one row per ingested file.
+15. Raw bronze rows linked to their source file. **Check:** raw row count equals the file's line count.
+16. Bronze → silver as a separate step you can re-run. **Check:** wipe silver, rebuild, same counts.
+17. Decide how dedup identifies a transaction (drafted as an architecture entry). **Check:**
+    the decision is written down.
+18. Idempotent ingest. **Check:** the same file twice reports `inserted 0 / skipped N`; an export with
+    overlapping dates inserts only the new rows.
+
+### 4. Second bank
+19. SEB parser adapter. **Check:** a fixture test passes.
+20. Choose the parser for a file + identify its account. **Check:** after ingesting both files, the report
+    shows two accounts.
+21. Modularity check. **Check:** the diff for SEB touches no core files.
+
+### 5. Transfers
+22. Transaction kind (income / expense / transfer). **Check:** the report splits totals by kind.
+23. Decide the matching rule (date window, amount tolerance, currency conversion). **Check:** the decision
+    is written down.
+24. Transfer-matching service as a pure function. **Check:** unit tests pass on hand-made pairs.
+25. Store transfer links and run matching after each ingest. **Check:** a real SEB→Revolut top-up shows as a
+    transfer; monthly income/expense drops by that amount.
+26. Description-rule fallback for transfers where only one side is loaded. **Check:** an unmatched top-up
+    gets flagged.
+
+### 6. Categorization
+27. Merchant key normalization. **Check:** variants map to one key; `penniless merchants` lists keys with
+    counts.
+28. Category + mapping storage behind a port (YAML vs table gets decided here). **Check:** a mapping can be
+    added from the CLI.
+29. Categorizer port + rules adapter. **Check:** unit tests pass.
+30. Re-categorize without re-ingesting. **Check:** after a rule is added, `penniless recategorize` changes
+    the results.
+31. Gold: spend per category per month, excluding transfers. **Check:** the table prints.
+32. Gold: uncategorized merchants ranked by spend. **Check:** the table prints.
+
+### After the MVP (optional)
+FastAPI with an upload page and a table page over the same services.
+
+## Calls made by Claude (owner may override)
+
+- Test fixtures are synthetic; real statements never get committed.
+- The UI is left out of the MVP; a CLI is the first adapter that drives the app.
+- Each "decide" step produces a draft architecture entry for the owner to confirm.
+- Category and mapping storage leans toward a DuckDB table, to be decided at step 28.
+
+## Left to the builder
+
+The shape of each step: names, file layout within the "grow on demand" rule, and test details.
