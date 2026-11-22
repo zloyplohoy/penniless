@@ -37,6 +37,15 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
   identified stays Open.
 
+### D8 — One money convention in the core  (2026-11-22)
+- **Why:** every source has its own sign rule, date meanings and number format. Comparing across sources
+  (totals, transfers between own accounts) only works if the core sees a single convention.
+- **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
+  fees included, exact decimal (never a float). A transaction's date is when it was made, not when the bank
+  posted it. All amounts are in one home currency (SEK); input in any other currency is rejected until
+  multi-currency support is decided. Adapters translate each source into this convention; the core never
+  sees source-specific rules.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
