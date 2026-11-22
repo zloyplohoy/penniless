@@ -34,22 +34,20 @@ This plan covers **MVP step 4** in [mvp-roadmap.md](../mvp-roadmap.md): *Domain 
 
 ## Decisions & assumptions
 
-Agreed in discussion (2026-11-22):
-
-- **Stdlib frozen dataclass, not Pydantic or NamedTuple.** The core has no dependencies. You write the validation yourself, which teaches more. Parsing libraries, if any, belong in adapters.
+- **Stdlib frozen dataclass.** The core has no dependencies, and you write the validation yourself. Parsing libraries, if any, belong in adapters.
 - **Fields:** `account: str`, `started_on: date`, `description: str`, `amount: Decimal`.
-- **`account` comes from ingest config, never from the file**, and is per account, not per card. SEB credit `Inbetalning` rows have no card, so `seb-credit-1111` would not work. Example IDs: `revolut-a`, `seb-debit`, `seb-credit`. Who a card belongs to stays an open question (`data-sources.md`).
-- **`started_on` = when the transaction started**, not when the bank posted it. Mapping: Revolut `Started Date` (date part), SEB credit `Datum` (not `Bokfört`), SEB debit `Value date` (not `Booking date`). Chosen over `transaction_date` (standard but repetitive), `initiated_on` (implies the owner acted, which is wrong for incoming money), `registered_on` (reads as posting) and `start_date` (collides with date-range filters). It pairs naturally with a later `completed_on`.
+- **`account` comes from ingest config, never from the file**, and identifies an account (a credit account with several cards is one account). Example IDs: `revolut-a`, `seb-debit`, `seb-credit`. Who a card belongs to stays an open question (`data-sources.md`).
+- **`started_on` = when the transaction started**, not when the bank posted it. Mapping: Revolut `Started Date` (date part), SEB credit `Datum`, SEB debit `Value date`.
 - **`amount` = change to this account's balance, from the owner's point of view; negative = money out.** Adapters flip SEB credit's sign, so a purchase is negative and a payment or refund is positive.
 - **Fees are folded into `amount`.** Revolut `-153.21` with fee `1.53` becomes `-154.74`. The fee is an unavoidable part of the cost. The raw `Fee` will be kept in bronze (step 15).
-- **All amounts are SEK; no `currency` field and no `Money` type.** Every account the owner has is in SEK. A foreign purchase still lands as SEK (SEB's `Utl. belopp` is extra information and stays in bronze), and a Revolut export is in the account's currency. A currency field would always read `"SEK"`, and a `Money` type would guard against a mix that can't happen, which is scaffolding ahead of need (D4). Instead, **adapters reject any row whose currency isn't SEK** (Revolut's `Currency` column at step 7; SEB credit's `Belopp` is always SEK, and its `Valuta` only describes the purchase, so nothing to check there). If a non-SEK account ever appears (e.g. a Revolut EUR pocket), that error is the moment to introduce `Money(amount, currency)`.
-- **Only settled transactions; pending is deferred to step 18.** The Revolut parser (step 7) drops `PENDING` and `REVERTED` rows. At step 18, when D7 reconciliation exists, add `pending: bool` and let "changed rows are updated" turn a pending row into a completed one. Before that, check whether foreign-currency pending rows change their amount (open question in `data-sources.md`).
-- **No `kind` / transfer flag on `Transaction`.** The sign can't tell the kind (a refund is positive but not income; a card-bill payment is positive on the credit account but is a transfer). Being a transfer only shows when two accounts are compared. Derived at steps 22–25, never parsed.
+- **All amounts are SEK.** Every account is in SEK; a foreign purchase lands as SEK, and SEB's `Utl. belopp` (foreign amount) stays in bronze. Adapters reject any row whose account currency isn't SEK (Revolut's `Currency` column at step 7; SEB credit's `Belopp` is always SEK).
+- **Only settled transactions.** The Revolut parser (step 7) drops `PENDING` and `REVERTED` rows. Step 18, once D7 reconciliation exists, adds pending rows: a pending row is updated when its completed version arrives. Before that, check whether foreign-currency pending rows change their amount (open question in `data-sources.md`).
+- **Transaction kind is derived, never parsed.** The sign can't tell the kind (a refund is positive but not income; a card-bill payment is positive on the credit account but is a transfer), and being a transfer only shows when two accounts are compared. Steps 22–25 derive it.
 - **Value equality, and "equal ≠ same transaction".** Two identical `-38.00` tickets on one day are equal objects. Identity is the Open dedup question (step 17). Until then, never put `Transaction`s in a `set` or use them as dict keys.
-- **No quantizing.** `Decimal("-849.000") == Decimal("-849.00")` and the two hash the same. Rounding floats is the adapter's job.
-- **Architecture:** the sign/fee/date/currency rule is decided as **D8 — One money convention in the core** in `architecture.md`. This plan applies it to the concrete fields above.
+- **Amounts keep their source scale.** `Decimal("-849.000") == Decimal("-849.00")` and the two hash the same. Rounding floats is the adapter's job.
+- **Architecture:** the sign/fee/date/currency rule is **D8 — One money convention in the core** in `architecture.md`. This plan applies it to the concrete fields above.
 - **Assumed:** you know pytest basics (`assert`, `pytest.raises`, `parametrize`) and type hints. Dataclasses get a short refresher, mostly on `slots` and `__post_init__`.
-- **Out of scope:** pending rows (step 18), `kind` (step 22), merchant key (step 27), a transaction ID / dedup identity (step 17), person attribution, multiple currencies / a `Money` value object, property-based tests.
+- **Out of scope:** pending rows (step 18), `kind` (step 22), merchant key (step 27), a transaction ID / dedup identity (step 17), person attribution, multiple currencies, property-based tests.
 
 ## Before you start
 
@@ -464,9 +462,8 @@ You can explain the difference between a value object and an entity, why equal t
 - **Step 5** (`TransactionRepository` port) stores and returns `Transaction`s. Remember: a list, not a set.
 - **Step 7** (Revolut parser) is where the convention gets applied: fee folded in, `PENDING`/`REVERTED` dropped, non-SEK rows rejected, `Started Date` → `started_on`, strings → `Decimal`. Its fixture tests should reproduce the S2 table values.
 - **Step 17** answers the identity question that S1 left open.
-- **Step 18** adds `pending: bool` (deferred here).
+- **Step 18** adds pending rows.
 - **Steps 22–25** derive kind and transfers from the convention S2 pinned.
-- **A non-SEK account**, if one ever appears, is the trigger for a `Money(amount, currency)` value object. Until then, the adapters' SEK check is the guard.
 
 ## Pitfalls
 
