@@ -18,7 +18,9 @@ categorize, show trends and simple planning), built solo to learn architecture b
 - Hexagonal: core (domain + services) depends only on `typing.Protocol` interfaces; core never imports
   adapters or UI; one composition root is the only place that builds concrete adapters.
 - Medallion layout: bronze (raw parsed rows + source files) → silver (clean transactions) → gold as SQL views.
-- Ingestion is idempotent: re-ingesting the same file inserts nothing; report inserted/skipped counts.
+- Reloading reconciles (D7): any file can be reloaded and ends in the same correct state; changed rows
+  (pending → completed, renamed merchants) are updated, never duplicated or deleted; report
+  inserted/updated/skipped counts. Identity uses only fields stable across exports (`docs/data-sources.md`).
 - UI is **not decided** (leaning FastAPI + HTMX). How a transaction is identified for dedup, and the other items under Open, aren't decided either.
 
 ## Working rules
