@@ -11,6 +11,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
   fundamental decisions.
 - `docs/direction.md`: goals and ideas. **Direction, not a plan.** Don't treat its order or concepts as requirements.
 - `docs/mvp-roadmap.md`: the agreed MVP as ordered concept steps, each with a check. The owner builds them one at a time.
+- `docs/glossary.md`: one word per meaning. Use these terms in code, docstrings and docs, and avoid the listed synonyms.
 
 ## Working rules
 
