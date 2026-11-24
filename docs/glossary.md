@@ -1,0 +1,54 @@
+# Glossary
+
+One word per meaning. Use these terms in code, docstrings and docs, and do not use the "Avoid" words for
+the same idea. Terms are taken from `docs/architecture.md` (D8) and `docs/data-sources.md`. Where a term
+depends on something still Open, it is marked **(provisional)**.
+
+## Core terms
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **account** | A place that holds money or debt and has its own balance: a bank account or a card. A transaction belongs to exactly one account. | wallet, card (for the account), source |
+| **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment |
+| **amount** | The change to the balance of the account the transaction belongs to. Negative = money out, positive = money in. Fees are included. Exact decimal, never a float. Always in SEK. | value, sum, total (a total is a sum of amounts) |
+| **balance** | The money on an account after a transaction, as the bank reports it. Not part of `Transaction` today. | saldo, running total |
+| **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
+| **posted on** | The date the bank booked the transaction. It can be later than the started-on date. Not part of the core convention. | booking date (use only for the SEB debit column name), settled |
+| **description** | The text the source gives for the counterparty or purpose. Sources spell it differently, and Revolut changes it later. | name, merchant (a merchant is the real-world shop), text, memo |
+| **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
+
+## Ingestion terms
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **source** | A kind of file or system that data comes from, such as the Revolut CSV or the SEB debit CSV. | provider, bank (a bank can offer several sources) |
+| **export** | One file taken from a source at one time. Exports of the same source can overlap. | statement, dump, download |
+| **row** | One line in an export, in the source's own format and sign rule. | transaction (until the adapter has converted it) |
+| **adapter** | Code that reads one source and turns each row into a transaction in the core convention. The core never sees source rules. | parser, importer, converter |
+| **ingestion** | Reading exports, converting rows to transactions, and storing them. It reports inserted, updated and skipped counts. | import, load, sync |
+| **deduplication** | Recognising that a transaction from a new export is already stored, so it is updated or skipped, not added twice. **(provisional: how a transaction is identified is Open.)** | merge, dedupe (in prose), filtering |
+| **pending** | A transaction the bank has not finished yet (Revolut `PENDING`). It can change before it completes. | reserved (SEB reserved purchases are not exported at all), provisional |
+| **completed** | A transaction the bank has finished. Its fields are final. | settled, posted (posted is a date, not a state) |
+
+## Source column names
+
+These names exist only inside adapters. They are listed so nobody mistakes them for core terms.
+
+| Source | Column | Core term |
+|---|---|---|
+| Revolut | `Started Date` | started on |
+| Revolut | `Completed Date` | posted on (only when completed) |
+| Revolut | `Amount`, `Fee` | amount (the adapter must apply the fee; see D8) |
+| SEB debit | `Booking date` | posted on |
+| SEB debit | `Value date` | none (not used by the core) |
+| SEB credit | `Datum` | started on |
+| SEB credit | `Bokfört` | posted on |
+| SEB credit | `Belopp` | amount, with the sign flipped (SEB credit: positive = purchase) |
+
+## Open terms
+
+These terms are not defined because the matching decision is not made yet:
+
+- **transfer**: money moved between two own accounts. It must not count as income or expense. The matching
+  rule is Open.
+- **category**: a label for a transaction, such as groceries or rent. Not designed yet.
