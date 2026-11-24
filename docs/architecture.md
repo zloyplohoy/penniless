@@ -46,6 +46,27 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   multi-currency support is decided. Adapters translate each source into this convention; the core never
   sees source-specific rules.
 
+### D9 — Error message pattern for invalid values  (2026-11-24)
+- **Why:** parser authors read these messages, and tests match on them. A consistent shape makes a bad
+  row traceable to its field without a debugger.
+- **Means:** a message names the field first, then states the rule as a requirement, then shows what was
+  received. Exceptions follow the stdlib: `TypeError` for a wrong kind of value (shows the received type's
+  `__name__`, not the value), `ValueError` for the right kind with bad content (shows the value with `!r`).
+  Missing, empty and wrong values get separate messages, because they point to different bugs.
+  ```python
+  # wrong kind -> TypeError, show the received type's name
+  if type(self.started_on) is not date:
+      raise TypeError(f"started_on must be a date, got {type(self.started_on).__name__}")
+  # right kind, bad content -> ValueError, show the value with !r
+  if not self.amount.is_finite():
+      raise ValueError(f"amount must be finite, got {self.amount!r}")
+  if not self.account.strip():
+      raise ValueError(f"account must not be blank, got {self.account!r}")
+  # missing and empty are separate messages
+  if value is None:
+      raise ValueError("account must not be None")
+  ```
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
