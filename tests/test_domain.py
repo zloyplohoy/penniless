@@ -1,0 +1,51 @@
+"""Tests for the Transaction type."""
+
+from dataclasses import replace
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from penniless.domain import Transaction
+
+
+def make_transaction() -> Transaction:
+    """Build one valid transaction. Tests change single fields."""
+    return Transaction(
+        account="account-a",
+        started_on=date(2026, 10, 1),
+        description="Transit",
+        amount=Decimal("-38.00"),
+    )
+
+
+# Rules that the constructor enforces
+
+
+def test_rejects_datetime_as_started_on():
+    """A datetime is a kind of date, but the constructor raises TypeError."""
+    with pytest.raises(TypeError, match="started_on"):
+        replace(make_transaction(), started_on=datetime(2026, 10, 1, 18, 48, 18))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("amount", Decimal("NaN"), id="nan"),
+        pytest.param("amount", Decimal("Infinity"), id="infinity"),
+        pytest.param("account", "", id="empty-account"),
+        pytest.param("account", "   ", id="blank-account"),
+    ],
+)
+def test_rejects_bad_values(field: str, value: object):
+    """A value of the correct type with bad content raises ValueError. The message names the field."""
+    with pytest.raises(ValueError, match=field):
+        replace(make_transaction(), **{field: value})
+
+
+def test_allows_zero_amount_and_empty_description():
+    """A zero amount and an empty description are valid."""
+    t = replace(make_transaction(), amount=Decimal(0), description="")
+
+    assert t.amount == Decimal(0)
+    assert t.description == ""

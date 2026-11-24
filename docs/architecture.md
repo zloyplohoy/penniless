@@ -37,6 +37,36 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
   identified stays Open.
 
+### D8 — One money convention in the core  (2026-11-22)
+- **Why:** every source has its own sign rule, date meanings and number format. Comparing across sources
+  (totals, transfers between own accounts) only works if the core sees a single convention.
+- **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
+  fees included, exact decimal (never a float). A transaction's date is when it was made, not when the bank
+  posted it. All amounts are in one home currency (SEK); input in any other currency is rejected until
+  multi-currency support is decided. Adapters translate each source into this convention; the core never
+  sees source-specific rules.
+
+### D9 — Error message pattern for invalid values  (2026-11-24)
+- **Why:** parser authors read these messages, and tests match on them. A consistent shape makes a bad
+  row traceable to its field without a debugger.
+- **Means:** a message names the field first, then states the rule as a requirement, then shows what was
+  received. Exceptions follow the stdlib: `TypeError` for a wrong kind of value (shows the received type's
+  `__name__`, not the value), `ValueError` for the right kind with bad content (shows the value with `!r`).
+  Missing, empty and wrong values get separate messages, because they point to different bugs.
+  ```python
+  # wrong kind -> TypeError, show the received type's name
+  if type(self.started_on) is not date:
+      raise TypeError(f"started_on must be a date, got {type(self.started_on).__name__}")
+  # right kind, bad content -> ValueError, show the value with !r
+  if not self.amount.is_finite():
+      raise ValueError(f"amount must be finite, got {self.amount!r}")
+  if not self.account.strip():
+      raise ValueError(f"account must not be blank, got {self.account!r}")
+  # missing and empty are separate messages
+  if value is None:
+      raise ValueError("account must not be None")
+  ```
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
