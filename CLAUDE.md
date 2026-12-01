@@ -18,6 +18,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
 - If a change would contradict a decided entry in `docs/architecture.md`, raise it instead of proceeding.
 - Write comments, docstrings and docs in ASD-STE100 Simplified Technical English.
 - Favor small, testable increments, and explain the architectural reasoning when introducing a new layer or concept. The user is learning.
+- After each code change, run `just check` and `just test`. Both must pass before you say that the work is complete.
 
 ## Recording decisions
 

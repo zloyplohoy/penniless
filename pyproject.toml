@@ -18,6 +18,9 @@ dev = [
     "ty>=0.0.107",
 ]
 
+[tool.uv]
+preview-features = ["check-command"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
