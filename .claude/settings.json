@@ -1,4 +1,8 @@
 {
+  "enabledPlugins": {
+    "learn-by-building@zloyplohoy": true,
+    "ty-lsp-server@zloyplohoy": true
+  },
   "extraKnownMarketplaces": {
     "astral-sh": {
       "source": {
@@ -12,10 +16,5 @@
         "repo": "zloyplohoy/claude-plugins"
       }
     }
-  },
-  "enabledPlugins": {
-    "astral@astral-sh": true,
-    "superpowers@anthropic-plugin-directory": true,
-    "learn-by-building@zloyplohoy": true
   }
 }
