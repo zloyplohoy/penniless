@@ -26,7 +26,15 @@ testpaths = ["tests"]
 
 [tool.ruff.lint]
 extend-select = [
-    "D"
+    "ANN",
+    "B",
+    "D",
+    "DTZ",
+    "E",
+    "F",
+    "I",
+    "SIM",
+    "UP",
 ]
 
 [tool.ruff.lint.pydocstyle]
