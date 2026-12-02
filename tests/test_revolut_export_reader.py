@@ -28,6 +28,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 def row(
     *,
     started: str = "2026-10-01 18:48:18",
+    completed: str = "2026-10-02 13:50:16",
     description: str = "Pizza Place",
     amount: str = "-237.00",
     fee: str = "0.00",
@@ -40,10 +41,10 @@ def row(
     A completed row gets a completed date and a balance. Other rows get none,
     as in real exports.
     """
-    completed = state == "COMPLETED"
+    is_completed = state == "COMPLETED"
     if balance is None:
-        balance = "4685.33" if completed else ""
-    completed_date = "2026-10-02 13:50:16" if completed else ""
+        balance = "4685.33" if is_completed else ""
+    completed_date = completed if is_completed else ""
     return (
         f"Card Payment,Current,{started},{completed_date},{description},"
         f"{amount},{fee},{currency},{state},{balance}"
@@ -103,15 +104,47 @@ def test_amount_includes_fee(reader: ExportReader) -> None:
 
 
 def test_keeps_file_order(reader: ExportReader) -> None:
-    """Transactions come back in the order of the rows in the file."""
+    """Transactions come back in the order of the rows in the file.
+
+    Revolut orders completed rows by completion time, not by started time
+    (see docs/data-sources.md). Here the first row started later than the
+    second row but completed first. The adapter must not sort the rows by
+    started date, and the balance chain must follow the file order.
+    """
     export = export_of(
-        row(description="First", amount="-237.00", balance="4685.33"),
-        row(description="Second", amount="-38.00", balance="4647.33"),
+        row(
+            started="2026-10-12 08:02:11",
+            description="Started later",
+            amount="-38.00",
+            balance="4647.33",
+            completed="2026-10-12 08:02:11",
+        ),
+        row(
+            started="2026-10-11 15:15:58",
+            description="Started earlier",
+            amount="-153.21",
+            fee="1.53",
+            balance="4492.59",
+            completed="2026-10-14 11:06:23",
+        ),
     )
 
     result = reader.read(export, ACCOUNT)
 
-    assert [t.description for t in result] == ["First", "Second"]
+    assert result == (
+        Transaction(
+            account=ACCOUNT,
+            started_on=date(2026, 10, 12),
+            description="Started later",
+            amount=Decimal("-38.00"),
+        ),
+        Transaction(
+            account=ACCOUNT,
+            started_on=date(2026, 10, 11),
+            description="Started earlier",
+            amount=Decimal("-154.74"),
+        ),
+    )
 
 
 def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
