@@ -30,7 +30,7 @@ previous balance, the payment and the new period's transactions.
 |---|---|---|
 | Type | text | seen: `Card Payment`, `Deposit` (others exist: `Transfer`, `Exchange`, `Topup`, …— not yet seen) |
 | Product | text | seen: `Current` (savings pockets would show differently) |
-| Started Date | `YYYY-MM-DD HH:MM:SS` | when the payment happened; no time zone given |
+| Started Date | `YYYY-MM-DD HH:MM:SS` | when the payment happened; no time zone given, but the time is Swedish local time (`Europe/Stockholm`; checked 2026-12-02), so the date part is the Swedish date |
 | Completed Date | `YYYY-MM-DD HH:MM:SS` | **empty for `REVERTED` rows** |
 | Description | text | merchant name, cleaned (`Foodora`, `Coop`); top-ups read `Top-up by *NNNN` (last 4 of the funding card) |
 | Amount | decimal | **negative = money out** |
