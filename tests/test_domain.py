@@ -1,7 +1,7 @@
 """Tests for the Transaction type."""
 
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -22,10 +22,12 @@ def make_transaction() -> Transaction:
 # Rules that the constructor enforces
 
 
-def test_rejects_datetime_as_started_on():
+def test_rejects_datetime_as_started_on() -> None:
     """A datetime is a kind of date, but the constructor raises TypeError."""
     with pytest.raises(TypeError, match="started_on"):
-        replace(make_transaction(), started_on=datetime(2026, 10, 1, 18, 48, 18))
+        replace(
+            make_transaction(), started_on=datetime(2026, 10, 1, 18, 48, 18, tzinfo=UTC)
+        )
 
 
 @pytest.mark.parametrize(
@@ -37,13 +39,16 @@ def test_rejects_datetime_as_started_on():
         pytest.param("account", "   ", id="blank-account"),
     ],
 )
-def test_rejects_bad_values(field: str, value: object):
-    """A value of the correct type with bad content raises ValueError. The message names the field."""
+def test_rejects_bad_values(field: str, value: object) -> None:
+    """A value of the correct type with bad content raises ValueError.
+
+    The message names the field.
+    """
     with pytest.raises(ValueError, match=field):
         replace(make_transaction(), **{field: value})
 
 
-def test_allows_zero_amount_and_empty_description():
+def test_allows_zero_amount_and_empty_description() -> None:
     """A zero amount and an empty description are valid."""
     t = replace(make_transaction(), amount=Decimal(0), description="")
 
