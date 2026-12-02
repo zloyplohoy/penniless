@@ -81,7 +81,7 @@ class InvalidExportError(Exception):
     ``"<source>: <problem>"`` if the problem is not on one line.
 
     Attributes:
-        source: The name of the source, for example ``"Revolut export"``.
+        source: The name of the source, for example ``"Revolut CSV"``.
         problem: What is wrong, as a D9 message.
         line: The line in the export file where the problem is. The header is
             line 1. ``None`` if the problem is in the whole export, for
@@ -92,7 +92,7 @@ class InvalidExportError(Exception):
         """Make the error and its message.
 
         Args:
-            source: The name of the source, for example ``"Revolut export"``.
+            source: The name of the source, for example ``"Revolut CSV"``.
             problem: What is wrong, as a D9 message.
             line: The line in the export file where the problem is, or
                 ``None`` if the problem is in the whole export.

@@ -1,4 +1,4 @@
-"""An export reader for the account statement CSV from Revolut."""
+"""An export reader for the Revolut CSV."""
 
 import csv
 from collections.abc import Iterator, Sequence
@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from penniless.domain import Transaction
 from penniless.ports import InvalidExportError
 
-_SOURCE = "Revolut export"
+_SOURCE = "Revolut CSV"
 _REQUIRED_COLUMNS = (
     "Type",
     "Product",
@@ -30,7 +30,7 @@ _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class RevolutExportReader:
-    """Read a Revolut account statement CSV and give its transactions.
+    """Read an export of the Revolut CSV and give its transactions.
 
     This class implements the `ExportReader` port. It uses only completed
     rows. It skips reverted and pending rows, because they moved no money or

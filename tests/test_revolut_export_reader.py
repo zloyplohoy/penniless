@@ -64,7 +64,7 @@ def assert_line_error(
     The format of str(err) is tested once, in test_ports.py. These tests check
     only what the adapter decides, so a change to the format does not break them.
     """
-    assert err.source == "Revolut export"
+    assert err.source == "Revolut CSV"
     assert err.line == line
     assert err.problem.startswith(f"{field} ")
     assert rest in err.problem
