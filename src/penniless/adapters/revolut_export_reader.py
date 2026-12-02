@@ -117,7 +117,7 @@ def _transactions(
         yield Transaction(
             account=account,
             started_on=row.started_on(),
-            description=row.cell("Description"),
+            description=row.non_empty_cell("Description"),
             amount=amount,
         )
 

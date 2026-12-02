@@ -292,6 +292,7 @@ def test_rejects_bad_value(
         ("fee", "Fee"),
         ("started", "Started Date"),
         ("balance", "Balance"),
+        ("description", "Description"),
     ],
 )
 def test_rejects_empty_value(reader: ExportReader, field: str, column: str) -> None:
