@@ -43,6 +43,11 @@ Verified (Oct and Nov files): in file order, `Balance = previous Balance + Amoun
 `COMPLETED` row. That is a free integrity check for the parser. `REVERTED` rows must be dropped (or kept in
 bronze and filtered in silver).
 
+`REVERTED` is a state of the payment row, not a separate event: the row keeps its original negative
+`Amount`, and no row with the opposite amount cancels it. A retry is a new row: a payment reverted at 20:15
+was followed by a `COMPLETED` row with the same amount at 23:51, with a different description spelling
+(`Amazon` / `amazon.se`).
+
 **Pending rows** (seen in an export taken the same day as the purchases, 2026-11-22):
 - `State = PENDING`, `Completed Date` empty, `Balance` empty, but `Amount` and `Fee` filled.
 - They sit outside the balance chain (the check above skips them and still holds).
@@ -267,6 +272,10 @@ Superseded by the CSV export above; kept for reference.
   Not decided — candidate for an architecture entry when the model needs it.
 - Revolut pending rows in a **foreign currency**: do `Amount`/`Fee` change on completion? (SEK pending rows
   don't — verified. Re-export 2026-11-01..22 in a few days and compare the pending foreign purchase.)
+- Revolut: can a `PENDING` row become `REVERTED` in a later export? Not seen yet (no reverted row was caught
+  while still pending). If it can, a reload must update a stored pending row, not keep it.
+- Revolut refunds: how does a refund of a completed payment look (a separate positive row, and which
+  `Type`)? Only `Card Payment` and `Deposit` seen so far.
 - Do SEB **debit** texts change between exports? (SEB credit texts don't — verified over 2½ months.)
 - SEB debit: are card reservations (not yet booked) included in the CSV? Not checked yet.
 - Whether to try an open-banking API later instead of files (see conversation notes / roadmap).
