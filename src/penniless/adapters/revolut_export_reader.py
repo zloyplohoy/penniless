@@ -175,6 +175,10 @@ class _ExportRow:
     def started_on(self) -> date:
         cell_text = self.non_empty_cell("Started Date")
         try:
+            # The replace call does not convert the time. Revolut writes the
+            # time without a zone, and the time is already Swedish local time.
+            # The call states that zone, and it satisfies the ruff check
+            # DTZ007, which does not accept a datetime without a zone.
             started_at = datetime.strptime(cell_text, _STARTED_DATE_FORMAT).replace(
                 tzinfo=_TZINFO
             )
