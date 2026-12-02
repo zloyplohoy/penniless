@@ -246,6 +246,7 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
         reader.read(export, ACCOUNT)
 
     assert excinfo.value.line is None
+    assert "UTF-8" in excinfo.value.problem
 
 
 # Problems with one row: the message names the line and the field (D9)

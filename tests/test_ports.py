@@ -17,7 +17,7 @@ def test_message_names_source_and_line() -> None:
 
 def test_message_without_line_names_only_source() -> None:
     """A problem with the whole export has no line."""
-    err = InvalidExportError("Revolut CSV", "the export is not UTF-8")
+    err = InvalidExportError("Revolut CSV", "the export must be UTF-8")
 
-    assert str(err) == "Revolut CSV: the export is not UTF-8"
+    assert str(err) == "Revolut CSV: the export must be UTF-8"
     assert err.line is None
