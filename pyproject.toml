@@ -26,15 +26,15 @@ testpaths = ["tests"]
 
 [tool.ruff.lint]
 extend-select = [
-    "ANN", # flake8-annotations
-    "B", # flake8-bugbear
-    "D", # pydocstyle
-    "DTZ", # flake8-datetimez
-    "E", # pycodestyle
-    "F", # Pyflakes
-    "I", # isort
-    "SIM", # flake8-simplify
-    "UP", # pyupgrade
+    "ANN",
+    "B",
+    "D",
+    "DTZ",
+    "E",
+    "F",
+    "I",
+    "SIM",
+    "UP",
 ]
 
 [tool.ruff.lint.pydocstyle]
