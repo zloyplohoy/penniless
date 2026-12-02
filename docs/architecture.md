@@ -67,6 +67,13 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
       raise ValueError("account must not be None")
   ```
 
+### D10 — Ports raise only errors that the core defines  (2026-12-02)
+- **Why:** a caller must not depend on the exceptions of an adapter's libraries. When an adapter is
+  replaced, the errors that callers catch must stay the same.
+- **Means:** the core defines the error types that a port can raise, next to the port. An adapter
+  converts each expected failure into one of these types with `raise ... from err`. Driving adapters
+  catch only these types. Other exceptions are bugs and are not caught.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
@@ -80,7 +87,6 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 ## Open
 
 - How deduplication identifies a transaction: content hash vs natural key (account + date + amount + normalized description).
-- pandas vs Polars (or neither) for parsing and cleaning.
 - Categorizer approach: rules in code vs YAML vs something smarter later.
 - Schema creation and migrations.
 - PDF and OFX parsing approach.
