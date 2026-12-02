@@ -54,20 +54,28 @@ class RevolutExportReader:
             in the export. The amount of each transaction includes its fee.
 
         Raises:
-            InvalidExportError: If the export is not UTF-8, if a column is
-                missing from the header, or if a row is bad. A row is bad if
-                it has too few or too many cells, an unknown state, a
-                currency that is not SEK, a cell that is empty or not
-                valid, or a balance that does not agree with the balance
+            InvalidExportError: If the export is not UTF-8 or not valid CSV,
+                if a column is missing from the header, or if a row is bad.
+                A row is bad if it has too few or too many cells, an unknown
+                state, a currency that is not SEK, a cell that is empty or
+                not valid, or a balance that does not agree with the balance
                 before it.
         """
         export_text = TextIOWrapper(export, encoding="utf-8", newline="")
+        csv_reader = csv.DictReader(export_text)
         try:
-            csv_reader = csv.DictReader(export_text)
             _check_header(csv_reader.fieldnames)
             return tuple(_transactions(csv_reader, account))
         except UnicodeDecodeError as err:
             raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+        except csv.Error as err:
+            # line_num counts only the lines that the reader completed, so
+            # the line with the error is the next one.
+            raise InvalidExportError(
+                _SOURCE,
+                f"row must be valid CSV, got the error {str(err)!r}",
+                line=csv_reader.line_num + 1,
+            ) from err
         finally:
             export_text.detach()
 

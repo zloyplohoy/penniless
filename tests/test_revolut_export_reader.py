@@ -5,6 +5,7 @@ shows the rows as they look in the file. The header is line 1, and the first
 data row is line 2.
 """
 
+import csv
 import io
 from datetime import date
 from decimal import Decimal
@@ -288,6 +289,21 @@ def test_rejects_extra_field(reader: ExportReader) -> None:
         reader.read(export_of(row() + ",extra"), ACCOUNT)
 
     assert excinfo.value.line == 2
+
+
+def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
+    """The csv module raises csv.Error for a cell that is too long.
+
+    The adapter must change it to InvalidExportError (D10).
+    """
+    too_long = "x" * (csv.field_size_limit() + 1)
+    export = export_of(row(), row(description=too_long))
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        reader.read(export, ACCOUNT)
+
+    assert_line_error(excinfo.value, 3, "row", "field larger than field limit")
+    assert isinstance(excinfo.value.__cause__, csv.Error)
 
 
 def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
