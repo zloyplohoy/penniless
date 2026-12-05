@@ -136,7 +136,7 @@ def test_each_ingest_reports_only_its_own_count(
 def test_bad_export_error_reaches_the_caller_unchanged(
     service: IngestService, reader: StubExportReader
 ) -> None:
-    """The service does not catch, replace or wrap the error of the reader (D10)."""
+    """The service does not catch, replace or wrap the error of the reader."""
     error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
     reader.error = error
 
