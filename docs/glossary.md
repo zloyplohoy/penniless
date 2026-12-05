@@ -30,6 +30,12 @@ depends on something still Open, it is marked **(provisional)**.
 | **pending** | A transaction the bank has not finished yet (Revolut `PENDING`). It can change before it completes. | reserved (SEB reserved purchases are not exported at all), provisional |
 | **completed** | A transaction the bank has finished. Its fields are final. | settled, posted (posted is a date, not a state) |
 
+## Code structure terms
+
+| Term | Meaning | Avoid |
+|---|---|---|
+| **service** | Core code that does one task of the app, such as ingestion, from start to end. It calls ports and domain types only. It does not know the rules of a source and does not open files or databases. The composition root gives it its adapters. | use case, manager, handler, interactor |
+
 ## Source column names
 
 These names exist only inside adapters. They are listed so nobody mistakes them for core terms.
