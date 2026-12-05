@@ -1,6 +1,7 @@
 """The service that ingests one export."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import BinaryIO
 
 from penniless.ports import ExportReader, TransactionRepository
@@ -12,9 +13,12 @@ class IngestReport:
 
     Attributes:
         inserted: The number of transactions that the ingest stored.
+        total: The sum of the amounts of all transactions in the export. It
+            includes transactions that the ingest did not store.
     """
 
     inserted: int
+    total: Decimal
 
 
 class IngestService:
@@ -57,6 +61,7 @@ class IngestService:
                 change the error of the reader.
         """
         transactions = self._reader.read(export, account)
+        total = sum((t.amount for t in transactions), start=Decimal(0))
         for transaction in transactions:
             self._repository.add(transaction)
-        return IngestReport(inserted=len(transactions))
+        return IngestReport(inserted=len(transactions), total=total)
