@@ -72,7 +72,7 @@ class InvalidExportError(Exception):
     """Tell that an export is bad and where the problem is.
 
     The core defines this error, and an ``ExportReader`` raises only this
-    error for a bad export (D10). An adapter converts the errors of its
+    error for a bad export. An adapter converts the errors of its
     libraries to this error with ``raise ... from err``, so the original error
     stays available as ``__cause__``. Callers catch this error and not the
     errors of the libraries.
@@ -82,7 +82,8 @@ class InvalidExportError(Exception):
 
     Attributes:
         source: The name of the source, for example ``"Revolut CSV"``.
-        problem: What is wrong, as a D9 message.
+        problem: What is wrong, for example
+            ``"header must be present, got an empty file"``.
         line: The line in the export file where the problem is. The header is
             line 1. ``None`` if the problem is in the whole export, for
             example a wrong header or a wrong encoding.
@@ -93,7 +94,7 @@ class InvalidExportError(Exception):
 
         Args:
             source: The name of the source, for example ``"Revolut CSV"``.
-            problem: What is wrong, as a D9 message.
+            problem: What is wrong.
             line: The line in the export file where the problem is, or
                 ``None`` if the problem is in the whole export.
         """

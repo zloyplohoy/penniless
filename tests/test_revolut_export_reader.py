@@ -199,7 +199,7 @@ def test_rejects_unknown_state(reader: ExportReader) -> None:
 
 
 def test_rejects_other_currency(reader: ExportReader) -> None:
-    """The core accepts only SEK (D8)."""
+    """The core accepts only SEK."""
     with pytest.raises(InvalidExportError) as excinfo:
         reader.read(export_of(row(currency="EUR")), ACCOUNT)
 
@@ -249,7 +249,7 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
     assert "UTF-8" in excinfo.value.problem
 
 
-# Problems with one row: the message names the line and the field (D9)
+# Problems with one row: the message names the line and the field
 
 
 @pytest.mark.parametrize(
@@ -296,7 +296,7 @@ def test_rejects_bad_value(
     ],
 )
 def test_rejects_empty_value(reader: ExportReader, field: str, column: str) -> None:
-    """An empty field has its own message (D9)."""
+    """An empty field has its own message."""
     export = export_of(row(**{field: ""}))
 
     with pytest.raises(InvalidExportError) as excinfo:
@@ -329,7 +329,7 @@ def test_rejects_extra_field(reader: ExportReader) -> None:
 def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
     """The csv module raises csv.Error for a cell that is too long.
 
-    The adapter must change it to InvalidExportError (D10).
+    The adapter must change it to InvalidExportError.
     """
     too_long = "x" * (csv.field_size_limit() + 1)
     export = export_of(row(), row(description=too_long))
