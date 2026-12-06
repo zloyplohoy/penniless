@@ -1,7 +1,6 @@
 _default:
     @just --list
 
-# Run uv check, ruff and the import rules
 check:
     uv check
     uv run ruff check
