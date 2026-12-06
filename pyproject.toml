@@ -32,11 +32,15 @@ testpaths = ["tests"]
 extend-select = [
     "ANN",
     "B",
+    "C4",
     "D",
     "DTZ",
     "E",
     "F",
     "I",
+    "PT",
+    "RET",
+    "RUF",
     "SIM",
     "UP",
 ]

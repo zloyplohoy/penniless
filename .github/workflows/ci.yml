@@ -14,4 +14,5 @@ jobs:
       - run: uv check
       - run: uv run ruff check
       - run: uv run lint-imports
+      - run: "! git grep -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'"
       - run: uv run pytest
