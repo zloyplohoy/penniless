@@ -2,6 +2,8 @@
 data/
 # Throwaway experiments
 sandbox/
+# Personal study notes
+docs/study/
 
 ########################################################################################################################
 # https://github.com/github/gitignore/blob/eeb775f7cbd229e8cd487ef06a1176dc239201d9/Python.gitignore
