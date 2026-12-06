@@ -25,8 +25,8 @@ so this document contains no tasks.
 ## Constraints
 
 All confirmed architecture decisions apply, whatever they are when a step is built. Undecided items get
-decided at the step that first needs them; each decision is drafted as an architecture entry and confirmed
-by the owner.
+decided at the step that first needs them. A decision becomes an architecture entry only if it passes the
+check in `CLAUDE.md` (*Recording decisions*), and the owner confirms it. Most decisions stay in the code.
 
 ## Approaches considered
 
@@ -116,7 +116,7 @@ FastAPI with an upload page and a table page over the same services.
 
 - Test fixtures are synthetic; real statements never get committed.
 - The UI is left out of the MVP; a CLI is the first adapter that drives the app.
-- Each "decide" step produces a draft architecture entry for the owner to confirm.
+- A "decide" step ends with a decision, not always with an architecture entry.
 - Category and mapping storage leans toward a DuckDB table, to be decided at step 28.
 
 ## Left to the builder

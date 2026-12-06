@@ -3,6 +3,10 @@
 Architectural decisions that the owner has **confirmed**. Anything not listed under
 *Decided* is not a rule. Goals and ideas live in [direction.md](direction.md).
 
+An entry is a rule that an agent must know before it builds new functionality, and that no code, test or
+lint rule enforces. How the code works, and what its tests check, is not in this file. See the
+*Recording decisions* section in `CLAUDE.md` before you add an entry.
+
 ## Decided
 
 ### D2 — DuckDB for storage  (2026-11-22)
@@ -69,13 +73,9 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 - **Why:** every source has its own sign rule, date meanings and number format. Comparing across sources
   (totals, transfers between own accounts) only works if the core sees a single convention.
 - **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
-  fees included, exact decimal (never a float). An amount has at most 2 decimal places, because SEK has 2
-  (öre). An amount with more decimal places is rejected, not rounded. `Decimal("1.000")` is valid, because
-  its value is exactly 1.00. The absolute value of an amount is less than 10^16, because no real SEK amount
-  is that large and every storage column must hold every valid amount. A larger amount is rejected.
-  A transaction's date is when it was made, not when the bank posted it. All
-  amounts are in one home currency (SEK); input in any other currency is rejected until multi-currency
-  support is decided. Adapters translate each source into this convention; the core never sees
+  fees included, exact decimal (never a float). A transaction's date is when it was made, not when the bank
+  posted it. All amounts are in one home currency (SEK); input in any other currency is rejected until
+  multi-currency support is decided. Adapters translate each source into this convention; the core never sees
   source-specific rules.
 
 ### D12 — Custom migrations control the database schema  (2026-12-06)
