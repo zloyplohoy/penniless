@@ -1,4 +1,4 @@
-"""Interfaces that the core uses. Adapters supply the implementations."""
+"""Ports. The core uses them, and driven adapters implement them."""
 
 from typing import BinaryIO, Protocol
 
@@ -8,7 +8,7 @@ from penniless.domain import Transaction
 class TransactionRepository(Protocol):
     """Store transactions and give them back.
 
-    The core uses only this interface. A storage adapter, such as one for DuckDB,
+    The core uses only this port. A storage adapter, such as one for DuckDB,
     supplies the implementation.
     """
 
@@ -34,7 +34,7 @@ class TransactionRepository(Protocol):
 class ExportReader(Protocol):
     """Read an export from one source and give its transactions.
 
-    The core uses only this interface. Each source, such as the Revolut CSV,
+    The core uses only this port. Each source, such as the Revolut CSV,
     has its own adapter. The adapter knows the rules of the source (encoding,
     columns, signs, fees and row states) and converts each row to the core
     convention.
