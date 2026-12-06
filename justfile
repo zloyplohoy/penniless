@@ -1,5 +1,5 @@
 _default:
-    @just --list
+    @just --list --unsorted
 
 # Run uv check, ruff (lint and format check) and the import rules
 check: no-suppressions
@@ -7,6 +7,14 @@ check: no-suppressions
     uv run ruff check
     uv run ruff format --check
     uv run lint-imports
+
+# Run the tests with branch coverage
+test:
+    uv run coverage run -m pytest
+
+# Report the coverage of the last test run, and fail if it is less than 100%
+coverage:
+    uv run coverage report
 
 # The pattern finds a "#" comment that contains one of these:
 #   noqa                          ruff and flake8, also "ruff: noqa"
@@ -21,13 +29,6 @@ check: no-suppressions
 # Spaces after the colon are optional.
 
 # Fail if a Python file has a comment that turns off a check
+[private]
 no-suppressions:
     ! git grep --untracked -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'
-
-# Run the tests with branch coverage
-test:
-    uv run coverage run -m pytest
-
-# Report the coverage of the last test run, and fail if it is less than 100%
-coverage:
-    uv run coverage report
