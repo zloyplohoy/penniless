@@ -16,6 +16,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
     "ty>=0.0.107",
@@ -42,3 +43,34 @@ extend-select = [
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.importlinter]
+root_package = "penniless"
+
+# Services and driven adapters are in the same layer and are independent:
+# a service uses a port, and a driven adapter implements it. Neither one
+# imports the other.
+[[tool.importlinter.contracts]]
+name = "Layers: a module imports only from the layers below it"
+type = "layers"
+layers = [
+    "penniless.main",
+    "penniless.adapters.driving",
+    "penniless.services | penniless.adapters.driven",
+    "penniless.ports",
+    "penniless.domain",
+]
+
+# Only the composition root builds driven adapters and gives them to the
+# services.
+[[tool.importlinter.contracts]]
+name = "Driving adapters do not import driven adapters"
+type = "forbidden"
+source_modules = ["penniless.adapters.driving"]
+forbidden_modules = ["penniless.adapters.driven"]
+
+# The wildcard matches each adapter, also a new one.
+[[tool.importlinter.contracts]]
+name = "Adapters do not import other adapters"
+type = "independence"
+modules = ["penniless.adapters.*.*"]

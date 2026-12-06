@@ -6,11 +6,11 @@ This is the only module that builds concrete adapters.
 import sys
 from collections.abc import Sequence
 
-from penniless.adapters import cli
-from penniless.adapters.in_memory_transaction_repository import (
+from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.adapters.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driving import cli
 from penniless.services.ingest_service import IngestService
 
 
