@@ -9,6 +9,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from penniless.adapters.driven.duckdb_storage import database
 from penniless.adapters.driven.duckdb_storage.database import migrate, open_database
 
 CREATE_A = "CREATE TABLE a (x INTEGER)"
@@ -73,3 +74,34 @@ def test_failing_migration_is_rolled_back_and_raised() -> None:
 
         assert schema_version(connection) == 1
         assert not table_exists(connection, "b")
+
+
+def test_open_database_closes_the_connection_if_migrate_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connection closes when migrate fails. The with block does not start."""
+    received: list[duckdb.DuckDBPyConnection] = []
+
+    def failing_migrate(connection: duckdb.DuckDBPyConnection) -> None:
+        received.append(connection)
+        raise duckdb.Error("migration failed")
+
+    monkeypatch.setattr(database, "migrate", failing_migrate)
+
+    with (
+        pytest.raises(duckdb.Error, match="migration failed"),
+        open_database(tmp_path / "penniless.duckdb"),
+    ):
+        pass
+
+    with pytest.raises(duckdb.ConnectionException):
+        received[0].execute("SELECT 1")
+
+
+def test_migrate_rejects_a_database_that_is_newer_than_the_migrations() -> None:
+    """Code with fewer migrations than the database version does not know the schema."""
+    with duckdb.connect() as connection:
+        migrate(connection, [CREATE_A, CREATE_B])
+
+        with pytest.raises(RuntimeError, match="must be at most 1, got 2"):
+            migrate(connection, [CREATE_A])

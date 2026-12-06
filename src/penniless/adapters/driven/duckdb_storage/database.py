@@ -1,6 +1,7 @@
 """Open the DuckDB database and bring its schema to the latest version."""
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -8,24 +9,29 @@ import duckdb
 from penniless.adapters.driven.duckdb_storage.migrations import MIGRATIONS
 
 
-def open_database(path: Path) -> duckdb.DuckDBPyConnection:
+@contextmanager
+def open_database(path: Path) -> Generator[duckdb.DuckDBPyConnection]:
     """Open the database file and apply the migrations that it does not have.
 
-    The function makes the file and its folders if they do not exist.
+    The function makes the file and its folders if they do not exist. Use it
+    in a with statement. The connection closes when the with block ends, also
+    after an error.
 
     Args:
         path: The path of the database file.
 
-    Returns:
-        The open connection. The caller owns it and must close it.
+    Yields:
+        The open connection, with the latest schema.
 
     Raises:
+        OSError: If the folders of the path cannot be made.
         duckdb.Error: If the file cannot be opened, or if a migration fails.
+        RuntimeError: If the database is newer than the migrations of the app.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = duckdb.connect(path)
-    migrate(connection)
-    return connection
+    with duckdb.connect(path) as connection:
+        migrate(connection)
+        yield connection
 
 
 def migrate(
@@ -34,9 +40,14 @@ def migrate(
     """Apply each migration that is newer than the version of the database.
 
     The database keeps its version in the one row of the schema_version table.
-    Each migration and the change of the version are in one database
-    transaction. If a migration fails, the function rolls back that migration
-    and raises the error again. The migrations before it stay applied.
+    The function applies each migration and the change of the version together,
+    between BEGIN and COMMIT: both or neither. If a migration fails, the
+    function rolls back that migration and raises the error again. The
+    migrations before it stay applied. After a different error, for example
+    KeyboardInterrupt, close the connection: that discards the change.
+
+    The connection must not be between BEGIN and COMMIT when you call this
+    function, because the function starts and ends its own.
 
     Args:
         connection: The connection to the database.
@@ -44,9 +55,16 @@ def migrate(
 
     Raises:
         duckdb.Error: If a migration fails.
+        RuntimeError: If the version of the database is higher than the number
+            of migrations. Then a newer version of the app has changed the
+            database, and this version does not know its schema.
     """
     _create_schema_version_table(connection)
     current_version = _get_current_schema_version(connection)
+    if current_version > len(migrations):
+        raise RuntimeError(
+            f"schema version must be at most {len(migrations)}, got {current_version}"
+        )
 
     for version, migration_sql in enumerate(
         migrations[current_version:], start=current_version + 1
