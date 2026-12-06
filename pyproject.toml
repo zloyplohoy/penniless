@@ -44,7 +44,6 @@ extend-select = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
-# Import rules. "lint-imports" checks them.
 [tool.importlinter]
 root_package = "penniless"
 
