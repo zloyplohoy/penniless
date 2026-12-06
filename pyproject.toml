@@ -27,6 +27,10 @@ preview-features = ["check-command"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# One switch for all strict options, so new ones apply after an upgrade.
+strict = true
+# A warning often shows a real fault. It must not scroll past unseen.
+filterwarnings = ["error"]
 
 [tool.ruff.lint]
 extend-select = [
