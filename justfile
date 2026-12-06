@@ -1,10 +1,11 @@
 _default:
     @just --list
 
-# Run uv check, ruff and the import rules
+# Run uv check, ruff (lint and format check) and the import rules
 check: no-suppressions
     uv check
     uv run ruff check
+    uv run ruff format --check
     uv run lint-imports
 
 # The pattern finds a "#" comment that contains one of these:
