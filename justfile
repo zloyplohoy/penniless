@@ -24,6 +24,10 @@ check: no-suppressions
 no-suppressions:
     ! git grep --untracked -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'
 
-# Run the tests
+# Run the tests with branch coverage
 test:
-    uv run pytest
+    uv run coverage run -m pytest
+
+# Report the coverage of the last test run, and fail if it is less than 100%
+coverage:
+    uv run coverage report
