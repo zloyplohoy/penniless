@@ -1,7 +1,7 @@
 """Open the DuckDB database and bring its schema to the latest version."""
 
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import duckdb
@@ -69,14 +69,28 @@ def migrate(
     for version, migration_sql in enumerate(
         migrations[current_version:], start=current_version + 1
     ):
-        connection.begin()
-        try:
+        with _transaction(connection):
             connection.execute(migration_sql)
             _set_current_schema_version(connection, version)
-            connection.commit()
-        except duckdb.Error:
+
+
+@contextmanager
+def _transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
+    """Run the with block between BEGIN and COMMIT: all of it or none of it.
+
+    If the with block raises duckdb.Error, roll back and raise that error
+    again. If the rollback also fails, for example because the with block
+    ended the transaction, ignore the error of the rollback. The caller gets
+    the error that caused the failure.
+    """
+    connection.begin()
+    try:
+        yield
+    except duckdb.Error:
+        with suppress(duckdb.Error):
             connection.rollback()
-            raise
+        raise
+    connection.commit()
 
 
 def _create_schema_version_table(connection: duckdb.DuckDBPyConnection) -> None:

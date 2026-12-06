@@ -76,6 +76,17 @@ def test_failing_migration_is_rolled_back_and_raised() -> None:
         assert not table_exists(connection, "b")
 
 
+def test_failing_rollback_does_not_hide_the_migration_error() -> None:
+    """The migration ends the transaction and then fails, so the rollback fails too.
+
+    The caller gets the error of the migration, not the error of the rollback.
+    """
+    failing = "COMMIT; SELECT * FROM missing_table"
+
+    with duckdb.connect() as connection, pytest.raises(duckdb.CatalogException):
+        migrate(connection, [failing])
+
+
 def test_open_database_closes_the_connection_if_migrate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
