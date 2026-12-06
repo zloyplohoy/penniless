@@ -1,13 +1,15 @@
 _default:
     @just --list
 
-# Run uv check, ruff and the import rules. A suppression comment fails the
-# check: ruff ignores noqa, and ty has no setting to ignore "ty: ignore".
-check:
+# Run uv check, ruff and the import rules
+check: no-suppressions
     uv check
-    uv run ruff check --ignore-noqa
+    uv run ruff check
     uv run lint-imports
-    ! git grep --untracked -n -E 'ty: *ignore' -- '*.py'
+
+# Fail if a Python file has a comment that turns off a check
+no-suppressions:
+    ! git grep --untracked -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'
 
 # Run the tests
 test:

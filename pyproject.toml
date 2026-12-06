@@ -48,9 +48,6 @@ extend-select = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
-[tool.ty.analysis]
-respect-type-ignore-comments = false
-
 [tool.importlinter]
 root_package = "penniless"
 

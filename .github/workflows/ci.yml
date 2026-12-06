@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       - run: uv check
-      - run: uv run ruff check --ignore-noqa
+      - run: uv run ruff check
       - run: uv run lint-imports
-      - run: "! git grep -n -E 'ty: *ignore' -- '*.py'"
+      - run: "! git grep -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'"
       - run: uv run pytest
