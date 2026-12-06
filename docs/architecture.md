@@ -74,6 +74,15 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   converts each expected failure into one of these types with `raise ... from err`. Driving adapters
   catch only these types. Other exceptions are bugs and are not caught.
 
+### D11 — CI runs the tests once, under coverage, with a 100% gate  (2026-12-06)
+- **Why:** coverage measures the tests; it does not replace them. One run gives both results, so a second,
+  plain test run in CI adds time and no information. A gate stops coverage from dropping silently, and a
+  report that nobody must act on changes nothing.
+- **Means:** `just test` always runs the tests under coverage, with branches. `just coverage` reports
+  on the last run and gives its flags to `coverage report`; `fail_under = 100` makes it fail below 100%.
+  CI runs `just test`, then writes the report to the job summary; no external coverage service. When code
+  cannot be reached, change the code; do not exclude it.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin

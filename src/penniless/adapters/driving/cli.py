@@ -52,22 +52,22 @@ def run(argv: Sequence[str], ingest_service: IngestService) -> int:
     """
     args = _build_parser().parse_args(argv)
 
-    if args.command == "ingest":
-        export_path: Path = args.export
-        account_name: str = args.account
+    # The parser accepts only the ingest command, thus it is the command to run.
+    export_path: Path = args.export
+    account_name: str = args.account
 
-        try:
-            export_file = export_path.open("rb")
-        except OSError as err:
-            _print_error(f"cannot open {export_path}: {err.strerror}")
-            return 2
+    try:
+        export_file = export_path.open("rb")
+    except OSError as err:
+        _print_error(f"cannot open {export_path}: {err.strerror}")
+        return 2
 
-        try:
-            with export_file:
-                report = ingest_service.ingest(export_file, account_name)
-        except InvalidExportError as err:
-            _print_error(f"failed to load {export_path}: {err}")
-            return 1
+    try:
+        with export_file:
+            report = ingest_service.ingest(export_file, account_name)
+    except InvalidExportError as err:
+        _print_error(f"failed to load {export_path}: {err}")
+        return 1
 
-        print(f"ingested {report.inserted} transactions, total {report.total}")
+    print(f"ingested {report.inserted} transactions, total {report.total}")
     return 0
