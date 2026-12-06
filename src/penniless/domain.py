@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+AMOUNT_LIMIT = Decimal("1E+16")
+"""The absolute value of an amount must be less than this limit."""
+
 
 @dataclass(frozen=True, slots=True)
 class Transaction:
@@ -28,7 +31,8 @@ class Transaction:
         """Check the fields. Reject a value that is not valid.
 
         Raises:
-            ValueError: If the account is blank, the amount is not finite, or
+            ValueError: If the account is blank, the amount is not finite,
+                the absolute value of the amount is not less than 10^16, or
                 the amount has more than 2 decimal places.
             TypeError: If started_on is not a date.
         """
@@ -37,6 +41,12 @@ class Transaction:
 
         if not self.amount.is_finite():
             raise ValueError(f"amount must be finite, got {self.amount!r}")
+
+        if not abs(self.amount) < AMOUNT_LIMIT:
+            raise ValueError(
+                f"amount must be less than {AMOUNT_LIMIT} in absolute value,"
+                f" got {self.amount!r}"
+            )
 
         if not self.amount.quantize(Decimal("1.00")) == self.amount:
             raise ValueError(

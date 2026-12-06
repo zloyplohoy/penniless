@@ -71,7 +71,9 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 - **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
   fees included, exact decimal (never a float). An amount has at most 2 decimal places, because SEK has 2
   (öre). An amount with more decimal places is rejected, not rounded. `Decimal("1.000")` is valid, because
-  its value is exactly 1.00. A transaction's date is when it was made, not when the bank posted it. All
+  its value is exactly 1.00. The absolute value of an amount is less than 10^16, because no real SEK amount
+  is that large and every storage column must hold every valid amount. A larger amount is rejected.
+  A transaction's date is when it was made, not when the bank posted it. All
   amounts are in one home currency (SEK); input in any other currency is rejected until multi-currency
   support is decided. Adapters translate each source into this convention; the core never sees
   source-specific rules.
