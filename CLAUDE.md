@@ -22,7 +22,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
   in its own words.
 - Favor small, testable increments, and explain the architectural reasoning when introducing a new layer or concept. The user is learning.
 - Suppression comments, such as `# noqa` and `# type: ignore`, are banned. Fix the code.
-- After each code change, run `just check` and `just test`. Both must pass before you say that the work is complete.
+- After each code change, run `just check`, `just test` and `just coverage`. All three must pass before you say that the work is complete.
 
 ## Recording decisions
 
