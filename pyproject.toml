@@ -27,6 +27,8 @@ preview-features = ["check-command"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+strict = true
+filterwarnings = ["error"]
 
 [tool.ruff.lint]
 extend-select = [
