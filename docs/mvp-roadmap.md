@@ -25,8 +25,8 @@ so this document contains no tasks.
 ## Constraints
 
 All confirmed architecture decisions apply, whatever they are when a step is built. Undecided items get
-decided at the step that first needs them. A decision becomes an architecture entry only if it passes the
-check in `CLAUDE.md` (*Recording decisions*), and the owner confirms it. Most decisions stay in the code.
+decided at the step that first needs them. Most decisions stay in the code. A decision becomes an
+architecture entry only if it is a rule for new work, and the owner confirms it.
 
 ## Approaches considered
 

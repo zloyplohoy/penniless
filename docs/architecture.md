@@ -4,8 +4,7 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 *Decided* is not a rule. Goals and ideas live in [direction.md](direction.md).
 
 An entry is a rule that an agent must know before it builds new functionality, and that no code, test or
-lint rule enforces. How the code works, and what its tests check, is not in this file. See the
-*Recording decisions* section in `CLAUDE.md` before you add an entry.
+lint rule enforces. How the code works, and what its tests check, is not in this file.
 
 ## Decided
 
