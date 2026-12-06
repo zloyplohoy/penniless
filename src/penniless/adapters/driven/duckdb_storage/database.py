@@ -1,0 +1,133 @@
+"""Open the DuckDB database and bring its schema to the latest version."""
+
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+import duckdb
+
+from penniless.adapters.driven.duckdb_storage.migrations import MIGRATIONS
+
+
+@contextmanager
+def open_database(path: Path) -> Generator[duckdb.DuckDBPyConnection]:
+    """Open the database file and apply the migrations that it does not have.
+
+    The function makes the file and its folders if they do not exist. Use it
+    in a with statement. The connection closes when the with block ends, also
+    after an error.
+
+    Args:
+        path: The path of the database file.
+
+    Yields:
+        The open connection, with the latest schema.
+
+    Raises:
+        OSError: If the folders of the path cannot be made.
+        duckdb.Error: If the file cannot be opened, or if a migration fails.
+        RuntimeError: If the database is newer than the migrations of the app.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with duckdb.connect(path) as connection:
+        migrate(connection)
+        yield connection
+
+
+def migrate(
+    connection: duckdb.DuckDBPyConnection, migrations: Sequence[str] = MIGRATIONS
+) -> None:
+    """Apply each migration that is newer than the version of the database.
+
+    The database keeps its version in the one row of the schema_version table.
+    The function applies each migration and the change of the version together,
+    between BEGIN and COMMIT: both or neither. If a migration fails, the
+    function rolls back that migration and raises the error again. The
+    migrations before it stay applied. After a different error, for example
+    KeyboardInterrupt, close the connection: that discards the change.
+
+    The connection must not be between BEGIN and COMMIT when you call this
+    function, because the function starts and ends its own.
+
+    Args:
+        connection: The connection to the database.
+        migrations: The migrations, oldest first. Tests give their own.
+
+    Raises:
+        duckdb.Error: If a migration fails.
+        RuntimeError: If the version of the database is higher than the number
+            of migrations. Then a newer version of the app has changed the
+            database, and this version does not know its schema.
+    """
+    _create_schema_version_table(connection)
+    current_version = _get_current_schema_version(connection)
+    if current_version > len(migrations):
+        raise RuntimeError(
+            f"schema version must be at most {len(migrations)}, got {current_version}"
+        )
+
+    for version, migration_sql in enumerate(
+        migrations[current_version:], start=current_version + 1
+    ):
+        with _transaction(connection):
+            connection.execute(migration_sql)
+            _set_current_schema_version(connection, version)
+
+
+@contextmanager
+def _transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
+    """Run the with block between BEGIN and COMMIT: all of it or none of it.
+
+    If the with block raises duckdb.Error, roll back and raise that error
+    again. If the rollback also fails, for example because the with block
+    ended the transaction, ignore the error of the rollback. The caller gets
+    the error that caused the failure.
+    """
+    connection.begin()
+    try:
+        yield
+    except duckdb.Error:
+        with suppress(duckdb.Error):
+            connection.rollback()
+        raise
+    connection.commit()
+
+
+def _create_schema_version_table(connection: duckdb.DuckDBPyConnection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_version
+        (
+            id      INTEGER PRIMARY KEY CHECK (id = 1),
+            version INTEGER NOT NULL
+        );
+        INSERT INTO schema_version (id, version)
+        VALUES (?, ?)
+        ON CONFLICT DO NOTHING
+        """,
+        (1, 0),
+    )
+
+
+def _get_current_schema_version(connection: duckdb.DuckDBPyConnection) -> int:
+    version = connection.execute(
+        """
+        SELECT version
+        FROM schema_version
+        """
+    ).fetchone()
+    # _create_schema_version_table creates a seed value
+    assert version is not None
+    return version[0]
+
+
+def _set_current_schema_version(
+    connection: duckdb.DuckDBPyConnection, version: int
+) -> None:
+    connection.execute(
+        """
+        UPDATE schema_version
+        SET version=?
+        """,
+        (version,),
+    )

@@ -78,6 +78,16 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   support is decided. Adapters translate each source into this convention; the core never sees
   source-specific rules.
 
+### D12 — Custom migrations control the database schema  (2026-12-06)
+- **Why:** the database holds real data that must survive when the schema changes. `CREATE TABLE IF NOT
+  EXISTS` cannot change a table that exists. A migration tool such as Alembic needs SQLAlchemy, which is
+  too large for one embedded database.
+- **Means:** the storage adapter has its own ordered list of SQL migrations.
+  - **Additive:** a new migration goes at the end of the list. A migration that a database has applied is
+    never edited, moved or removed. A new migration corrects an old one.
+  - **No rollbacks:** a migration has no "down" step, and the app cannot go back to an earlier schema
+    version. To undo a change, write a new migration.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
@@ -92,7 +102,6 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 
 - How deduplication identifies a transaction: content hash vs natural key (account + date + amount + normalized description).
 - Categorizer approach: rules in code vs YAML vs something smarter later.
-- Schema creation and migrations.
 - PDF and OFX parsing approach.
 - Charts library.
 - Test layout and tooling.
