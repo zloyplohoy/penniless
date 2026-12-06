@@ -21,8 +21,8 @@ categorize, show trends and simple planning), built solo to learn architecture b
   The decisions guide agents when they make new work. They do not explain code. Code explains what it does
   in its own words.
 - Favor small, testable increments, and explain the architectural reasoning when introducing a new layer or concept. The user is learning.
-- Do not add comments that turn off a check, such as `# noqa` or `# type: ignore`. Fix the code, or change the
-  tool configuration in `pyproject.toml`. `just check` fails on these comments.
+- Suppression comments, such as `# noqa` and `# type: ignore`, are banned. Fix the code. `just check` fails on
+  these comments.
 - After each code change, run `just check` and `just test`. Both must pass before you say that the work is complete.
 
 ## Recording decisions
