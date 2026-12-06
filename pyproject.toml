@@ -5,6 +5,10 @@ requires-python = ">=3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "alembic>=1.20.1",
+    "duckdb>=2.0.1",
+    "duckdb-engine>=0.17.0",
+    "sqlalchemy>=2.1.10",
 ]
 
 [project.scripts]
