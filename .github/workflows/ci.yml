@@ -14,5 +14,4 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       - run: just check
       - run: just test
-      - if: ${{ !cancelled() }}
-        run: just coverage --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - run: just coverage

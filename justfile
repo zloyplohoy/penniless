@@ -28,7 +28,6 @@ no-suppressions:
 test:
     uv run coverage run -m pytest
 
-# Report the coverage of the last test run, and fail if it is less than 100%.
-# Flags go to "coverage report", for example: just coverage --format=markdown
-coverage *flags:
-    uv run coverage report {{flags}}
+# Report the coverage of the last test run, and fail if it is less than 100%
+coverage:
+    uv run coverage report
