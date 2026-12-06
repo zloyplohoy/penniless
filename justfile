@@ -27,3 +27,8 @@ no-suppressions:
 # Run the tests
 test:
     uv run pytest
+
+# Run the tests with branch coverage and list the lines and branches no test reaches
+coverage:
+    uv run coverage run -m pytest
+    uv run coverage report

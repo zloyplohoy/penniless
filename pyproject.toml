@@ -16,6 +16,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.18.0",
     "import-linter>=2.17",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
@@ -29,6 +30,14 @@ preview-features = ["check-command"]
 testpaths = ["tests"]
 strict = true
 filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["penniless"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.ruff.lint]
 extend-select = [
