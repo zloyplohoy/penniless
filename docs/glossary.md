@@ -1,7 +1,7 @@
 # Glossary
 
 One word per meaning. Use these terms in code, docstrings and docs, and do not use the "Avoid" words for
-the same idea. Terms are taken from `docs/architecture.md` (D8) and `docs/data-sources.md`. Where a term
+the same idea. Terms are taken from `docs/architecture.md` and `docs/data-sources.md`. Where a term
 depends on something still Open, it is marked **(provisional)**.
 
 ## Core terms
@@ -48,7 +48,7 @@ These names exist only inside export readers. They are listed so nobody mistakes
 |---|---|---|
 | Revolut | `Started Date` | started on |
 | Revolut | `Completed Date` | posted on (only when completed) |
-| Revolut | `Amount`, `Fee` | amount (the export reader must apply the fee; see D8) |
+| Revolut | `Amount`, `Fee` | amount (the export reader must apply the fee) |
 | SEB debit | `Booking date` | posted on |
 | SEB debit | `Value date` | none (not used by the core) |
 | SEB credit | `Datum` | started on |
