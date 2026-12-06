@@ -45,8 +45,7 @@ by the owner.
   (Beancount, GnuCash) is too heavy for this MVP. Matching runs across accounts, after both files are in
   silver.
 - **Categorization:** rules (merchant key → category) first. A later adapter could learn from the owner's own
-  categorized history (the approach of Beancount's `smart_importer`), or use a local LLM. A hosted LLM
-  works against local-first.
+  categorized history (the approach of Beancount's `smart_importer`), or use a local LLM.
 
 ## Steps (each ends with its check)
 

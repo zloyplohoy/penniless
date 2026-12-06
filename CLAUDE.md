@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Penniless is a local-first personal finance app (ingest bank statements, deduplicate,
+Penniless is a personal finance app (ingest bank statements, deduplicate,
 categorize, show trends and simple planning), built solo to learn architecture by doing.
 
 - `docs/architecture.md`: **confirmed** architectural decisions, plus Leaning and Open items. Read it to learn the project's

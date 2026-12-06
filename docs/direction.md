@@ -6,7 +6,7 @@
 
 ## Goal
 
-A **local-first personal finance system** that takes bank statements and receipts, stores them in a small
+A **personal finance system** that takes bank statements and receipts, stores them in a small
 analytical database, deduplicates and categorizes transactions, and shows trends and simple purchase planning.
 
 It's built solo, with AI assistance, to **learn architecture by doing**: each piece of structure should
