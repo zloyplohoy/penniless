@@ -37,15 +37,6 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
   export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
   identified stays Open.
 
-### D8 — One money convention in the core  (2026-11-22)
-- **Why:** every source has its own sign rule, date meanings and number format. Comparing across sources
-  (totals, transfers between own accounts) only works if the core sees a single convention.
-- **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
-  fees included, exact decimal (never a float). A transaction's date is when it was made, not when the bank
-  posted it. All amounts are in one home currency (SEK); input in any other currency is rejected until
-  multi-currency support is decided. Adapters translate each source into this convention; the core never
-  sees source-specific rules.
-
 ### D9 — Error message pattern for invalid values  (2026-11-24)
 - **Why:** parser authors read these messages, and tests match on them. A consistent shape makes a bad
   row traceable to its field without a debugger.
@@ -73,6 +64,17 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 - **Means:** the core defines the error types that a port can raise, next to the port. An adapter
   converts each expected failure into one of these types with `raise ... from err`. Driving adapters
   catch only these types. Other exceptions are bugs and are not caught.
+
+### D11 — One money convention in the core  (2026-12-06)
+- **Why:** every source has its own sign rule, date meanings and number format. Comparing across sources
+  (totals, transfers between own accounts) only works if the core sees a single convention.
+- **Means:** an amount is the change to the balance of the account it belongs to: negative = money out,
+  fees included, exact decimal (never a float). An amount has at most 2 decimal places, because SEK has 2
+  (öre). An amount with more decimal places is rejected, not rounded. `Decimal("1.000")` is valid, because
+  its value is exactly 1.00. A transaction's date is when it was made, not when the bank posted it. All
+  amounts are in one home currency (SEK); input in any other currency is rejected until multi-currency
+  support is decided. Adapters translate each source into this convention; the core never sees
+  source-specific rules.
 
 ## Leaning
 

@@ -35,6 +35,7 @@ def test_rejects_datetime_as_started_on() -> None:
     [
         pytest.param("amount", Decimal("NaN"), id="nan"),
         pytest.param("amount", Decimal("Infinity"), id="infinity"),
+        pytest.param("amount", Decimal("1.005"), id="three-decimal-places"),
         pytest.param("account", "", id="empty-account"),
         pytest.param("account", "   ", id="blank-account"),
     ],
@@ -54,3 +55,20 @@ def test_allows_zero_amount_and_empty_description() -> None:
 
     assert t.amount == Decimal(0)
     assert t.description == ""
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        pytest.param(Decimal("1.000"), id="trailing-zero"),
+        pytest.param(Decimal("1E+2"), id="positive-exponent"),
+    ],
+)
+def test_allows_amount_with_zeros_after_two_decimal_places(amount: Decimal) -> None:
+    """An amount is valid if its value has at most 2 decimal places.
+
+    The text of the amount can show more decimal places if they are zeros.
+    """
+    t = replace(make_transaction(), amount=amount)
+
+    assert t.amount == amount
