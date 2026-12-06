@@ -24,4 +24,7 @@
     <option name="fixOnSave" value="true" />
     <option name="formatSortImports" value="true" />
   </component>
+  <component name="TyConfiguration">
+    <option name="inlayHints" value="false" />
+  </component>
 </project>

@@ -5,12 +5,18 @@ builds a new, empty repository, and add the name of the fixture to the
 `repository` fixture params.
 """
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from penniless.adapters.driven.duckdb_storage.database import open_database
+from penniless.adapters.driven.duckdb_storage.transaction_repository import (
+    DuckDBTransactionRepository,
+)
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
@@ -37,7 +43,14 @@ def memory_repository() -> TransactionRepository:
     return InMemoryTransactionRepository()
 
 
-@pytest.fixture(params=["memory_repository"])
+@pytest.fixture
+def duckdb_repository(tmp_path: Path) -> Iterator[TransactionRepository]:
+    """Build a new, empty DuckDB repository in a temporary database file."""
+    with open_database(tmp_path / "penniless.duckdb") as connection:
+        yield DuckDBTransactionRepository(connection)
+
+
+@pytest.fixture(params=["memory_repository", "duckdb_repository"])
 def repository(request: pytest.FixtureRequest) -> TransactionRepository:
     """Build a new, empty repository for each adapter in params."""
     return request.getfixturevalue(request.param)
@@ -70,3 +83,25 @@ def test_keeps_equal_transactions(repository: TransactionRepository) -> None:
     repository.add(t)
 
     assert repository.list_all() == (t, t)
+
+
+def test_keeps_the_exact_amount_at_the_limits(
+    repository: TransactionRepository,
+) -> None:
+    """The largest valid amount and the smallest step come back unchanged."""
+    largest = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
+    smallest = replace(make_transaction(), amount=Decimal("0.01"))
+
+    repository.add(largest)
+    repository.add(smallest)
+
+    assert repository.list_all() == (largest, smallest)
+
+
+def test_keeps_the_description_exactly(repository: TransactionRepository) -> None:
+    """Quotes, a semicolon and letters that are not ASCII come back unchanged."""
+    t = replace(make_transaction(), description="Café 'Ö'; DROP TABLE x")
+
+    repository.add(t)
+
+    assert repository.list_all() == (t,)
