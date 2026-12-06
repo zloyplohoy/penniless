@@ -1,0 +1,75 @@
+"""Tests for opening the DuckDB database and for the migrations.
+
+The tests of open_database use a file. The tests of migrate use an in-memory
+database and small migrations of their own.
+"""
+
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from penniless.adapters.driven.duckdb_storage.database import migrate, open_database
+
+CREATE_A = "CREATE TABLE a (x INTEGER)"
+CREATE_B = "CREATE TABLE b (x INTEGER)"
+
+
+def schema_version(connection: duckdb.DuckDBPyConnection) -> int | None:
+    """Return the highest version in schema_version, or None if it has no rows."""
+    row = connection.execute("SELECT max(version) FROM schema_version").fetchone()
+    assert row is not None
+    return row[0]
+
+
+def table_exists(connection: duckdb.DuckDBPyConnection, name: str) -> bool:
+    """Tell if the database has a table with this name."""
+    row = connection.execute(
+        "SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [name]
+    ).fetchone()
+    assert row is not None
+    return row[0] == 1
+
+
+def test_open_database_creates_the_file_and_its_folders(tmp_path: Path) -> None:
+    """The folders of the path do not exist before the call."""
+    path = tmp_path / "a" / "b" / "penniless.duckdb"
+
+    with open_database(path):
+        pass
+
+    assert path.is_file()
+
+
+def test_open_database_applies_the_migrations(tmp_path: Path) -> None:
+    """A new database has the tables of the migrations of the app, and no rows."""
+    with open_database(tmp_path / "penniless.duckdb") as connection:
+        row = connection.execute("SELECT count(*) FROM transactions").fetchone()
+
+    assert row == (0,)
+
+
+def test_migrate_applies_only_new_migrations() -> None:
+    """The second call applies only CREATE_B.
+
+    CREATE_A fails if it runs again, so the second call shows that migrate skips
+    a migration that the database has.
+    """
+    with duckdb.connect() as connection:
+        migrate(connection, [CREATE_A])
+        migrate(connection, [CREATE_A, CREATE_B])
+
+        assert schema_version(connection) == 2
+        assert table_exists(connection, "b")
+
+
+def test_failing_migration_is_rolled_back_and_raised() -> None:
+    """The failing migration changes nothing. The migration before it stays."""
+    failing = "CREATE TABLE b (x INTEGER); SELECT * FROM missing_table"
+
+    with duckdb.connect() as connection:
+        with pytest.raises(duckdb.Error):
+            migrate(connection, [CREATE_A, failing])
+
+        assert schema_version(connection) == 1
+        assert not table_exists(connection, "b")
