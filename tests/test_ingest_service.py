@@ -71,7 +71,7 @@ class StubExportReader:
 
 @pytest.fixture
 def reader() -> StubExportReader:
-    """Build a stub reader that gives no transactions."""
+    """Build a stub export reader that gives no transactions."""
     return StubExportReader()
 
 
@@ -85,7 +85,7 @@ def repository() -> TransactionRepository:
 def service(
     reader: StubExportReader, repository: TransactionRepository
 ) -> IngestService:
-    """Build the service with the stub reader and the in-memory repository."""
+    """Build the service with the stub export reader and the in-memory repository."""
     return IngestService(reader, repository)
 
 
@@ -94,7 +94,7 @@ def test_stores_the_transactions_and_reports_how_many(
     reader: StubExportReader,
     repository: TransactionRepository,
 ) -> None:
-    """The service stores each transaction from the reader in order and counts them."""
+    """The service stores the transactions in order and counts them."""
     first = make_transaction()
     second = replace(first, description="Coffee")
     reader.transactions = (first, second)
@@ -108,7 +108,7 @@ def test_stores_the_transactions_and_reports_how_many(
 def test_gives_the_export_and_account_to_the_reader(
     service: IngestService, reader: StubExportReader
 ) -> None:
-    """The reader gets the same stream object and the account, once."""
+    """The export reader gets the same stream object and the account, once."""
     export = io.BytesIO()
 
     service.ingest(export, ACCOUNT)
@@ -161,7 +161,7 @@ def test_total_of_an_empty_export_is_a_decimal_zero(
 def test_bad_export_error_reaches_the_caller_unchanged(
     service: IngestService, reader: StubExportReader
 ) -> None:
-    """The service does not catch, replace or wrap the error of the reader."""
+    """The service does not catch, replace or wrap the error of the export reader."""
     error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
     reader.error = error
 

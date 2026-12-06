@@ -23,8 +23,8 @@ depends on something still Open, it is marked **(provisional)**.
 |---|---|---|
 | **source** | A kind of file or system that data comes from, such as the Revolut CSV or the SEB debit CSV. | provider, bank (a bank can offer several sources) |
 | **export** | One file taken from a source at one time. Exports of the same source can overlap. | statement, dump, download |
-| **row** | One line in an export, in the source's own format and sign rule. | transaction (until the reader has converted it) |
-| **reader** | A driven adapter that reads the exports of one source and turns each row into a transaction in the core convention. The core never sees source rules. | export reader, parser, importer, converter |
+| **row** | One line in an export, in the source's own format and sign rule. | transaction (until the export reader has converted it) |
+| **export reader** | A driven adapter that reads the exports of one source and turns each row into a transaction in the core convention. The core never sees source rules. | reader (alone, for this meaning), parser, importer, converter |
 | **ingestion** | Reading exports, converting rows to transactions, and storing them. It reports inserted, updated and skipped counts. | import, load, sync |
 | **deduplication** | Recognising that a transaction from a new export is already stored, so it is updated or skipped, not added twice. **(provisional: how a transaction is identified is Open.)** | merge, dedupe (in prose), filtering |
 | **pending** | A transaction the bank has not finished yet (Revolut `PENDING`). It can change before it completes. | reserved (SEB reserved purchases are not exported at all), provisional |
@@ -38,17 +38,17 @@ depends on something still Open, it is marked **(provisional)**.
 | **port** | An interface that the core defines and uses, for a task that needs something outside the core, such as storage or reading an export. It is a `typing.Protocol` in `ports.py`. The core knows only the port, not the adapter that implements it. | interface (alone, for this meaning), gateway, abstraction |
 | **adapter** | Code outside the core that connects the core to one thing outside the app, such as a database, a file format or a user. Each adapter is a driving adapter or a driven adapter. | plugin, integration, connector |
 | **driving adapter** | An adapter that starts the work. It accepts input from a user or from a different system and calls a service. It contains no business rules. Example: the command line. | primary adapter, controller |
-| **driven adapter** | An adapter that the core uses through a port. It implements one port with one technology. Examples: a repository, a reader. | secondary adapter, backend, driver |
+| **driven adapter** | An adapter that the core uses through a port. It implements one port with one technology. Examples: a repository, an export reader. | secondary adapter, backend, driver |
 
 ## Source column names
 
-These names exist only inside readers. They are listed so nobody mistakes them for core terms.
+These names exist only inside export readers. They are listed so nobody mistakes them for core terms.
 
 | Source | Column | Core term |
 |---|---|---|
 | Revolut | `Started Date` | started on |
 | Revolut | `Completed Date` | posted on (only when completed) |
-| Revolut | `Amount`, `Fee` | amount (the reader must apply the fee; see D8) |
+| Revolut | `Amount`, `Fee` | amount (the export reader must apply the fee; see D8) |
 | SEB debit | `Booking date` | posted on |
 | SEB debit | `Value date` | none (not used by the core) |
 | SEB credit | `Datum` | started on |
