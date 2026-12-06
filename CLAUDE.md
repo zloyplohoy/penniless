@@ -26,7 +26,15 @@ categorize, show trends and simple planning), built solo to learn architecture b
 
 ## Recording decisions
 
-When a decision comes up that will shape later work and decisions, and that the code alone won't show,
-draft an entry for `docs/architecture.md` and write it only after the user confirms. Never record your own
-suggestions as decided. A change in meaning gets a new number and the old entry is deleted; a decided Open
-item is removed from Open.
+Propose an entry for `docs/architecture.md` only if both are true:
+
+- Without the rule, an agent that builds new functionality would write different code.
+- No code, test, type check or import-linter contract would stop that mistake.
+
+These fail the check: how migrations are applied, which module owns the database path, amount limits that
+tests enforce, a choice inside one module, and a decision in a study plan. If a decision fails, say so and
+do not draft an entry.
+
+An entry states the rule and its reason, not the mechanism. Write it only after the user confirms. Never record
+your own suggestions as decided. A change in meaning gets a new number and the old entry is deleted; a decided
+Open item is removed from Open.
