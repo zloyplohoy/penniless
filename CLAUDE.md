@@ -26,11 +26,14 @@ categorize, show trends and simple planning), built solo to learn architecture b
 
 ## Recording decisions
 
-Propose an entry for `docs/architecture.md` only for a rule that an agent must know before it builds new
-functionality. Without the rule, the agent would write different code, and no code, test, type check or
-import-linter contract would stop it. Most decisions fail this check. Examples: how migrations are applied,
-which module owns the database path, amount limits that tests enforce, a choice inside one module, and a
-decision in a study plan. If a decision fails, say so and do not draft an entry.
+Propose an entry for `docs/architecture.md` only if both are true:
+
+- Without the rule, an agent that builds new functionality would write different code.
+- No code, test, type check or import-linter contract would stop that mistake.
+
+These fail the check: how migrations are applied, which module owns the database path, amount limits that
+tests enforce, a choice inside one module, and a decision in a study plan. If a decision fails, say so and
+do not draft an entry.
 
 An entry states the rule and its reason, not the mechanism. Write it only after the user confirms. Never record
 your own suggestions as decided. A change in meaning gets a new number and the old entry is deleted; a decided
