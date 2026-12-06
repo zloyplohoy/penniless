@@ -1,4 +1,4 @@
-"""A reader for the Revolut CSV."""
+"""An export reader for the Revolut CSV."""
 
 import csv
 from collections.abc import Iterator, Sequence

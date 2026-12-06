@@ -58,7 +58,7 @@ class IngestService:
 
         Raises:
             InvalidExportError: If the export is bad. The service does not
-                change the error of the reader.
+                change the error of the export reader.
         """
         transactions = self._reader.read(export, account)
         total = sum((t.amount for t in transactions), start=Decimal(0))

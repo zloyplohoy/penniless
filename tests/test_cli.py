@@ -1,7 +1,7 @@
 """Tests for the command line adapter.
 
 The tests call cli.run with a list of arguments, not a shell. The service
-uses the real Revolut reader, the fixture export and the in-memory
+uses the real Revolut export reader, the fixture export and the in-memory
 repository. The fixture has 5 completed transactions with a total of 4532.26.
 """
 
@@ -33,7 +33,7 @@ def repository() -> TransactionRepository:
 
 @pytest.fixture
 def service(repository: TransactionRepository) -> IngestService:
-    """Build the service with the Revolut reader and the in-memory repository."""
+    """Build the service with the Revolut export reader and the in-memory repository."""
     return IngestService(RevolutExportReader(), repository)
 
 
