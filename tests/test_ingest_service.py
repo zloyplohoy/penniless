@@ -12,7 +12,7 @@ from typing import BinaryIO
 
 import pytest
 
-from penniless.adapters.in_memory_transaction_repository import (
+from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.domain import Transaction

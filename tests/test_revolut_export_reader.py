@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from penniless.adapters.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.domain import Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
