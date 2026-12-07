@@ -100,13 +100,14 @@ def test_keeps_equal_transactions(repository: TransactionRepository) -> None:
 def test_keeps_the_exact_amount_at_the_limits(
     repository: TransactionRepository,
 ) -> None:
-    """The largest valid amount and the smallest step come back unchanged."""
-    largest = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
+    """The amounts at both limits and the smallest step come back unchanged."""
+    most_out = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
+    most_in = replace(make_transaction(), amount=Decimal("9999999999999999.99"))
     smallest = replace(make_transaction(), amount=Decimal("0.01"))
 
-    repository.add_all((largest, smallest))
+    repository.add_all((most_out, most_in, smallest))
 
-    assert repository.list_all() == (largest, smallest)
+    assert repository.list_all() == (most_out, most_in, smallest)
 
 
 def test_keeps_the_description_exactly(repository: TransactionRepository) -> None:
