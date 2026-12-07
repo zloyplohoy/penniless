@@ -60,7 +60,6 @@ class Transaction:
             raise ValueError(
                 f"amount must be a multiple of {AMOUNT_QUANTUM}, got {self.amount!r}"
             )
-        # This completes the construction of the frozen instance.
         object.__setattr__(self, "amount", quantized_amount)
 
         if type(self.started_on) is not date:
