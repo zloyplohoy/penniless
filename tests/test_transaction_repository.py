@@ -68,19 +68,31 @@ def test_lists_added_transactions_in_order(repository: TransactionRepository) ->
     """The repository gives the transactions in the order they were added."""
     first = make_transaction()
     second = replace(make_transaction(), description="Coffee")
+    third = replace(make_transaction(), description="Rent")
 
-    repository.add(first)
-    repository.add(second)
+    repository.add_all((first, second))
+    repository.add_all((third,))
 
-    assert repository.list_all() == (first, second)
+    assert repository.list_all() == (first, second, third)
+
+
+def test_adding_no_transactions_changes_nothing(
+    repository: TransactionRepository,
+) -> None:
+    """An empty tuple is valid input, for example from an export with only a header."""
+    t = make_transaction()
+    repository.add_all((t,))
+
+    repository.add_all(())
+
+    assert repository.list_all() == (t,)
 
 
 def test_keeps_equal_transactions(repository: TransactionRepository) -> None:
     """Two equal transactions are both kept. The repository does not deduplicate."""
     t = make_transaction()
 
-    repository.add(t)
-    repository.add(t)
+    repository.add_all((t, t))
 
     assert repository.list_all() == (t, t)
 
@@ -92,8 +104,7 @@ def test_keeps_the_exact_amount_at_the_limits(
     largest = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
     smallest = replace(make_transaction(), amount=Decimal("0.01"))
 
-    repository.add(largest)
-    repository.add(smallest)
+    repository.add_all((largest, smallest))
 
     assert repository.list_all() == (largest, smallest)
 
@@ -102,6 +113,6 @@ def test_keeps_the_description_exactly(repository: TransactionRepository) -> Non
     """Quotes, a semicolon and letters that are not ASCII come back unchanged."""
     t = replace(make_transaction(), description="Café 'Ö'; DROP TABLE x")
 
-    repository.add(t)
+    repository.add_all((t,))
 
     assert repository.list_all() == (t,)

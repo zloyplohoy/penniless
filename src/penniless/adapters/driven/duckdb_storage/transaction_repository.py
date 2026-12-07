@@ -2,6 +2,9 @@
 
 import duckdb
 
+from penniless.adapters.driven.duckdb_storage.database import (
+    transaction as duckdb_transaction,
+)
 from penniless.domain import Transaction
 
 
@@ -22,24 +25,33 @@ class DuckDBTransactionRepository:
         """
         self._connection = connection
 
-    def add(self, transaction: Transaction) -> None:
-        """Store one transaction.
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+        """Store all the transactions, or store none of them.
+
+        The method stores the transactions in one database transaction. If
+        the method cannot store one of them, it rolls back and stores none.
+
+        The connection must not be between BEGIN and COMMIT when you call
+        this method, because the method starts and ends its own.
 
         Args:
-            transaction: The transaction to store.
+            transactions: The transactions to store, in the order to store
+                them. If the tuple is empty, the method does nothing.
         """
-        self._connection.execute(
-            """
-            INSERT INTO transactions (account, started_on, description, amount)
-            VALUES (?, ?, ?, ?)
-            """,
-            (
-                transaction.account,
-                transaction.started_on,
-                transaction.description,
-                transaction.amount,
-            ),
-        )
+        if not transactions:
+            # executemany rejects an empty list of parameters.
+            return
+        rows = [
+            (t.account, t.started_on, t.description, t.amount) for t in transactions
+        ]
+        with duckdb_transaction(self._connection):
+            self._connection.executemany(
+                """
+                INSERT INTO transactions (account, started_on, description, amount)
+                VALUES (?, ?, ?, ?)
+                """,
+                rows,
+            )
 
     def list_all(self) -> tuple[Transaction, ...]:
         """Return all stored transactions.

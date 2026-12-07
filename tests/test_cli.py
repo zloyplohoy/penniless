@@ -118,30 +118,23 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     assert name in captured.err
 
 
-class FailingRepository:
-    """Raise an OSError on each add, as storage on a full disk can do.
+class FailingRepository(InMemoryTransactionRepository):
+    """Raise an OSError when it stores, as storage on a full disk can do.
 
-    This class implements the `TransactionRepository` port.
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
     """
 
-    def add(self, transaction: Transaction) -> None:
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
         """Raise an OSError.
 
         Args:
-            transaction: The transaction. The stub does not store it.
+            transactions: The transactions. The stub does not store them.
 
         Raises:
             OSError: Always.
         """
         raise OSError("disk full")
-
-    def list_all(self) -> tuple[Transaction, ...]:
-        """Return no transactions.
-
-        Returns:
-            An empty tuple.
-        """
-        return ()
 
 
 def test_oserror_after_the_open_is_not_caught() -> None:

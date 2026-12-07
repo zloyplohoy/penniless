@@ -12,11 +12,16 @@ class TransactionRepository(Protocol):
     supplies the implementation.
     """
 
-    def add(self, transaction: Transaction) -> None:
-        """Store one transaction.
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+        """Store all the transactions, or store none of them.
+
+        If the method cannot store one of the transactions, it stores none of
+        them. Thus a failure does not leave part of the transactions in the
+        repository.
 
         Args:
-            transaction: The transaction to store.
+            transactions: The transactions to store, in the order to store
+                them. ``list_all`` gives them back in this order.
         """
         ...
 

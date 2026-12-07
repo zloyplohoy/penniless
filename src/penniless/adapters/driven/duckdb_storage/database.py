@@ -41,10 +41,10 @@ def migrate(
 
     The database keeps its version in the one row of the schema_version table.
     The function applies each migration and the change of the version together,
-    between BEGIN and COMMIT: both or neither. If a migration fails, the
-    function rolls back that migration and raises the error again. The
-    migrations before it stay applied. After a different error, for example
-    KeyboardInterrupt, close the connection: that discards the change.
+    between BEGIN and COMMIT: both or neither. If a migration fails, or if a
+    different exception occurs, for example KeyboardInterrupt, the function
+    rolls back that migration and raises the exception again. The migrations
+    before it stay applied.
 
     The connection must not be between BEGIN and COMMIT when you call this
     function, because the function starts and ends its own.
@@ -69,24 +69,36 @@ def migrate(
     for version, migration_sql in enumerate(
         migrations[current_version:], start=current_version + 1
     ):
-        with _transaction(connection):
+        with transaction(connection):
             connection.execute(migration_sql)
             _set_current_schema_version(connection, version)
 
 
 @contextmanager
-def _transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
+def transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
     """Run the with block between BEGIN and COMMIT: all of it or none of it.
 
-    If the with block raises duckdb.Error, roll back and raise that error
-    again. If the rollback also fails, for example because the with block
-    ended the transaction, ignore the error of the rollback. The caller gets
-    the error that caused the failure.
+    If the with block raises an exception of any type, roll back and raise
+    that exception again. This includes KeyboardInterrupt, so the connection
+    does not stay in a failed database transaction. If the rollback also
+    fails, for example because the with block ended the database transaction,
+    ignore the error of the rollback. The caller gets the exception that
+    caused the failure.
+
+    The connection must not be between BEGIN and COMMIT when the with block
+    starts. DuckDB cannot put a database transaction in another one.
+
+    Args:
+        connection: The connection to the database.
+
+    Raises:
+        duckdb.Error: If BEGIN or COMMIT fails. If COMMIT fails, DuckDB
+            discards the changes of the with block.
     """
     connection.begin()
     try:
         yield
-    except duckdb.Error:
+    except BaseException:
         with suppress(duckdb.Error):
             connection.rollback()
         raise
