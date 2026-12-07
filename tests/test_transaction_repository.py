@@ -76,10 +76,11 @@ def test_lists_added_transactions_in_order(repository: TransactionRepository) ->
     assert repository.list_all() == (first, second, third)
 
 
-def test_adding_no_transactions_changes_nothing(
-    repository: TransactionRepository,
-) -> None:
-    """An empty tuple is valid input, for example from an export with only a header."""
+def test_accepts_an_empty_tuple(repository: TransactionRepository) -> None:
+    """An export with only a header gives an empty tuple. add_all must not fail on it.
+
+    The stored transactions stay the same.
+    """
     t = make_transaction()
     repository.add_all((t,))
 
