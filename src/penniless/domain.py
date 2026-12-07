@@ -39,7 +39,7 @@ class Transaction:
         Raises:
             ValueError: If the account is blank, the amount is not finite,
                 the absolute value of the amount is not less than 10^16, or
-                the amount has more than 2 decimal places.
+                the amount is not a multiple of 0.01.
             TypeError: If started_on is not a date.
         """
         if self.account.strip() == "":
@@ -54,13 +54,13 @@ class Transaction:
                 f" got {self.amount!r}"
             )
 
-        quantized = self.amount.quantize(AMOUNT_QUANTUM)
-        if quantized != self.amount:
+        quantized_amount = self.amount.quantize(AMOUNT_QUANTUM)
+        if quantized_amount != self.amount:
             raise ValueError(
-                f"amount must have at most 2 decimal places, got {self.amount!r}"
+                f"amount must be a multiple of {AMOUNT_QUANTUM}, got {self.amount!r}"
             )
         # This completes the construction of the frozen instance.
-        object.__setattr__(self, "amount", quantized)
+        object.__setattr__(self, "amount", quantized_amount)
 
         if type(self.started_on) is not date:
             raise TypeError(
