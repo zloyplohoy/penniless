@@ -61,20 +61,30 @@ def test_allows_zero_amount_and_empty_description() -> None:
 
 
 @pytest.mark.parametrize(
-    "amount",
+    ("amount", "expected"),
     [
-        pytest.param(Decimal("1.000"), id="trailing-zero"),
-        pytest.param(Decimal("1E+2"), id="positive-exponent"),
+        pytest.param(Decimal("12.3"), "12.30", id="one-decimal-place"),
+        pytest.param(Decimal(5000), "5000.00", id="no-decimal-places"),
+        pytest.param(Decimal("1.000"), "1.00", id="trailing-zero"),
+        pytest.param(Decimal("1E+2"), "100.00", id="positive-exponent"),
+        pytest.param(
+            Decimal("1234567890123456.78" + "0" * 25),
+            "1234567890123456.78",
+            id="many-trailing-zeros",
+        ),
     ],
 )
-def test_allows_amount_with_zeros_after_two_decimal_places(amount: Decimal) -> None:
+def test_stores_amount_with_two_decimal_places(amount: Decimal, expected: str) -> None:
     """An amount is valid if its value has at most 2 decimal places.
 
-    The text of the amount can show more decimal places if they are zeros.
+    The text of the amount can show fewer decimal places, or more decimal
+    places if they are zeros. The constructor stores the same value with
+    exactly 2 decimal places.
     """
     t = replace(make_transaction(), amount=amount)
 
-    assert t.amount == amount
+    assert str(t.amount) == expected
+    assert t.amount.as_tuple().exponent == -2
 
 
 @pytest.mark.parametrize(
