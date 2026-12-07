@@ -7,6 +7,9 @@ from decimal import Decimal
 AMOUNT_LIMIT = Decimal("1E+16")
 """The absolute value of an amount must be less than this limit."""
 
+AMOUNT_QUANTUM = Decimal("0.01")
+"""The smallest step of an amount. Each amount has 2 decimal places."""
+
 
 @dataclass(frozen=True, slots=True)
 class Transaction:
@@ -19,7 +22,8 @@ class Transaction:
         description: The text that the source gives for the counterparty or
             purpose.
         amount: The change to the account balance, in SEK. A negative amount is
-            money out. The amount includes fees.
+            money out. The amount includes fees. After construction, the
+            amount always has exactly 2 decimal places.
     """
 
     account: str
@@ -29,6 +33,8 @@ class Transaction:
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
+
+        Set the amount to the same value with exactly 2 decimal places.
 
         Raises:
             ValueError: If the account is blank, the amount is not finite,
@@ -48,10 +54,13 @@ class Transaction:
                 f" got {self.amount!r}"
             )
 
-        if not self.amount.quantize(Decimal("1.00")) == self.amount:
+        quantized = self.amount.quantize(AMOUNT_QUANTUM)
+        if quantized != self.amount:
             raise ValueError(
                 f"amount must have at most 2 decimal places, got {self.amount!r}"
             )
+        # This completes the construction of the frozen instance.
+        object.__setattr__(self, "amount", quantized)
 
         if type(self.started_on) is not date:
             raise TypeError(
