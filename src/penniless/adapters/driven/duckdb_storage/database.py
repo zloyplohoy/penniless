@@ -69,21 +69,23 @@ def migrate(
     for version, migration_sql in enumerate(
         migrations[current_version:], start=current_version + 1
     ):
-        with transaction(connection):
+        with database_transaction(connection):
             connection.execute(migration_sql)
             _set_current_schema_version(connection, version)
 
 
 @contextmanager
-def transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
+def database_transaction(
+    connection: duckdb.DuckDBPyConnection,
+) -> Generator[None]:
     """Run the with block between BEGIN and COMMIT: all of it or none of it.
 
-    If the with block raises an exception of any type, roll back and raise
-    that exception again. This includes KeyboardInterrupt, so the connection
-    does not stay in a failed database transaction. If the rollback also
-    fails, for example because the with block ended the database transaction,
-    ignore the error of the rollback. The caller gets the exception that
-    caused the failure.
+    If the with block or COMMIT raises an exception of any type, roll back
+    and raise that exception again. This includes KeyboardInterrupt, so the
+    connection does not stay in a failed database transaction. If the
+    rollback also fails, for example because DuckDB already ended the
+    database transaction, ignore the error of the rollback. The caller gets
+    the exception that caused the failure.
 
     The connection must not be between BEGIN and COMMIT when the with block
     starts. DuckDB cannot put a database transaction in another one.
@@ -92,17 +94,17 @@ def transaction(connection: duckdb.DuckDBPyConnection) -> Generator[None]:
         connection: The connection to the database.
 
     Raises:
-        duckdb.Error: If BEGIN or COMMIT fails. If COMMIT fails, DuckDB
-            discards the changes of the with block.
+        duckdb.Error: If BEGIN or COMMIT fails. If COMMIT fails, the
+            changes of the with block are not stored.
     """
     connection.begin()
     try:
         yield
+        connection.commit()
     except BaseException:
         with suppress(duckdb.Error):
             connection.rollback()
         raise
-    connection.commit()
 
 
 def _create_schema_version_table(connection: duckdb.DuckDBPyConnection) -> None:

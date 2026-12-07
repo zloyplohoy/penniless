@@ -10,7 +10,11 @@ import duckdb
 import pytest
 
 from penniless.adapters.driven.duckdb_storage import database
-from penniless.adapters.driven.duckdb_storage.database import migrate, open_database
+from penniless.adapters.driven.duckdb_storage.database import (
+    database_transaction,
+    migrate,
+    open_database,
+)
 
 CREATE_A = "CREATE TABLE a (x INTEGER)"
 CREATE_B = "CREATE TABLE b (x INTEGER)"
@@ -116,3 +120,30 @@ def test_migrate_rejects_a_database_that_is_newer_than_the_migrations() -> None:
 
         with pytest.raises(RuntimeError, match="must be at most 1, got 2"):
             migrate(connection, [CREATE_A])
+
+
+def insert_one_with_a_conflict(
+    first: duckdb.DuckDBPyConnection, second: duckdb.DuckDBPyConnection
+) -> None:
+    """Insert 1 with the second cursor, then let the first cursor commit 1 before it.
+
+    Thus the COMMIT of the second cursor fails.
+    """
+    with database_transaction(second):
+        second.execute("INSERT INTO a VALUES (1)")
+        with database_transaction(first):
+            first.execute("INSERT INTO a VALUES (1)")
+
+
+def test_the_connection_works_after_a_failed_commit() -> None:
+    """A failed COMMIT stores nothing and does not leave a database transaction open."""
+    connection = duckdb.connect()
+    connection.execute("CREATE TABLE a (x INTEGER PRIMARY KEY)")
+    first, second = connection.cursor(), connection.cursor()
+
+    with pytest.raises(duckdb.TransactionException, match="Failed to commit"):
+        insert_one_with_a_conflict(first, second)
+
+    with database_transaction(second):
+        second.execute("INSERT INTO a VALUES (2)")
+    assert connection.execute("SELECT x FROM a ORDER BY x").fetchall() == [(1,), (2,)]

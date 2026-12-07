@@ -2,9 +2,7 @@
 
 import duckdb
 
-from penniless.adapters.driven.duckdb_storage.database import (
-    transaction as duckdb_transaction,
-)
+from penniless.adapters.driven.duckdb_storage.database import database_transaction
 from penniless.domain import Transaction
 
 
@@ -44,7 +42,7 @@ class DuckDBTransactionRepository:
         rows = [
             (t.account, t.started_on, t.description, t.amount) for t in transactions
         ]
-        with duckdb_transaction(self._connection):
+        with database_transaction(self._connection):
             self._connection.executemany(
                 """
                 INSERT INTO transactions (account, started_on, description, amount)
