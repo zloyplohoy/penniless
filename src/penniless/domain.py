@@ -8,7 +8,7 @@ AMOUNT_LIMIT = Decimal("1E+16")
 """The absolute value of an amount must be less than this limit."""
 
 AMOUNT_QUANTUM = Decimal("0.01")
-"""The smallest step of an amount. Each amount has 2 decimal places."""
+"""The smallest step of an amount. Each amount is a multiple of this step."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +23,7 @@ class Transaction:
             purpose.
         amount: The change to the account balance, in SEK. A negative amount is
             money out. The amount includes fees. After construction, the
-            amount always has exactly 2 decimal places.
+            amount always has the same exponent as AMOUNT_QUANTUM.
     """
 
     account: str
@@ -34,12 +34,13 @@ class Transaction:
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
 
-        Set the amount to the same value with exactly 2 decimal places.
+        Set the amount to the same value with the exponent of AMOUNT_QUANTUM.
 
         Raises:
             ValueError: If the account is blank, the amount is not finite,
-                the absolute value of the amount is not less than 10^16, or
-                the amount is not a multiple of 0.01.
+                the absolute value of the amount is not less than
+                AMOUNT_LIMIT, or the amount is not a multiple of
+                AMOUNT_QUANTUM.
             TypeError: If started_on is not a date.
         """
         if self.account.strip() == "":
