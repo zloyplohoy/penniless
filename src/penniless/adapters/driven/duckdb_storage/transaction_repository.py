@@ -39,7 +39,7 @@ class DuckDBTransactionRepository:
         if not transactions:
             # executemany rejects an empty list of parameters.
             return
-        rows = [
+        parameters = [
             (t.account, t.started_on, t.description, t.amount) for t in transactions
         ]
         with database_transaction(self._connection):
@@ -48,7 +48,7 @@ class DuckDBTransactionRepository:
                 INSERT INTO transactions (account, started_on, description, amount)
                 VALUES (?, ?, ?, ?)
                 """,
-                rows,
+                parameters,
             )
 
     def list_all(self) -> tuple[Transaction, ...]:
@@ -57,7 +57,7 @@ class DuckDBTransactionRepository:
         Returns:
             All transactions in the repository, in the order they were added.
         """
-        rows = self._connection.execute(
+        result = self._connection.execute(
             """
             SELECT account, started_on, description, amount
             FROM transactions
@@ -71,5 +71,5 @@ class DuckDBTransactionRepository:
                 description=description,
                 amount=amount,
             )
-            for account, started_on, description, amount in rows
+            for account, started_on, description, amount in result
         )

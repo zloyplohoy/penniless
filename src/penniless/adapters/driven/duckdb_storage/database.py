@@ -44,7 +44,9 @@ def migrate(
     between BEGIN and COMMIT: both or neither. If a migration fails, or if a
     different exception occurs, for example KeyboardInterrupt, the function
     rolls back that migration and raises the exception again. The migrations
-    before it stay applied.
+    before it stay applied. After a KeyboardInterrupt, close the connection.
+    An interrupt during COMMIT or during the rollback can leave the database
+    transaction open, and closing the connection discards it.
 
     The connection must not be between BEGIN and COMMIT when you call this
     function, because the function starts and ends its own.
@@ -80,12 +82,15 @@ def database_transaction(
 ) -> Generator[None]:
     """Run the with block between BEGIN and COMMIT: all of it or none of it.
 
-    If the with block raises an exception of any type, roll back and raise
-    that exception again. This includes KeyboardInterrupt, so the connection
-    does not stay in a failed database transaction. If the rollback also
-    fails, for example because the with block ended the database
-    transaction, ignore the error of the rollback. The caller gets the
-    exception that caused the failure.
+    If the with block raises an exception of any type, also
+    KeyboardInterrupt, roll back and raise that exception again. If the
+    rollback fails with duckdb.Error, for example because the with block
+    ended the database transaction, ignore the error of the rollback. The
+    caller gets the exception that caused the failure.
+
+    An interrupt, such as KeyboardInterrupt, during COMMIT or during the
+    rollback can leave the connection in the database transaction. Then the
+    next BEGIN fails. After such an interrupt, close the connection.
 
     COMMIT runs only after the with block ends without an exception. Thus
     an exception after a successful COMMIT does not cause a rollback, and
