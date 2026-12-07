@@ -80,12 +80,16 @@ def database_transaction(
 ) -> Generator[None]:
     """Run the with block between BEGIN and COMMIT: all of it or none of it.
 
-    If the with block or COMMIT raises an exception of any type, roll back
-    and raise that exception again. This includes KeyboardInterrupt, so the
-    connection does not stay in a failed database transaction. If the
-    rollback also fails, for example because DuckDB already ended the
-    database transaction, ignore the error of the rollback. The caller gets
-    the exception that caused the failure.
+    If the with block raises an exception of any type, roll back and raise
+    that exception again. This includes KeyboardInterrupt, so the connection
+    does not stay in a failed database transaction. If the rollback also
+    fails, for example because the with block ended the database
+    transaction, ignore the error of the rollback. The caller gets the
+    exception that caused the failure.
+
+    COMMIT runs only after the with block ends without an exception. Thus
+    an exception after a successful COMMIT does not cause a rollback, and
+    the caller is not told that the changes are not stored.
 
     The connection must not be between BEGIN and COMMIT when the with block
     starts. DuckDB cannot put a database transaction in another one.
@@ -94,17 +98,19 @@ def database_transaction(
         connection: The connection to the database.
 
     Raises:
-        duckdb.Error: If BEGIN or COMMIT fails. If COMMIT fails, the
-            changes of the with block are not stored.
+        duckdb.Error: If BEGIN or COMMIT fails. If COMMIT fails, DuckDB
+            ends the database transaction and does not store the changes of
+            the with block.
     """
     connection.begin()
     try:
         yield
-        connection.commit()
     except BaseException:
         with suppress(duckdb.Error):
             connection.rollback()
         raise
+    else:
+        connection.commit()
 
 
 def _create_schema_version_table(connection: duckdb.DuckDBPyConnection) -> None:
