@@ -12,11 +12,21 @@ class TransactionRepository(Protocol):
     supplies the implementation.
     """
 
-    def add(self, transaction: Transaction) -> None:
-        """Store one transaction.
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+        """Store all the transactions, or store none of them.
+
+        If the method cannot store one of the transactions, it stores none of
+        them. Thus a failure does not leave part of the transactions in the
+        repository.
 
         Args:
-            transaction: The transaction to store.
+            transactions: The transactions to store, in the order to store
+                them. ``list_all`` gives them back in this order.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a full disk or a database file that a different
+                process uses. Then the method stores none of the transactions.
         """
         ...
 
@@ -27,8 +37,28 @@ class TransactionRepository(Protocol):
             All transactions in the repository, in the order they were added.
             The result is a tuple, so a caller cannot change the stored
             transactions through it.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
         """
         ...
+
+
+class StorageError(Exception):
+    """Tell that the storage failed for a reason outside the app.
+
+    The core defines this error, and a ``TransactionRepository`` raises only
+    this error when its storage fails. Examples are a full disk, a database
+    file that a different process uses, or a COMMIT that fails. An adapter
+    converts the errors of its libraries to this error with
+    ``raise ... from err``, so the original error stays available as
+    ``__cause__``. Callers catch this error and not the errors of the
+    libraries.
+
+    An error that comes from a bug, for example SQL that does not fit the
+    schema, is not a ``StorageError``. The adapter does not convert it.
+    """
 
 
 class ExportReader(Protocol):

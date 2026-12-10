@@ -5,7 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from penniless.ports import InvalidExportError
+from penniless.ports import InvalidExportError, StorageError
 from penniless.services.ingest_service import IngestService
 
 
@@ -67,6 +67,9 @@ def run(argv: Sequence[str], ingest_service: IngestService) -> int:
             report = ingest_service.ingest(export_file, account_name)
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")
+        return 1
+    except StorageError as err:
+        _print_error(f"failed to ingest {export_path}: {err}")
         return 1
 
     print(f"ingested {report.inserted} transactions, total {report.total}")
