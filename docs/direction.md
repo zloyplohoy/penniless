@@ -38,7 +38,7 @@ arrive when real code needs it, with the reasoning understood.
 
 ## Concepts worth learning along the way
 
-- **Ports and adapters:** core code talks to interfaces; concrete tech (DuckDB, parsers, UI) plugs in from outside.
+- **Ports and adapters:** core code talks to interfaces; concrete tech (SQLite, parsers, UI) plugs in from outside.
 - **Composition root:** one place that builds the concrete pieces and hands them to the core.
 - **Dependency inversion:** high-level use cases don't depend on low-level details; both depend on abstractions.
 - **Layered data (medallion):** raw data kept apart from cleaned data, with analytics on top, so the system can be reprocessed.
@@ -50,7 +50,7 @@ arrive when real code needs it, with the reasoning understood.
 Roughly how it might unfold. Reorder, merge or drop steps as the code teaches you things.
 
 - A `Transaction` model and a repository interface, proven with an in-memory implementation and a test.
-- A DuckDB-backed repository behind the same interface.
+- A SQLite-backed repository behind the same interface.
 - One real CSV parser and an ingestion use case that's idempotent.
 - Categorization.
 - A minimal UI: upload, transaction list, one summary.

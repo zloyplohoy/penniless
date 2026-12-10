@@ -5,14 +5,20 @@ builds a new, empty repository, and add the name of the fixture to the
 `repository` fixture params.
 """
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
+)
+from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
 )
 from penniless.domain import Transaction
 from penniless.ports import TransactionRepository
@@ -37,7 +43,14 @@ def memory_repository() -> TransactionRepository:
     return InMemoryTransactionRepository()
 
 
-@pytest.fixture(params=["memory_repository"])
+@pytest.fixture
+def sqlite_repository(tmp_path: Path) -> Iterator[TransactionRepository]:
+    """Yield an empty SQLite repository on a temporary file."""
+    with open_database(tmp_path / "penniless.sqlite") as connection:
+        yield SQLiteTransactionRepository(connection)
+
+
+@pytest.fixture(params=["memory_repository", "sqlite_repository"])
 def repository(request: pytest.FixtureRequest) -> TransactionRepository:
     """Build a new, empty repository for each adapter in params."""
     return request.getfixturevalue(request.param)

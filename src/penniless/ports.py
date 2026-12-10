@@ -8,7 +8,7 @@ from penniless.domain import Transaction
 class TransactionRepository(Protocol):
     """Store transactions and give them back.
 
-    The core uses only this port. A storage adapter, such as one for DuckDB,
+    The core uses only this port. A storage adapter, such as one for SQLite,
     supplies the implementation.
     """
 

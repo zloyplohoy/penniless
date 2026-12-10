@@ -5,11 +5,6 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
 
 ## Decided
 
-### D2 — DuckDB for storage  (2026-11-22)
-- **Why:** embedded, zero-ops, built for analytical queries over a local file.
-- **Means:** one local database file under `data/`, which must be gitignored (it holds real financial data);
-  accessed only from a storage adapter.
-
 ### D3 — Hexagonal architecture (ports and adapters)  (2026-11-22)
 - **Why:** learning goal, and cheap swaps of parsers, storage, categorizer and UI.
 - **Means:** core (domain + services) depends only on interfaces (`typing.Protocol`); core never imports
@@ -83,6 +78,10 @@ Architectural decisions that the owner has **confirmed**. Anything not listed un
     never edited, moved or removed. A new migration corrects an old one.
   - **No rollbacks:** a migration has no "down" step, and the app cannot go back to an earlier schema
     version. To undo a change, write a new migration.
+
+### D13 — SQLite for storage (2026-12-10)
+- **Why:** one local file and ordinary SQL are enough. An analytical engine does not earn a dependency for this app.
+- **Means:** one local database file under `data/`, which must be gitignored (it holds real financial data), accessed only from a storage adapter.
 
 ## Leaning
 
