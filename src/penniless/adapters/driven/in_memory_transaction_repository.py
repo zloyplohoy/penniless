@@ -15,13 +15,17 @@ class InMemoryTransactionRepository:
         """Make an empty repository."""
         self._items: list[Transaction] = []
 
-    def add(self, transaction: Transaction) -> None:
-        """Store one transaction.
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+        """Store all the transactions, or store none of them.
+
+        Adding items to a list in memory cannot fail partway, so the method
+        always stores all of them.
 
         Args:
-            transaction: The transaction to store.
+            transactions: The transactions to store, in the order to store
+                them.
         """
-        self._items.append(transaction)
+        self._items.extend(transactions)
 
     def list_all(self) -> tuple[Transaction, ...]:
         """Return all stored transactions.

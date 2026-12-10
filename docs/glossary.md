@@ -9,7 +9,7 @@ depends on something still Open, it is marked **(provisional)**.
 | Term | Meaning | Avoid |
 |---|---|---|
 | **account** | A place that holds money or debt and has its own balance: a bank account or a card. A transaction belongs to exactly one account. | wallet, card (for the account), source |
-| **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment |
+| **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment, database transaction (a group of database changes) |
 | **amount** | The change to the balance of the account the transaction belongs to. Negative = money out, positive = money in. Fees are included. Exact decimal, never a float. Always in SEK. | value, sum, total (a total is a sum of amounts) |
 | **balance** | The money on an account after a transaction, as the bank reports it. Not part of `Transaction` today. | saldo, running total |
 | **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
@@ -39,6 +39,7 @@ depends on something still Open, it is marked **(provisional)**.
 | **adapter** | Code outside the core that connects the core to one thing outside the app, such as a database, a file format or a user. Each adapter is a driving adapter or a driven adapter. | plugin, integration, connector |
 | **driving adapter** | An adapter that starts the work. It accepts input from a user or from a different system and calls a service. It contains no business rules. Example: the command line. | primary adapter, controller |
 | **driven adapter** | An adapter that the core uses through a port. It implements one port with one technology. Examples: a repository, an export reader. | secondary adapter, backend, driver |
+| **database transaction** | A group of changes to the database between BEGIN and COMMIT. The database stores all of them or none of them. | transaction (alone, for this meaning: a transaction is a movement of money), tx, DB transaction |
 
 ## Source column names
 

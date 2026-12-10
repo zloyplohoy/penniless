@@ -59,9 +59,11 @@ class IngestService:
         Raises:
             InvalidExportError: If the export is bad. The service does not
                 change the error of the export reader.
+            StorageError: If the repository cannot store the transactions.
+                Then it stores none of them. The service does not change the
+                error of the repository.
         """
         transactions = self._reader.read(export, account)
         total = sum((t.amount for t in transactions), start=Decimal(0))
-        for transaction in transactions:
-            self._repository.add(transaction)
+        self._repository.add_all(transactions)
         return IngestReport(inserted=len(transactions), total=total)

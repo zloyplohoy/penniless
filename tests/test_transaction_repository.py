@@ -5,14 +5,20 @@ builds a new, empty repository, and add the name of the fixture to the
 `repository` fixture params.
 """
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
+)
+from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
 )
 from penniless.domain import Transaction
 from penniless.ports import TransactionRepository
@@ -37,7 +43,14 @@ def memory_repository() -> TransactionRepository:
     return InMemoryTransactionRepository()
 
 
-@pytest.fixture(params=["memory_repository"])
+@pytest.fixture
+def sqlite_repository(tmp_path: Path) -> Iterator[TransactionRepository]:
+    """Yield an empty SQLite repository on a temporary file."""
+    with open_database(tmp_path / "penniless.sqlite") as connection:
+        yield SQLiteTransactionRepository(connection)
+
+
+@pytest.fixture(params=["memory_repository", "sqlite_repository"])
 def repository(request: pytest.FixtureRequest) -> TransactionRepository:
     """Build a new, empty repository for each adapter in params."""
     return request.getfixturevalue(request.param)
@@ -55,18 +68,53 @@ def test_lists_added_transactions_in_order(repository: TransactionRepository) ->
     """The repository gives the transactions in the order they were added."""
     first = make_transaction()
     second = replace(make_transaction(), description="Coffee")
+    third = replace(make_transaction(), description="Rent")
 
-    repository.add(first)
-    repository.add(second)
+    repository.add_all((first, second))
+    repository.add_all((third,))
 
-    assert repository.list_all() == (first, second)
+    assert repository.list_all() == (first, second, third)
+
+
+def test_accepts_an_empty_tuple(repository: TransactionRepository) -> None:
+    """An export with only a header gives an empty tuple. add_all must not fail on it.
+
+    The stored transactions stay the same.
+    """
+    t = make_transaction()
+    repository.add_all((t,))
+
+    repository.add_all(())
+
+    assert repository.list_all() == (t,)
 
 
 def test_keeps_equal_transactions(repository: TransactionRepository) -> None:
     """Two equal transactions are both kept. The repository does not deduplicate."""
     t = make_transaction()
 
-    repository.add(t)
-    repository.add(t)
+    repository.add_all((t, t))
 
     assert repository.list_all() == (t, t)
+
+
+def test_keeps_the_exact_amount_at_the_limits(
+    repository: TransactionRepository,
+) -> None:
+    """The amounts at both limits and the smallest step come back unchanged."""
+    most_out = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
+    most_in = replace(make_transaction(), amount=Decimal("9999999999999999.99"))
+    smallest = replace(make_transaction(), amount=Decimal("0.01"))
+
+    repository.add_all((most_out, most_in, smallest))
+
+    assert repository.list_all() == (most_out, most_in, smallest)
+
+
+def test_keeps_the_description_exactly(repository: TransactionRepository) -> None:
+    """Quotes, a semicolon and letters that are not ASCII come back unchanged."""
+    t = replace(make_transaction(), description="Café 'Ö'; DROP TABLE x")
+
+    repository.add_all((t,))
+
+    assert repository.list_all() == (t,)

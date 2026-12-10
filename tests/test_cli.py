@@ -15,7 +15,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driving import cli
 from penniless.domain import Transaction
-from penniless.ports import TransactionRepository
+from penniless.ports import StorageError, TransactionRepository
 from penniless.services.ingest_service import IngestService
 
 ACCOUNT = "revolut-main"
@@ -118,38 +118,68 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     assert name in captured.err
 
 
-class FailingRepository:
-    """Raise an OSError on each add, as storage on a full disk can do.
+class FailingRepository(InMemoryTransactionRepository):
+    """Raise an OSError when it stores, as storage on a full disk can do.
 
-    This class implements the `TransactionRepository` port.
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
     """
 
-    def add(self, transaction: Transaction) -> None:
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
         """Raise an OSError.
 
         Args:
-            transaction: The transaction. The stub does not store it.
+            transactions: The transactions. The stub does not store them.
 
         Raises:
             OSError: Always.
         """
         raise OSError("disk full")
 
-    def list_all(self) -> tuple[Transaction, ...]:
-        """Return no transactions.
-
-        Returns:
-            An empty tuple.
-        """
-        return ()
-
 
 def test_oserror_after_the_open_is_not_caught() -> None:
-    """Only the open call is in the try block, so a storage error stays a bug.
+    """An OSError from the repository is a bug, so the CLI does not catch it.
 
-    The CLI must not report a storage error as a file that it cannot open.
+    The port does not define OSError. The CLI must not report it as a file
+    that it cannot open.
     """
     service = IngestService(RevolutExportReader(), FailingRepository())
 
     with pytest.raises(OSError, match="disk full"):
         cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+
+
+class StorageErrorRepository(InMemoryTransactionRepository):
+    """Raise a StorageError when it stores, as a full disk can cause.
+
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
+    """
+
+    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+        """Raise a StorageError.
+
+        Args:
+            transactions: The transactions. The stub does not store them.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot store the transactions: disk full")
+
+
+def test_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError becomes one line on stderr and the exit code 1."""
+    service = IngestService(RevolutExportReader(), StorageErrorRepository())
+
+    exit_code = cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        f"penniless: failed to ingest {FIXTURE}: "
+        "cannot store the transactions: disk full\n"
+    )

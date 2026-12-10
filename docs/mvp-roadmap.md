@@ -64,9 +64,9 @@ decided at the step that first needs them.
 9. Composition root + CLI entry point. **Check:** `ingest revolut.csv` prints a count and a total.
 
 ### 2. Real storage
-10. Add DuckDB and pick a schema-creation approach (decides schema creation and migrations). **Check:** a
+10. Add SQLite and pick a schema-creation approach (decides schema creation and migrations). **Check:** a
     database file appears in `data/`.
-11. DuckDB repository adapter + contract tests run against both adapters. **Check:** both pass.
+11. SQLite repository adapter + contract tests run against both adapters. **Check:** both pass.
 12. Swap the adapter in the composition root only. **Check:** data survives between runs; `list`
     shows it.
 13. First gold view (monthly in/out per account) behind a read port. **Check:** `report monthly`
@@ -115,7 +115,7 @@ FastAPI with an upload page and a table page over the same services.
 
 - Test fixtures are synthetic; real statements never get committed.
 - The UI is left out of the MVP; a CLI is the first adapter that drives the app.
-- Category and mapping storage leans toward a DuckDB table, to be decided at step 28.
+- Category and mapping storage leans toward a SQLite table, to be decided at step 28.
 
 ## Left to the builder
 
