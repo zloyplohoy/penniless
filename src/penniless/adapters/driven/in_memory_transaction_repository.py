@@ -30,8 +30,8 @@ class InMemoryTransactionRepository:
 
         If an export with the same sha256 is stored, the method keeps that
         export and its rows, and does not add this export or its rows. The
-        method checks the source of each transaction before it changes
-        anything. Thus a bad source stores nothing.
+        method checks the source row of each transaction before it changes
+        anything. Thus a bad source row stores nothing.
 
         Args:
             export: The export that the rows and the transactions came from.
@@ -44,7 +44,7 @@ class InMemoryTransactionRepository:
             skipped.
 
         Raises:
-            ValueError: If the source of a transaction is not a row of this
+            ValueError: If the source row of a transaction is not a row of this
                 export or a stored row of a stored export.
         """
         new_rows = (
@@ -52,7 +52,7 @@ class InMemoryTransactionRepository:
             if export.sha256 in self._rows
             else {export.sha256: tuple(sorted(rows, key=lambda row: row.line))}
         )
-        _check_sources(transactions, {**self._rows, **new_rows})
+        _check_source_rows(transactions, {**self._rows, **new_rows})
         if new_rows:
             self._exports.append(export)
             self._rows.update(new_rows)
@@ -63,8 +63,8 @@ class InMemoryTransactionRepository:
     ) -> StoredCounts:
         """Remove all stored transactions, and store these by their identity.
 
-        The method checks the source of each transaction before it removes
-        the stored transactions. Thus a bad source changes nothing.
+        The method checks the source row of each transaction before it removes
+        the stored transactions. Thus a bad source row changes nothing.
 
         Args:
             transactions: The transactions to store, in the order to store
@@ -75,10 +75,10 @@ class InMemoryTransactionRepository:
             skipped.
 
         Raises:
-            ValueError: If the source of a transaction is not a stored row of
+            ValueError: If the source row of a transaction is not a stored row of
                 a stored export.
         """
-        _check_sources(transactions, self._rows)
+        _check_source_rows(transactions, self._rows)
         self._items = {}
         return self._store(transactions)
 
@@ -88,7 +88,7 @@ class InMemoryTransactionRepository:
             identity = (transaction.account, transaction.identity_key)
             stored = self._items.get(identity)
             if stored == transaction:
-                # A skip keeps the stored transaction with its source.
+                # A skip keeps the stored transaction with its source row.
                 skipped += 1
                 continue
             if stored is None:
@@ -129,17 +129,17 @@ class InMemoryTransactionRepository:
         return self._rows.get(sha256, ())
 
 
-def _check_sources(
+def _check_source_rows(
     transactions: tuple[Transaction, ...], rows: dict[str, tuple[ExportRow, ...]]
 ) -> None:
-    sources = {
+    source_rows = {
         SourceRow(sha256=sha256, line=row.line)
         for sha256, export_rows in rows.items()
         for row in export_rows
     }
     for transaction in transactions:
-        if transaction.source not in sources:
+        if transaction.source_row not in source_rows:
             raise ValueError(
-                f"source must be a stored row of a stored export,"
-                f" got {transaction.source!r}"
+                f"source_row must be a stored row of a stored export,"
+                f" got {transaction.source_row!r}"
             )

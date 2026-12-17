@@ -55,22 +55,22 @@ class TransactionRepository(Protocol):
         in the order of the tuple:
 
         - If the repository does not have the same transaction, the method
-          inserts it after all stored transactions, with its source.
+          inserts it after all stored transactions, with its source row.
         - If the repository has the same transaction with the same
           started_on, description and amount, the method skips it. The
-          stored transaction keeps its source, because a skip changes
+          stored transaction keeps its source row, because a skip changes
           nothing.
         - If the repository has the same transaction with a different value,
           the method updates the stored transaction to the new values and
-          the new source, because the stored values now come from that row.
+          the new source row, because the stored values now come from that row.
           The transaction keeps its position in the order of ``list_all``.
 
         If the tuple has the same transaction two or more times, the method
         stores each one as if it came in a later call. Thus the last one
         wins.
 
-        The source of each transaction must be a row of this export or a
-        stored row of a stored export. A different source is a bug. Then the
+        The source row of each transaction must be a row of this export or a
+        stored row of a stored export. A different source row is a bug. Then the
         method raises an error that is not a ``StorageError``, and stores
         nothing.
 
@@ -105,8 +105,8 @@ class TransactionRepository(Protocol):
         If the method cannot store one of the transactions, it keeps the
         transactions that were stored before the call.
 
-        The source of each transaction must be a stored row of a stored
-        export. A different source is a bug. Then the method raises an error
+        The source row of each transaction must be a stored row of a stored
+        export. A different source row is a bug. Then the method raises an error
         that is not a ``StorageError``, and keeps the transactions that were
         stored before the call.
 
@@ -148,7 +148,7 @@ class TransactionRepository(Protocol):
         Returns:
             All transactions in the repository, in the order they were first
             inserted. An update does not change the order. Each transaction
-            has the source of its stored values. The result is a tuple, so a
+            has the source row of its stored values. The result is a tuple, so a
             caller cannot change the stored transactions through it.
 
         Raises:
@@ -282,7 +282,7 @@ class ExportReader(Protocol):
             conversion is all or nothing: the tuple is complete before the
             method returns.
 
-            The source of each transaction is the sha256 of the export and
+            The source row of each transaction is the sha256 of the export and
             the line of the row that gave the transaction.
 
             The adapter makes the identity key of each transaction only from

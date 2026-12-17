@@ -190,7 +190,7 @@ def _transactions(
             identity_key=_IDENTITY_SEPARATOR.join(
                 (*identity, str(occurrences[identity]))
             ),
-            source=SourceRow(sha256=export.sha256, line=export_row.line),
+            source_row=SourceRow(sha256=export.sha256, line=export_row.line),
         )
 
 

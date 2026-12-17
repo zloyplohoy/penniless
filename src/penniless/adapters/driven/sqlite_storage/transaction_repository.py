@@ -25,7 +25,7 @@ class SQLiteTransactionRepository:
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
     transaction amount. export_row_id holds the id of the row in export_rows
-    that is the source of the transaction. ingested_at holds ISO 8601 text in
+    that is the source row of the transaction. ingested_at holds ISO 8601 text in
     UTC. cells holds a JSON object of the cells of one row, in column order.
     """
 
@@ -68,7 +68,7 @@ class SQLiteTransactionRepository:
             StorageError: The connection is closed, or the database is locked.
                 Nothing is stored.
             sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source is not a stored row, or two rows
+                example because its source row is not a stored row, or two rows
                 have the same line. Nothing is stored.
         """
         try:
@@ -131,7 +131,7 @@ class SQLiteTransactionRepository:
             StorageError: The connection is closed, or the database is locked.
                 The transactions table does not change.
             sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source is not a stored row. The
+                example because its source row is not a stored row. The
                 transactions table does not change.
         """
         try:
@@ -150,7 +150,7 @@ class SQLiteTransactionRepository:
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
         #
-        # A source without a stored row makes export_row_id NULL. Then the
+        # A source row that is not stored makes export_row_id NULL. Then the
         # NOT NULL constraint rejects the transaction, also before a skip.
         self._connection.executemany(
             """
@@ -178,8 +178,8 @@ class SQLiteTransactionRepository:
                     transaction.started_on.isoformat(),
                     transaction.description,
                     int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
-                    transaction.source.sha256,
-                    transaction.source.line,
+                    transaction.source_row.sha256,
+                    transaction.source_row.line,
                 )
                 for transaction in transactions
             ],
@@ -204,7 +204,7 @@ class SQLiteTransactionRepository:
         """Build a Transaction for each stored transaction, oldest first.
 
         started_on comes back from ISO text. amount comes back from the integer
-        step count. source comes back from the stored row and its export.
+        step count. source_row comes back from the stored row and its export.
 
         Returns:
             The stored transactions, in the order of their first insert.
@@ -239,7 +239,7 @@ class SQLiteTransactionRepository:
                 description=description,
                 amount=Decimal(amount) * AMOUNT_QUANTUM,
                 identity_key=identity_key,
-                source=SourceRow(sha256=sha256, line=line),
+                source_row=SourceRow(sha256=sha256, line=line),
             )
             for (
                 account,

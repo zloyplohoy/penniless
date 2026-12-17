@@ -36,7 +36,7 @@ def make_transaction(identity_key: str = "key-1") -> Transaction:
         description="Transit",
         amount=Decimal("-38.00"),
         identity_key=identity_key,
-        source=SourceRow(sha256="a" * 64, line=2),
+        source_row=SourceRow(sha256="a" * 64, line=2),
     )
 
 
@@ -383,12 +383,12 @@ def test_lists_each_transaction_with_its_source(
     repository: TransactionRepository,
 ) -> None:
     """Each transaction comes back with the row that gave it."""
-    first = replace(make_transaction("key-1"), source=source("a" * 64, 2))
-    second = replace(make_transaction("key-2"), source=source("a" * 64, 4))
+    first = replace(make_transaction("key-1"), source_row=source("a" * 64, 2))
+    second = replace(make_transaction("key-2"), source_row=source("a" * 64, 4))
 
     repository.add_export(make_export(), ROWS, (first, second))
 
-    assert [t.source for t in repository.list_all()] == [
+    assert [t.source_row for t in repository.list_all()] == [
         source("a" * 64, 2),
         source("a" * 64, 4),
     ]
@@ -398,27 +398,27 @@ def test_an_update_moves_the_source_to_the_new_row(
     repository: TransactionRepository,
 ) -> None:
     """The stored values come from the new row, so the source is that row."""
-    first = replace(make_transaction(), source=source("a" * 64, 2))
-    changed = replace(first, description="Transit SL", source=source("b" * 64, 3))
+    first = replace(make_transaction(), source_row=source("a" * 64, 2))
+    changed = replace(first, description="Transit SL", source_row=source("b" * 64, 3))
     repository.add_export(make_export("a" * 64), ROWS, (first,))
 
     repository.add_export(make_export("b" * 64), ROWS, (changed,))
 
     (stored,) = repository.list_all()
-    assert stored.source == source("b" * 64, 3)
+    assert stored.source_row == source("b" * 64, 3)
 
 
 def test_a_skip_keeps_the_first_source(repository: TransactionRepository) -> None:
     """A skip changes nothing, so the source stays the first row."""
-    first = replace(make_transaction(), source=source("a" * 64, 2))
-    same = replace(first, source=source("b" * 64, 3))
+    first = replace(make_transaction(), source_row=source("a" * 64, 2))
+    same = replace(first, source_row=source("b" * 64, 3))
     repository.add_export(make_export("a" * 64), ROWS, (first,))
 
     counts = repository.add_export(make_export("b" * 64), ROWS, (same,))
 
     assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
     (stored,) = repository.list_all()
-    assert stored.source == source("a" * 64, 2)
+    assert stored.source_row == source("a" * 64, 2)
 
 
 def test_replace_transactions_keeps_the_source_of_the_stored_values(
@@ -432,19 +432,19 @@ def test_replace_transactions_keeps_the_source_of_the_stored_values(
     """
     repository.add_export(make_export("a" * 64), ROWS, ())
     repository.add_export(make_export("b" * 64), ROWS, ())
-    shared = replace(make_transaction("key-1"), source=source("a" * 64, 2))
-    renamed = replace(make_transaction("key-2"), source=source("a" * 64, 3))
+    shared = replace(make_transaction("key-1"), source_row=source("a" * 64, 2))
+    renamed = replace(make_transaction("key-2"), source_row=source("a" * 64, 3))
 
     repository.replace_transactions(
         (
             shared,
             renamed,
-            replace(shared, source=source("b" * 64, 3)),
-            replace(renamed, description="Transit SL", source=source("b" * 64, 2)),
+            replace(shared, source_row=source("b" * 64, 3)),
+            replace(renamed, description="Transit SL", source_row=source("b" * 64, 2)),
         )
     )
 
-    assert [t.source for t in repository.list_all()] == [
+    assert [t.source_row for t in repository.list_all()] == [
         source("a" * 64, 2),
         source("b" * 64, 2),
     ]
@@ -468,7 +468,7 @@ def test_add_export_with_a_source_that_is_not_a_stored_row_stores_nothing(
 ) -> None:
     """The add raises, and the export, its rows and its transactions are not stored."""
     good = make_transaction("key-1")
-    bad = replace(make_transaction("key-2"), source=bad_source)
+    bad = replace(make_transaction("key-2"), source_row=bad_source)
 
     with pytest.raises(BAD_SOURCE_ERRORS):
         repository.add_export(make_export(), ROWS, (good, bad))
@@ -487,7 +487,9 @@ def test_a_bad_source_is_rejected_also_when_the_values_are_the_same(
 
     with pytest.raises(BAD_SOURCE_ERRORS):
         repository.add_export(
-            make_export("b" * 64), (), (replace(stored, source=source("b" * 64, 2)),)
+            make_export("b" * 64),
+            (),
+            (replace(stored, source_row=source("b" * 64, 2)),),
         )
 
     assert repository.list_exports() == (make_export(),)
@@ -500,11 +502,11 @@ def test_replace_transactions_with_a_source_that_is_not_a_stored_row_changes_not
     """The replace raises, and the transactions from before stay."""
     stored = make_transaction("key-1")
     repository.add_export(make_export(), ROWS, (stored,))
-    bad = replace(make_transaction("key-2"), source=source("a" * 64, 5))
+    bad = replace(make_transaction("key-2"), source_row=source("a" * 64, 5))
 
     with pytest.raises(BAD_SOURCE_ERRORS):
         repository.replace_transactions((make_transaction("key-3"), bad))
 
     (kept,) = repository.list_all()
     assert kept == stored
-    assert kept.source == stored.source
+    assert kept.source_row == stored.source_row

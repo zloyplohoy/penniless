@@ -23,7 +23,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         description="Transit",
         amount=Decimal("-38.00"),
         identity_key="key-1",
-        source=SourceRow(sha256="a" * 64, line=2),
+        source_row=SourceRow(sha256="a" * 64, line=2),
     )
     second = Transaction(
         account="revolut-main",
@@ -31,7 +31,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         description="Salary",
         amount=Decimal("25000.00"),
         identity_key="key-2",
-        source=SourceRow(sha256="a" * 64, line=3),
+        source_row=SourceRow(sha256="a" * 64, line=3),
     )
     export = IngestedExport(
         sha256="a" * 64,

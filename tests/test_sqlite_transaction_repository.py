@@ -67,7 +67,9 @@ def test_transactions_survive_reopening_the_database(tmp_path: Path) -> None:
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
         assert repository.list_all() == stored
-        assert [t.source for t in repository.list_all()] == [t.source for t in stored]
+        assert [t.source_row for t in repository.list_all()] == [
+            t.source_row for t in stored
+        ]
         assert connection.execute(
             """
             SELECT started_on, amount, identity_key
@@ -213,7 +215,7 @@ def test_a_database_from_before_identity_keys_loses_its_transactions(
 def test_a_database_from_before_sources_loses_its_transactions(
     tmp_path: Path,
 ) -> None:
-    """A database made before sources cannot tell the row of a transaction.
+    """A database made before source rows cannot tell the row of a transaction.
 
     The migration removes the transactions and keeps the exports and their
     rows. Then an add stores each transaction with its source row, and the
@@ -253,7 +255,7 @@ def test_a_database_from_before_sources_loses_its_transactions(
         repository.add_export(EXPORT, (ROW,), (TRANSIT,))
 
         (stored,) = repository.list_all()
-        assert stored.source == SOURCE
+        assert stored.source_row == SOURCE
         assert SQLiteReportQueries(connection).monthly_totals() == (
             MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
         )

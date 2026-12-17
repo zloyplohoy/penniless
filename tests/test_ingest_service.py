@@ -42,7 +42,7 @@ def make_transaction(identity_key: str = "key-1") -> Transaction:
         description="Pizza Place",
         amount=Decimal("-237.00"),
         identity_key=identity_key,
-        source=SourceRow(sha256="a" * 64, line=ROW.line),
+        source_row=SourceRow(sha256="a" * 64, line=ROW.line),
     )
 
 
@@ -52,7 +52,7 @@ class StubExportReader:
     This class implements the `ExportReader` port. A test sets `given_rows`,
     `given_transactions` or an error before it calls the service. The stub
     records the bytes of the export, but does not parse them. As the port
-    tells, the source of each transaction it gives has the sha256 of the
+    tells, the source row of each transaction it gives has the sha256 of the
     export that it gets. The line of the source stays as the test set it.
     """
 
@@ -102,7 +102,7 @@ class StubExportReader:
         if self.transactions_error is not None:
             raise self.transactions_error
         return tuple(
-            replace(t, source=replace(t.source, sha256=export.sha256))
+            replace(t, source_row=replace(t.source_row, sha256=export.sha256))
             for t in self.given_transactions
         )
 
@@ -210,7 +210,7 @@ def test_stores_each_transaction_with_its_source_row(
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
     (stored,) = repository.list_all()
-    assert stored.source == SourceRow(sha256=SHA256_OF_ABC, line=ROW.line)
+    assert stored.source_row == SourceRow(sha256=SHA256_OF_ABC, line=ROW.line)
 
 
 def test_registers_an_export_without_transactions(
@@ -404,7 +404,7 @@ def test_rebuild_stores_each_transaction_with_its_source_row(
     service.rebuild()
 
     (rebuilt,) = repository.list_all()
-    assert rebuilt.source == SourceRow(sha256="b" * 64, line=ROW.line)
+    assert rebuilt.source_row == SourceRow(sha256="b" * 64, line=ROW.line)
 
 
 def test_rebuild_with_a_bad_row_raises_and_changes_nothing(

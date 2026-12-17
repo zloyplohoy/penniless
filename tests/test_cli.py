@@ -367,7 +367,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 description="Transit",
                 amount=Decimal("-38.00"),
                 identity_key="key-1",
-                source=SourceRow(sha256="a" * 64, line=2),
+                source_row=SourceRow(sha256="a" * 64, line=2),
             ),
             Transaction(
                 account=ACCOUNT,
@@ -375,7 +375,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 description="Salary",
                 amount=Decimal("25000.00"),
                 identity_key="key-2",
-                source=SourceRow(sha256="a" * 64, line=3),
+                source_row=SourceRow(sha256="a" * 64, line=3),
             ),
         ),
     )
