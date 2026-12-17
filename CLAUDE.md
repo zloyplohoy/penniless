@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Project status
 
 Penniless is a personal finance app (ingest bank statements, deduplicate,
@@ -20,8 +18,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
 - Do not refer to decision numbers (such as D10) or other doc entries in code, docstrings, comments or tests.
   The decisions guide agents when they make new work. They do not explain code. Code explains what it does
   in its own words.
-- Favor small, testable increments, and explain the architectural reasoning when introducing a new layer or concept. The user is learning.
-- Suppression comments, such as `# noqa` and `# type: ignore`, are banned. Fix the code.
+- Explain the architectural reasoning when you introduce a new layer or concept. The user is learning.
 - After each code change, run `just check`, `just test` and `just coverage`. All three must pass before you say that the work is complete.
 
 ## Recording decisions
@@ -36,5 +33,4 @@ tests enforce, a choice inside one module, and a decision in a study plan. If a 
 do not draft an entry.
 
 An entry states the rule and its reason, not the mechanism. Write it only after the user confirms. Never record
-your own suggestions as decided. A change in meaning gets a new number and the old entry is deleted; a decided
-Open item is removed from Open.
+your own suggestions as decided.

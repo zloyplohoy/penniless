@@ -3,6 +3,9 @@
 Architectural decisions that the owner has **confirmed**. Anything not listed under
 *Decided* is not a rule. Goals and ideas live in [direction.md](direction.md).
 
+To change the meaning of a decided entry, give it a new number and delete the old entry. When an
+Open item is decided, remove it from Open.
+
 ## Decided
 
 ### D3 — Hexagonal architecture (ports and adapters)  (2026-11-22)
