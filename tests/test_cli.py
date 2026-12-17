@@ -17,7 +17,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
 )
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driving import cli
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.ports import (
     MonthlyTotals,
     ReportQueries,
@@ -167,12 +167,16 @@ class FailingRepository(InMemoryTransactionRepository):
     """
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
         """Raise an OSError.
 
         Args:
             export: The export. The stub does not store it.
+            rows: The rows. The stub does not store them.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -199,12 +203,16 @@ class StorageErrorRepository(InMemoryTransactionRepository):
     """
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
         """Raise a StorageError.
 
         Args:
             export: The export. The stub does not store it.
+            rows: The rows. The stub does not store them.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -239,6 +247,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
     """The list command prints one line for each transaction, then the count."""
     repository.add_export(
         IngestedExport(sha256="a" * 64, name="export.csv", ingested_at=NOW),
+        (),
         (
             Transaction(
                 account=ACCOUNT,

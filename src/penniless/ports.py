@@ -9,38 +9,60 @@ from penniless.domain import ExportRow, IngestedExport, Transaction
 
 
 class TransactionRepository(Protocol):
-    """Store transactions and the exports they came from, and give them back.
+    """Store transactions with their exports and rows, and give them back.
 
     The core uses only this port. A storage adapter, such as one for SQLite,
     supplies the implementation.
     """
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
-        """Store one ingested export and its transactions, or store none of them.
+        """Store one ingested export, its rows and its transactions, or none of them.
 
-        If the method cannot store the export or one of the transactions, it
-        stores none of them. Thus a failure does not leave part of an export
-        in the repository, and the register of exports names only exports
-        whose transactions are stored.
+        If the method cannot store the export, one of the rows or one of the
+        transactions, it stores none of them. Thus a failure does not leave
+        part of an export in the repository, and the register of exports
+        names only exports whose rows and transactions are stored.
 
         If the repository has an export with the same sha256, the method keeps
-        that first export with its name and ingested_at. It does not add a
-        second export. It stores the transactions all the same: this method
-        does not find transactions that the repository has already.
+        that first export with its name, ingested_at and rows. It does not add
+        a second export, and it does not store the rows again: the same bytes
+        give the same rows. It stores the transactions all the same: this
+        method does not find transactions that the repository has already.
 
         Args:
-            export: The export that the transactions came from.
+            export: The export that the rows and the transactions came from.
+            rows: All rows of the export. Each row has a different line. The
+                tuple can be empty.
             transactions: The transactions to store, in the order to store
                 them. ``list_all`` gives them back in this order. The tuple
-                can be empty. Then the method stores only the export.
+                can be empty.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a full disk or a database file that a different
                 process uses. Then the method stores neither the export nor
-                the transactions.
+                its rows nor the transactions.
+        """
+        ...
+
+    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
+        """Return the rows of one ingested export.
+
+        Args:
+            sha256: The SHA-256 hash of the export, as in ``IngestedExport``.
+
+        Returns:
+            The rows of the export, in the order of their lines. An empty
+            tuple if the repository has no export with this sha256.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
         """
         ...
 

@@ -34,7 +34,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         name="export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     )
-    repository.add_export(export, (first, second))
+    repository.add_export(export, (), (first, second))
 
     assert ListService(repository).list_transactions() == (first, second)
 
@@ -57,9 +57,9 @@ def test_list_exports_gives_the_register_in_order() -> None:
         name="november.csv",
         ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     )
-    repository.add_export(first, ())
-    repository.add_export(second, ())
-    repository.add_export(first, ())
+    repository.add_export(first, (), ())
+    repository.add_export(second, (), ())
+    repository.add_export(first, (), ())
 
     assert ListService(repository).list_exports() == (first, second)
 

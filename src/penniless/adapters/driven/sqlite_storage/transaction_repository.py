@@ -1,5 +1,6 @@
-"""Read and write transactions and ingested exports in a SQLite database."""
+"""Read and write transactions, ingested exports and rows in a SQLite database."""
 
+import json
 import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -8,15 +9,16 @@ from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     raise_if_storage_failure,
 )
-from penniless.domain import AMOUNT_QUANTUM, IngestedExport, Transaction
+from penniless.domain import AMOUNT_QUANTUM, ExportRow, IngestedExport, Transaction
 
 
 class SQLiteTransactionRepository:
-    """Keep transactions and ingested exports in a caller-owned SQLite connection.
+    """Keep transactions, exports and rows in a caller-owned SQLite connection.
 
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
-    transaction amount. ingested_at holds ISO 8601 text in UTC.
+    transaction amount. ingested_at holds ISO 8601 text in UTC. cells holds
+    a JSON object of the cells of one row, in column order.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -28,29 +30,33 @@ class SQLiteTransactionRepository:
         self._connection = connection
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
-        """Insert the export and its transactions in one database transaction.
+        """Insert the export, its rows and transactions in one database transaction.
 
-        If the exports table has a row with the same sha256, keep that row.
-        started_on is stored as ISO text. amount is stored as an integer step
-        count. Call add_export only when the connection has no open database
-        transaction.
+        If the exports table has a row with the same sha256, keep that row and
+        its rows, and do not insert the rows again. started_on is stored as
+        ISO text. amount is stored as an integer step count. Call add_export
+        only when the connection has no open database transaction.
 
         Args:
-            export: The export that the transactions came from.
+            export: The export that the rows and the transactions came from.
+            rows: All rows of the export. The tuple can be empty.
             transactions: Transactions in the order to insert them. list_all
                 returns that same order. The tuple can be empty.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
-                Neither the export nor the transactions are stored.
-            sqlite3.IntegrityError: A constraint rejects one transaction.
-                Neither the export nor the transactions are stored.
+                Nothing is stored.
+            sqlite3.IntegrityError: A constraint rejects one transaction, or
+                two rows have the same line. Nothing is stored.
         """
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
-        parameters = [
+        transaction_parameters = [
             (
                 transaction.account,
                 transaction.started_on.isoformat(),
@@ -61,24 +67,43 @@ class SQLiteTransactionRepository:
         ]
         try:
             with database_transaction(self._connection):
-                self._connection.execute(
+                inserted = self._connection.execute(
                     """
                     INSERT INTO exports (sha256, name, ingested_at)
                     VALUES (?, ?, ?)
                     ON CONFLICT (sha256) DO NOTHING
+                    RETURNING id
                     """,
                     (
                         export.sha256,
                         export.name,
                         export.ingested_at.astimezone(UTC).isoformat(),
                     ),
-                )
+                ).fetchall()
+                # No id comes back when the export is stored already. Its rows
+                # are stored with it, so they are not inserted again.
+                if inserted:
+                    ((export_id,),) = inserted
+                    self._connection.executemany(
+                        """
+                        INSERT INTO export_rows (export_id, line, cells)
+                        VALUES (?, ?, ?)
+                        """,
+                        [
+                            (
+                                export_id,
+                                row.line,
+                                json.dumps(row.cells, ensure_ascii=False),
+                            )
+                            for row in rows
+                        ],
+                    )
                 self._connection.executemany(
                     """
                     INSERT INTO transactions (account, started_on, description, amount)
                     VALUES (?, ?, ?, ?)
                     """,
-                    parameters,
+                    transaction_parameters,
                 )
         except sqlite3.Error as err:
             raise_if_storage_failure(err, "store the export and its transactions")
@@ -146,4 +171,36 @@ class SQLiteTransactionRepository:
                 ingested_at=datetime.fromisoformat(ingested_at),
             )
             for sha256, name, ingested_at in result
+        )
+
+    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
+        """Build an ExportRow for each stored row of one export, in line order.
+
+        cells comes back from JSON text, in column order.
+
+        Args:
+            sha256: The SHA-256 hash of the export.
+
+        Returns:
+            The rows of the export, or an empty tuple for an unknown sha256.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        try:
+            result = self._connection.execute(
+                """
+                SELECT export_rows.line, export_rows.cells
+                FROM export_rows
+                JOIN exports ON exports.id = export_rows.export_id
+                WHERE exports.sha256 = ?
+                ORDER BY export_rows.line
+                """,
+                (sha256,),
+            ).fetchall()
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "read the rows")
+            raise
+        return tuple(
+            ExportRow(line=line, cells=json.loads(cells)) for line, cells in result
         )

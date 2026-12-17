@@ -160,6 +160,18 @@ def test_registers_the_export_with_its_hash_name_and_time(
     )
 
 
+def test_stores_the_rows_of_the_export(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The repository gets all rows that the export reader gives, with the export."""
+    other = ExportRow(line=3, cells={"Description": "Coffee", "Amount": "-35.00"})
+    reader.given_rows = (ROW, other)
+
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert repository.list_rows(SHA256_OF_ABC) == (ROW, other)
+
+
 def test_registers_an_export_without_transactions(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
