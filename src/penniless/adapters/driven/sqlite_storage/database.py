@@ -6,6 +6,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
+from penniless.ports import StorageError
 
 
 @contextmanager
@@ -111,6 +112,27 @@ def database_transaction(connection: sqlite3.Connection) -> Generator[None]:
         except BaseException:
             _rollback(connection)
             raise
+
+
+def raise_if_storage_failure(err: sqlite3.Error, action: str) -> None:
+    """Raise StorageError from err if err tells of a closed or locked database.
+
+    Return without a raise for each other error. Such an error is a bug, so
+    the caller raises it again unchanged.
+
+    Args:
+        err: The error from sqlite3.
+        action: What failed, for example "store the transactions".
+
+    Raises:
+        StorageError: The connection is closed, or the database is locked.
+    """
+    # A missing table is OperationalError as well. Only a closed connection
+    # and a lock are storage failures.
+    closed = "closed database" in str(err)
+    locked = getattr(err, "sqlite_errorname", None) in {"SQLITE_BUSY", "SQLITE_LOCKED"}
+    if closed or locked:
+        raise StorageError(f"cannot {action}: {err}") from err
 
 
 def _rollback(connection: sqlite3.Connection) -> None:

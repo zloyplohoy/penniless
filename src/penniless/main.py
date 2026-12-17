@@ -9,12 +9,16 @@ from pathlib import Path
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.report_queries import (
+    SQLiteReportQueries,
+)
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.adapters.driving import cli
 from penniless.services.ingest_service import IngestService
 from penniless.services.list_service import ListService
+from penniless.services.report_service import ReportService
 
 DATABASE_PATH = Path("data") / "penniless.sqlite"
 """The database file, relative to the current folder."""
@@ -47,7 +51,11 @@ def main(
             revolut_export_reader, transaction_repository
         )
         list_service = ListService(transaction_repository)
+        report_service = ReportService(SQLiteReportQueries(connection))
 
         return cli.run(
-            argv, ingest_service=revolut_ingest_service, list_service=list_service
+            argv,
+            ingest_service=revolut_ingest_service,
+            list_service=list_service,
+            report_service=report_service,
         )

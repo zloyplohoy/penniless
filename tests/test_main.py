@@ -2,8 +2,8 @@
 
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored transactions stay in the
-database file between runs, and that main reads the arguments of the process
-when the caller gives none.
+database file between runs, that the report reads them, and that main reads
+the arguments of the process when the caller gives none.
 """
 
 import sys
@@ -46,6 +46,26 @@ def test_transactions_stay_stored_between_runs(
     assert exit_code == 0
     assert output.endswith("listed 5 transactions\n")
     assert output.count("\trevolut-main\t") == 5
+
+
+def test_report_monthly_reads_the_stored_transactions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After an ingest, the monthly report has a row for the ingested account."""
+    database_path = tmp_path / "penniless.sqlite"
+    main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    capsys.readouterr()
+
+    exit_code = main(["report", "monthly"], database_path=database_path)
+
+    lines = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert lines[0].split() == ["month", "account", "in", "out"]
+    assert len(lines) > 1
+    assert all(line.split()[1] == "revolut-main" for line in lines[1:])
 
 
 def test_main_makes_the_database_in_the_data_folder(
