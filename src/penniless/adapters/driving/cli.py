@@ -7,6 +7,7 @@ from pathlib import Path
 
 from penniless.ports import InvalidExportError, StorageError
 from penniless.services.ingest_service import IngestService
+from penniless.services.list_service import ListService
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -26,6 +27,8 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="The account of the transactions in the export.",
     )
+
+    commands.add_parser("list", help="Print all stored transactions.")
     return parser
 
 
@@ -33,7 +36,9 @@ def _print_error(message: str) -> None:
     print(f"penniless: {message}", file=sys.stderr)
 
 
-def run(argv: Sequence[str], ingest_service: IngestService) -> int:
+def run(
+    argv: Sequence[str], *, ingest_service: IngestService, list_service: ListService
+) -> int:
     """Run one command of the command line and return its exit code.
 
     The command prints its result to stdout.
@@ -41,6 +46,7 @@ def run(argv: Sequence[str], ingest_service: IngestService) -> int:
     Args:
         argv: The arguments of the command line, without the program name.
         ingest_service: The service that the ingest command uses.
+        list_service: The service that the list command uses.
 
     Returns:
         The exit code. 0 tells that the command was successful.
@@ -52,10 +58,28 @@ def run(argv: Sequence[str], ingest_service: IngestService) -> int:
     """
     args = _build_parser().parse_args(argv)
 
-    # The parser accepts only the ingest command, thus it is the command to run.
-    export_path: Path = args.export
-    account_name: str = args.account
+    if args.command == "list":
+        return _list(list_service)
+    return _ingest(args.export, args.account, ingest_service)
 
+
+def _list(list_service: ListService) -> int:
+    try:
+        transactions = list_service.list_transactions()
+    except StorageError as err:
+        _print_error(f"failed to list the transactions: {err}")
+        return 1
+
+    for transaction in transactions:
+        print(
+            f"{transaction.started_on}\t{transaction.account}\t"
+            f"{transaction.amount}\t{transaction.description}"
+        )
+    print(f"listed {len(transactions)} transactions")
+    return 0
+
+
+def _ingest(export_path: Path, account_name: str, ingest_service: IngestService) -> int:
     try:
         export_file = export_path.open("rb")
     except OSError as err:

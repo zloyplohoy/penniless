@@ -1,8 +1,9 @@
 """Tests for the composition root.
 
 The CLI tests cover the commands. These tests only show that main connects
-the real adapters to the CLI, and that main reads the arguments of the
-process when the caller gives none.
+the real adapters to the CLI, that the stored transactions stay in the
+database file between runs, and that main reads the arguments of the process
+when the caller gives none.
 """
 
 import sys
@@ -15,16 +16,52 @@ from penniless.main import main
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 
 
-def test_main_ingests_an_export(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_ingests_an_export(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Main reads the fixture through the real adapters and returns 0."""
-    exit_code = main(["ingest", str(FIXTURE), "--account", "revolut-main"])
+    exit_code = main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=tmp_path / "penniless.sqlite",
+    )
 
     assert exit_code == 0
     assert "4532.26" in capsys.readouterr().out
 
 
+def test_transactions_stay_stored_between_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A second run of main lists the transactions that the first run ingested."""
+    database_path = tmp_path / "penniless.sqlite"
+    main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    capsys.readouterr()
+
+    exit_code = main(["list"], database_path=database_path)
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert output.endswith("listed 5 transactions\n")
+    assert output.count("\trevolut-main\t") == 5
+
+
+def test_main_makes_the_database_in_the_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a database path, main uses data/penniless.sqlite in this folder."""
+    monkeypatch.chdir(tmp_path)
+
+    exit_code = main(["list"])
+
+    assert exit_code == 0
+    assert (tmp_path / "data" / "penniless.sqlite").is_file()
+
+
 def test_main_without_argv_reads_the_arguments_of_the_process(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The entry point calls main() without arguments, so main uses sys.argv[1:].
 
@@ -35,7 +72,7 @@ def test_main_without_argv_reads_the_arguments_of_the_process(
         sys, "argv", ["penniless", "ingest", "no-such-export.csv", "--account", "x"]
     )
 
-    exit_code = main()
+    exit_code = main(database_path=tmp_path / "penniless.sqlite")
 
     assert exit_code == 2
     assert "no-such-export.csv" in capsys.readouterr().err
