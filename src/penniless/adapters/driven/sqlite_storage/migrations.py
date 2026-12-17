@@ -30,6 +30,16 @@ MIGRATIONS: tuple[str, ...] = (
         ingested_at TEXT    NOT NULL
     );
     """,
+    """
+    CREATE TABLE export_rows
+    (
+        id        INTEGER PRIMARY KEY,
+        export_id INTEGER NOT NULL REFERENCES exports (id),
+        line      INTEGER NOT NULL,
+        cells     TEXT    NOT NULL,
+        UNIQUE (export_id, line)
+    );
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

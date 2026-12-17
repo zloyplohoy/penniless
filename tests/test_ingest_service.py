@@ -15,7 +15,7 @@ import pytest
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.ports import InvalidExportError, TransactionRepository
 from penniless.services.ingest_service import IngestService
 
@@ -23,6 +23,7 @@ ACCOUNT = "revolut-a"
 NAME = "revolut-export.csv"
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+ROW = ExportRow(line=2, cells={"Description": "Pizza Place", "Amount": "-237.00"})
 
 
 def make_transaction() -> Transaction:
@@ -36,36 +37,58 @@ def make_transaction() -> Transaction:
 
 
 class StubExportReader:
-    """Give fixed transactions or raise a fixed error, and record each call.
+    """Give fixed rows and transactions or raise a fixed error, and record each call.
 
-    This class implements the `ExportReader` port. A test sets
-    `transactions` or `error` before it calls the service. The stub records
-    the bytes of the export, but does not parse them.
+    This class implements the `ExportReader` port. A test sets `given_rows`,
+    `given_transactions` or an error before it calls the service. The stub
+    records the bytes of the export, but does not parse them.
     """
 
     def __init__(self) -> None:
-        """Make a stub that gives no transactions."""
-        self.transactions: tuple[Transaction, ...] = ()
-        self.error: InvalidExportError | None = None
-        self.received: list[tuple[bytes, str]] = []
+        """Make a stub that gives no rows and no transactions."""
+        self.given_rows: tuple[ExportRow, ...] = ()
+        self.given_transactions: tuple[Transaction, ...] = ()
+        self.rows_error: InvalidExportError | None = None
+        self.transactions_error: InvalidExportError | None = None
+        self.received_exports: list[bytes] = []
+        self.received_rows: list[tuple[tuple[ExportRow, ...], str]] = []
 
-    def read(self, export: BinaryIO, account: str) -> tuple[Transaction, ...]:
-        """Record the call. Then raise the error, if set, or give the transactions.
+    def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
+        """Record the bytes. Then raise the rows error, if set, or give the rows.
 
         Args:
             export: The export. The stub reads it and records its bytes.
+
+        Returns:
+            The rows that the test set.
+
+        Raises:
+            InvalidExportError: If the test set a rows error.
+        """
+        self.received_exports.append(export.read())
+        if self.rows_error is not None:
+            raise self.rows_error
+        return self.given_rows
+
+    def transactions(
+        self, rows: tuple[ExportRow, ...], account: str
+    ) -> tuple[Transaction, ...]:
+        """Record the call. Then raise the error, if set, or give the transactions.
+
+        Args:
+            rows: The rows. The stub only records them.
             account: The account. The stub only records it.
 
         Returns:
             The transactions that the test set.
 
         Raises:
-            InvalidExportError: If the test set an error.
+            InvalidExportError: If the test set a transactions error.
         """
-        self.received.append((export.read(), account))
-        if self.error is not None:
-            raise self.error
-        return self.transactions
+        self.received_rows.append((rows, account))
+        if self.transactions_error is not None:
+            raise self.transactions_error
+        return self.given_transactions
 
 
 # Fixtures. They are the composition root of these tests. The IngestService
@@ -103,7 +126,7 @@ def test_stores_the_transactions_and_reports_how_many(
     """The service stores the transactions in order and counts them."""
     first = make_transaction()
     second = replace(first, description="Coffee")
-    reader.transactions = (first, second)
+    reader.given_transactions = (first, second)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
@@ -111,13 +134,19 @@ def test_stores_the_transactions_and_reports_how_many(
     assert report.inserted == 2
 
 
-def test_gives_the_bytes_of_the_export_and_the_account_to_the_reader(
+def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
     service: IngestService, reader: StubExportReader
 ) -> None:
-    """The export reader gets all bytes of the export and the account, once."""
+    """The export reader splits all bytes of the export into rows, once.
+
+    Then it converts those rows, with the account, once.
+    """
+    reader.given_rows = (ROW,)
+
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
-    assert reader.received == [(b"abc", ACCOUNT)]
+    assert reader.received_exports == [b"abc"]
+    assert reader.received_rows == [((ROW,), ACCOUNT)]
 
 
 def test_registers_the_export_with_its_hash_name_and_time(
@@ -131,11 +160,23 @@ def test_registers_the_export_with_its_hash_name_and_time(
     )
 
 
+def test_stores_the_rows_of_the_export(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The repository gets all rows that the export reader gives, with the export."""
+    other = ExportRow(line=3, cells={"Description": "Coffee", "Amount": "-35.00"})
+    reader.given_rows = (ROW, other)
+
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert repository.list_rows(SHA256_OF_ABC) == (ROW, other)
+
+
 def test_registers_an_export_without_transactions(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
     """An export with no transactions, for example only a header, is registered."""
-    reader.transactions = ()
+    reader.given_transactions = ()
 
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
@@ -148,9 +189,9 @@ def test_each_ingest_reports_only_its_own_count(
     """A second ingest does not count the transactions of the first ingest."""
     transaction = make_transaction()
 
-    reader.transactions = (transaction, transaction)
+    reader.given_transactions = (transaction, transaction)
     first_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
-    reader.transactions = (transaction,)
+    reader.given_transactions = (transaction,)
     second_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
     assert (first_report.inserted, second_report.inserted) == (2, 1)
@@ -162,7 +203,7 @@ def test_reports_the_total_of_the_export(
     """The total is the exact sum of the amounts of all transactions in the export."""
     payment = make_transaction()
     top_up = replace(payment, description="Top-up", amount=Decimal("5000.00"))
-    reader.transactions = (payment, top_up)
+    reader.given_transactions = (payment, top_up)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
@@ -176,7 +217,7 @@ def test_total_of_an_empty_export_is_a_decimal_zero(
 
     Decimal(0) == 0 is True, so only the type check finds an int total.
     """
-    reader.transactions = ()
+    reader.given_transactions = ()
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
@@ -184,12 +225,18 @@ def test_total_of_an_empty_export_is_a_decimal_zero(
     assert type(report.total) is Decimal
 
 
+BAD_EXPORT_STEPS = pytest.mark.parametrize(
+    "step", ["rows_error", "transactions_error"], ids=["rows", "transactions"]
+)
+
+
+@BAD_EXPORT_STEPS
 def test_bad_export_error_reaches_the_caller_unchanged(
-    service: IngestService, reader: StubExportReader
+    service: IngestService, reader: StubExportReader, step: str
 ) -> None:
     """The service does not catch, replace or wrap the error of the export reader."""
     error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
-    reader.error = error
+    setattr(reader, step, error)
 
     with pytest.raises(InvalidExportError) as excinfo:
         service.ingest(io.BytesIO(), NAME, ACCOUNT)
@@ -197,11 +244,17 @@ def test_bad_export_error_reaches_the_caller_unchanged(
     assert excinfo.value is error
 
 
+@BAD_EXPORT_STEPS
 def test_bad_export_stores_nothing(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+    service: IngestService,
+    reader: StubExportReader,
+    repository: TransactionRepository,
+    step: str,
 ) -> None:
     """A bad export stores no transactions and does not go in the register."""
-    reader.error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
+    reader.given_rows = (ROW,)
+    error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
+    setattr(reader, step, error)
 
     with pytest.raises(InvalidExportError):
         service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)

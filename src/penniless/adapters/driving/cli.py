@@ -30,7 +30,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("list", help="Print all stored transactions.")
-    commands.add_parser("exports", help="Print the ingested exports as a table.")
+    commands.add_parser(
+        "exports", help="Print the ingested exports and their row counts as a table."
+    )
 
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
@@ -99,20 +101,20 @@ def _list(list_service: ListService) -> int:
 
 def _exports(list_service: ListService) -> int:
     try:
-        exports = list_service.list_exports()
+        lines = [
+            (
+                export.ingested_at.isoformat(sep=" ", timespec="seconds"),
+                export.sha256[:12],
+                export.name,
+                str(len(list_service.list_rows(export.sha256))),
+            )
+            for export in list_service.list_exports()
+        ]
     except StorageError as err:
         _print_error(f"failed to list the exports: {err}")
         return 1
 
-    rows = [
-        (
-            export.ingested_at.isoformat(sep=" ", timespec="seconds"),
-            export.sha256[:12],
-            export.name,
-        )
-        for export in exports
-    ]
-    print(_table(("ingested at", "sha256", "name"), rows, left_columns=3))
+    print(_table(("ingested at", "sha256", "name", "rows"), lines, left_columns=3))
     return 0
 
 

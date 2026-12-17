@@ -44,6 +44,7 @@ def test_monthly_totals_sums_in_and_out_per_account_and_month(
     )
     SQLiteTransactionRepository(connection).add_export(
         export,
+        (),
         (
             Transaction("seb", date(2026, 10, 31), "Rent", Decimal("-9000.00")),
             Transaction("revolut", date(2026, 10, 1), "Salary", Decimal("25000.00")),

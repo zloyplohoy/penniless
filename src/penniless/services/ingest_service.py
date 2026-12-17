@@ -27,7 +27,7 @@ class IngestReport:
 
 
 class IngestService:
-    """Read an export, and store its transactions and an entry in the register.
+    """Read an export, and store its rows, its transactions and a register entry.
 
     The service uses only the ports. The composition root gives it the
     adapters, so the service does not know the source of the export or the
@@ -52,12 +52,12 @@ class IngestService:
         self._clock = clock
 
     def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
-        """Read one export, and store each of its transactions and the export.
+        """Read one export, and store the export, its rows and its transactions.
 
-        The service reads the whole export before it stores a transaction.
-        Thus a bad export stores no transactions and does not go in the
-        register of ingested exports. The register identifies the export by
-        the SHA-256 hash of its bytes.
+        The service reads the whole export before it stores a row or a
+        transaction. Thus a bad export stores no rows and no transactions, and
+        does not go in the register of ingested exports. The register
+        identifies the export by the SHA-256 hash of its bytes.
 
         Args:
             export: The export as a binary stream. The caller owns the stream:
@@ -74,17 +74,18 @@ class IngestService:
         Raises:
             InvalidExportError: If the export is bad. The service does not
                 change the error of the export reader.
-            StorageError: If the repository cannot store the export and its
-                transactions. Then it stores none of them. The service does not
-                change the error of the repository.
+            StorageError: If the repository cannot store the export, its rows
+                and its transactions. Then it stores none of them. The service
+                does not change the error of the repository.
         """
         content = export.read()
-        transactions = self._reader.read(io.BytesIO(content), account)
+        rows = self._reader.rows(io.BytesIO(content))
+        transactions = self._reader.transactions(rows, account)
         ingested_export = IngestedExport(
             sha256=hashlib.sha256(content).hexdigest(),
             name=name,
             ingested_at=self._clock(),
         )
         total = sum((t.amount for t in transactions), start=Decimal(0))
-        self._repository.add_export(ingested_export, transactions)
+        self._repository.add_export(ingested_export, rows, transactions)
         return IngestReport(inserted=len(transactions), total=total)

@@ -17,7 +17,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
 )
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driving import cli
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.ports import (
     MonthlyTotals,
     ReportQueries,
@@ -167,12 +167,16 @@ class FailingRepository(InMemoryTransactionRepository):
     """
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
         """Raise an OSError.
 
         Args:
             export: The export. The stub does not store it.
+            rows: The rows. The stub does not store them.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -199,12 +203,16 @@ class StorageErrorRepository(InMemoryTransactionRepository):
     """
 
     def add_export(
-        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+        self,
+        export: IngestedExport,
+        rows: tuple[ExportRow, ...],
+        transactions: tuple[Transaction, ...],
     ) -> None:
         """Raise a StorageError.
 
         Args:
             export: The export. The stub does not store it.
+            rows: The rows. The stub does not store them.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -239,6 +247,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
     """The list command prints one line for each transaction, then the count."""
     repository.add_export(
         IngestedExport(sha256="a" * 64, name="export.csv", ingested_at=NOW),
+        (),
         (
             Transaction(
                 account=ACCOUNT,
@@ -320,9 +329,10 @@ def test_list_storage_error_prints_the_error_and_returns_1(
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two ingests of one file give one row: time, start of the hash, file name.
+    """Two ingests of one file give one line: time, start of the hash, file name, rows.
 
-    The name is the file name without its folder.
+    The name is the file name without its folder. The fixture has 7 rows
+    after its header, and the second ingest does not store them again.
     """
     sha256 = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
@@ -333,8 +343,8 @@ def test_exports_prints_each_ingested_file_once(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        name\n"
-        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv\n"
+        "ingested at                sha256        name                rows\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv     7\n"
     )
 
 
@@ -345,7 +355,7 @@ def test_exports_without_ingests_prints_only_the_header(
     exit_code = run(["exports"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "ingested at  sha256  name\n"
+    assert capsys.readouterr().out == "ingested at  sha256  name  rows\n"
 
 
 def test_exports_storage_error_prints_the_error_and_returns_1(
@@ -360,6 +370,44 @@ def test_exports_storage_error_prints_the_error_and_returns_1(
     assert captured.err == (
         "penniless: failed to list the exports: "
         "cannot read the exports: database is locked\n"
+    )
+
+
+class UnreadableRowsRepository(InMemoryTransactionRepository):
+    """Raise a StorageError when it reads rows, as a locked database can cause.
+
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
+    """
+
+    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
+        """Raise a StorageError.
+
+        Args:
+            sha256: The hash of the export. The stub does not use it.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the rows: database is locked")
+
+
+def test_exports_rows_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError from the rows of an export prints no table, only the error."""
+    repository = UnreadableRowsRepository()
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    exit_code = run(["exports"], repository)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to list the exports: "
+        "cannot read the rows: database is locked\n"
     )
 
 

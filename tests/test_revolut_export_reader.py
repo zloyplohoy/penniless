@@ -10,11 +10,12 @@ import io
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
-from penniless.domain import Transaction
+from penniless.domain import ExportRow, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "revolut-a"
@@ -70,6 +71,13 @@ def assert_line_error(
     assert rest in err.problem
 
 
+def read(
+    reader: ExportReader, export: BinaryIO, account: str
+) -> tuple[Transaction, ...]:
+    """Split the export into rows and convert the rows, as the ingest service does."""
+    return reader.transactions(reader.rows(export), account)
+
+
 @pytest.fixture
 def reader() -> ExportReader:
     """Build the adapter. The return type makes ty check that it fits the port."""
@@ -84,7 +92,7 @@ def test_reads_completed_row(reader: ExportReader) -> None:
 
     The started date gives started_on; its time is not used.
     """
-    result = reader.read(export_of(row()), ACCOUNT)
+    result = read(reader, export_of(row()), ACCOUNT)
 
     assert result == (
         Transaction(
@@ -98,7 +106,7 @@ def test_reads_completed_row(reader: ExportReader) -> None:
 
 def test_amount_includes_fee(reader: ExportReader) -> None:
     """The fee is taken from the balance, so the amount is Amount minus Fee."""
-    (transaction,) = reader.read(export_of(row(amount="-153.21", fee="1.53")), ACCOUNT)
+    (transaction,) = read(reader, export_of(row(amount="-153.21", fee="1.53")), ACCOUNT)
 
     assert transaction.amount == Decimal("-154.74")
 
@@ -129,7 +137,7 @@ def test_keeps_file_order(reader: ExportReader) -> None:
         ),
     )
 
-    result = reader.read(export, ACCOUNT)
+    result = read(reader, export, ACCOUNT)
 
     assert result == (
         Transaction(
@@ -149,14 +157,14 @@ def test_keeps_file_order(reader: ExportReader) -> None:
 
 def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
     """An export with no rows is valid and gives an empty tuple."""
-    assert reader.read(export_of(), ACCOUNT) == ()
+    assert read(reader, export_of(), ACCOUNT) == ()
 
 
 def test_does_not_close_the_stream(reader: ExportReader) -> None:
     """The caller owns the stream, so the adapter leaves it open."""
     export = export_of(row())
 
-    reader.read(export, ACCOUNT)
+    read(reader, export, ACCOUNT)
 
     assert not export.closed
 
@@ -168,10 +176,77 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
     fee, and two equal purchases on one day. Its balances form a correct chain.
     """
     with FIXTURE.open("rb") as export:
-        result = reader.read(export, ACCOUNT)
+        result = read(reader, export, ACCOUNT)
 
     assert len(result) == 5
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("4532.26")
+
+
+# Rows: the text of the export, split into cells
+
+
+def test_rows_of_the_fixture_are_its_lines_after_the_header(
+    reader: ExportReader,
+) -> None:
+    """Each line after the header gives one row, also a reverted or pending row.
+
+    The fixture has no quoted cells, so a split on commas gives the cells.
+    """
+    header, *lines = FIXTURE.read_text(encoding="utf-8").splitlines()
+    expected = tuple(
+        ExportRow(
+            line=number,
+            cells=dict(zip(header.split(","), line.split(","), strict=True)),
+        )
+        for number, line in enumerate(lines, start=2)
+    )
+
+    with FIXTURE.open("rb") as export:
+        rows = reader.rows(export)
+
+    assert rows == expected
+    assert {row.cells["State"] for row in rows} == {"COMPLETED", "REVERTED", "PENDING"}
+
+
+def test_rows_keep_the_text_of_each_cell(reader: ExportReader) -> None:
+    """A cell keeps its text after CSV unquoting. A number is not changed."""
+    export = export_of(row(description='"Café ""Ö"", Söder"', amount="-237.0"))
+
+    (only,) = reader.rows(export)
+
+    assert only.cells["Description"] == 'Café "Ö", Söder'
+    assert only.cells["Amount"] == "-237.0"
+
+
+def test_rows_keep_a_column_that_is_not_a_revolut_column(
+    reader: ExportReader,
+) -> None:
+    """A new column in the export stays in the rows and does not stop the read."""
+    rows = reader.rows(export_of(row() + ",Lunch", header=HEADER + ",Note"))
+
+    assert list(rows[0].cells.items())[-1] == ("Note", "Lunch")
+    assert len(reader.transactions(rows, ACCOUNT)) == 1
+
+
+def test_a_blank_line_is_not_a_row(reader: ExportReader) -> None:
+    """A blank line gives no row. The next row keeps its own line."""
+    rows = reader.rows(export_of(row(), "", row(state="PENDING")))
+
+    assert [row.line for row in rows] == [2, 4]
+
+
+def test_header_only_export_gives_no_rows(reader: ExportReader) -> None:
+    """An export with only a header is valid and has no rows."""
+    assert reader.rows(export_of()) == ()
+
+
+def test_rows_rejects_a_column_two_times(reader: ExportReader) -> None:
+    """Two columns with one name would lose a cell, so the header is bad."""
+    with pytest.raises(InvalidExportError) as excinfo:
+        reader.rows(export_of(row() + ",0.00", header=HEADER + ",Fee"))
+
+    assert excinfo.value.line is None
+    assert "Fee" in excinfo.value.problem
 
 
 # Rules for row states and currency
@@ -180,20 +255,20 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
 @pytest.mark.parametrize("state", ["REVERTED", "PENDING"])
 def test_skips_rows_that_are_not_completed(reader: ExportReader, state: str) -> None:
     """A reverted row moved no money. A pending row can still change."""
-    assert reader.read(export_of(row(state=state)), ACCOUNT) == ()
+    assert read(reader, export_of(row(state=state)), ACCOUNT) == ()
 
 
 def test_skips_reverted_row_in_other_currency(reader: ExportReader) -> None:
     """The state is decided first. A skipped row is not checked further."""
     export = export_of(row(state="REVERTED", currency="EUR"))
 
-    assert reader.read(export, ACCOUNT) == ()
+    assert read(reader, export, ACCOUNT) == ()
 
 
 def test_rejects_unknown_state(reader: ExportReader) -> None:
     """A state with no rule stops the read, so no money is lost silently."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(row(state="DECLINED")), ACCOUNT)
+        read(reader, export_of(row(state="DECLINED")), ACCOUNT)
 
     assert_line_error(excinfo.value, 2, "State", "'DECLINED'")
 
@@ -201,7 +276,7 @@ def test_rejects_unknown_state(reader: ExportReader) -> None:
 def test_rejects_other_currency(reader: ExportReader) -> None:
     """The core accepts only SEK."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(row(currency="EUR")), ACCOUNT)
+        read(reader, export_of(row(currency="EUR")), ACCOUNT)
 
     assert_line_error(excinfo.value, 2, "Currency", "'EUR'")
 
@@ -224,7 +299,7 @@ def test_rejects_other_currency(reader: ExportReader) -> None:
 def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -> None:
     """The header must have all Revolut columns. The message names a missing one."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(row(), header=header), ACCOUNT)
+        read(reader, export_of(row(), header=header), ACCOUNT)
 
     assert excinfo.value.line is None
     assert missing in excinfo.value.problem
@@ -233,7 +308,7 @@ def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -
 def test_rejects_empty_export(reader: ExportReader) -> None:
     """An export with no header at all is not a Revolut export."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(io.BytesIO(b""), ACCOUNT)
+        read(reader, io.BytesIO(b""), ACCOUNT)
 
     assert excinfo.value.line is None
 
@@ -243,7 +318,7 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
     export = io.BytesIO("\n".join([HEADER, row(description="Café")]).encode("latin-1"))
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export, ACCOUNT)
+        read(reader, export, ACCOUNT)
 
     assert excinfo.value.line is None
     assert "UTF-8" in excinfo.value.problem
@@ -280,7 +355,7 @@ def test_rejects_bad_value(
     export = export_of(row(state="REVERTED"), row(**{field: value}))
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export, ACCOUNT)
+        read(reader, export, ACCOUNT)
 
     assert_line_error(excinfo.value, 3, column, repr(value))
 
@@ -300,30 +375,42 @@ def test_rejects_empty_value(reader: ExportReader, field: str, column: str) -> N
     export = export_of(row(**{field: ""}))
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export, ACCOUNT)
+        read(reader, export, ACCOUNT)
 
     assert_line_error(excinfo.value, 2, column, "empty")
 
 
-def test_rejects_short_row(reader: ExportReader) -> None:
-    """The csv module gives None for a missing field. The adapter must reject it."""
-    short = row().rsplit(",", 1)[0]
-
+@pytest.mark.parametrize(
+    ("line", "cell_count"),
+    [
+        pytest.param(row().rsplit(",", 1)[0], "9", id="short"),
+        pytest.param(row() + ",extra", "11", id="extra-cell"),
+    ],
+)
+def test_rows_rejects_a_row_with_a_wrong_cell_count(
+    reader: ExportReader, line: str, cell_count: str
+) -> None:
+    """Each row must have one cell for each column of the header."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(short), ACCOUNT)
+        reader.rows(export_of(row(), line))
 
-    assert_line_error(excinfo.value, 2, "Balance", "missing")
+    assert_line_error(excinfo.value, 3, "row", cell_count)
 
 
-def test_rejects_extra_field(reader: ExportReader) -> None:
-    """The csv module keeps an extra field under the key None, with no error.
+def test_transactions_rejects_a_row_without_a_revolut_column(
+    reader: ExportReader,
+) -> None:
+    """A row that does not come from this reader can lack a column.
 
-    The adapter must reject the row.
+    The error names the line of that row and the missing column.
     """
-    with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(row() + ",extra"), ACCOUNT)
+    (complete,) = reader.rows(export_of(row()))
+    cells = {column: text for column, text in complete.cells.items() if column != "Fee"}
 
-    assert excinfo.value.line == 2
+    with pytest.raises(InvalidExportError) as excinfo:
+        reader.transactions((ExportRow(line=5, cells=cells),), ACCOUNT)
+
+    assert_line_error(excinfo.value, 5, "Fee", "missing")
 
 
 def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
@@ -335,7 +422,7 @@ def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
     export = export_of(row(), row(description=too_long))
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export, ACCOUNT)
+        read(reader, export, ACCOUNT)
 
     assert_line_error(excinfo.value, 3, "row", "field larger than field limit")
     assert isinstance(excinfo.value.__cause__, csv.Error)
@@ -344,7 +431,7 @@ def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
 def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
     """The adapter raises with "from err", so a traceback shows the first error."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export_of(row(amount="abc")), ACCOUNT)
+        read(reader, export_of(row(amount="abc")), ACCOUNT)
 
     assert excinfo.value.__cause__ is not None
 
@@ -356,7 +443,7 @@ def test_blank_account_is_not_an_export_error(reader: ExportReader) -> None:
     report it as a bad line of the export.
     """
     with pytest.raises(ValueError, match="account"):
-        reader.read(export_of(row()), "   ")
+        read(reader, export_of(row()), "   ")
 
 
 # Balance chain: balance = previous balance + Amount - Fee, for completed rows
@@ -370,7 +457,7 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
     )
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.read(export, ACCOUNT)
+        read(reader, export, ACCOUNT)
 
     assert_line_error(excinfo.value, 3, "Balance", "4647.33")
     assert "4600.00" in excinfo.value.problem

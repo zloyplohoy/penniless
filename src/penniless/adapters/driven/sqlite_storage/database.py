@@ -20,8 +20,8 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
         path: Path of the database file.
 
     Yields:
-        An open connection. isolation_level is None. The schema matches
-        MIGRATIONS.
+        An open connection. isolation_level is None. SQLite enforces
+        foreign keys. The schema matches MIGRATIONS.
 
     Raises:
         OSError: A parent folder cannot be created.
@@ -33,6 +33,9 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
     # before a write. None leaves BEGIN and COMMIT to this module.
     connection = sqlite3.connect(path, isolation_level=None)
     try:
+        # SQLite does not enforce foreign keys by default. SQLite ignores this
+        # statement in an open database transaction, so it comes before migrate.
+        connection.execute("PRAGMA foreign_keys = ON")
         migrate(connection)
         yield connection
     finally:

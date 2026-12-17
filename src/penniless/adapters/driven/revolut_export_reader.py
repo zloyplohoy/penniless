@@ -1,15 +1,15 @@
 """An export reader for the Revolut CSV."""
 
 import csv
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from io import TextIOWrapper
-from typing import Any, BinaryIO
+from typing import BinaryIO
 from zoneinfo import ZoneInfo
 
-from penniless.domain import Transaction
+from penniless.domain import ExportRow, Transaction
 from penniless.ports import InvalidExportError
 
 _SOURCE = "Revolut CSV"
@@ -30,72 +30,113 @@ _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class RevolutExportReader:
-    """Read an export of the Revolut CSV and give its transactions.
+    """Read an export of the Revolut CSV and give its rows and transactions.
 
-    This class implements the `ExportReader` port. It uses only completed
-    rows. It skips reverted and pending rows, because they moved no money or
-    can still change. The core accepts only SEK, so a row in a different
-    currency stops the read. The balance of each completed row must agree
-    with the balance of the completed row before it.
+    This class implements the `ExportReader` port. It gives all rows, but it
+    converts only completed rows to transactions. It skips reverted and
+    pending rows, because they moved no money or can still change. The core
+    accepts only SEK, so a row in a different currency stops the conversion.
+    The balance of each completed row must agree with the balance of the
+    completed row before it.
     """
 
     @staticmethod
-    def read(export: BinaryIO, account: str) -> tuple[Transaction, ...]:
-        """Read all rows of one Revolut export and return its transactions.
+    def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
+        """Split one Revolut export into its rows.
 
         Args:
             export: The export as a binary stream of UTF-8 text. The caller
                 owns the stream. This method does not close it.
-            account: The account that all transactions of this export
-                belong to.
 
         Returns:
-            The transactions of the completed rows, in the order of the rows
-            in the export. The amount of each transaction includes its fee.
+            All rows of the export, in the order of the file. Each row has a
+            cell for each column of the header. A blank line is not a row.
 
         Raises:
             InvalidExportError: If the export is not UTF-8 or not valid CSV,
-                if a column is missing from the header, or if a row is bad.
-                A row is bad if it has too few or too many cells, an unknown
-                state, a currency that is not SEK, a cell that is empty or
-                not valid, or a balance that does not agree with the balance
-                before it.
+                if the header is missing, has a column two times, or does not
+                have a Revolut column, or if a row has too few or too many
+                cells.
         """
         export_text = TextIOWrapper(export, encoding="utf-8", newline="")
-        csv_reader = csv.DictReader(export_text)
+        csv_reader = csv.reader(export_text)
         try:
-            _check_header(csv_reader.fieldnames)
-            return tuple(_transactions(csv_reader, account))
+            header = _checked_header(next(csv_reader, None))
+            rows = (
+                _export_row(header, cells, csv_reader.line_num)
+                for cells in csv_reader
+                if cells
+            )
+            return tuple(rows)
         except UnicodeDecodeError as err:
             raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
         except csv.Error as err:
-            # line_num counts only the lines that the reader completed, so
-            # the line with the error is the next one.
+            # line_num counts each line that the reader has read, also the
+            # line with the error.
             raise InvalidExportError(
                 _SOURCE,
                 f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num + 1,
+                line=csv_reader.line_num,
             ) from err
         finally:
             export_text.detach()
 
+    @staticmethod
+    def transactions(
+        rows: tuple[ExportRow, ...], account: str
+    ) -> tuple[Transaction, ...]:
+        """Convert the rows of one Revolut export to transactions.
 
-def _check_header(header: Sequence[str] | None) -> None:
+        Args:
+            rows: The rows of one export, in the order of the file.
+            account: The account that all transactions of this export
+                belong to.
+
+        Returns:
+            The transactions of the completed rows, in the order of the rows.
+            The amount of each transaction includes its fee.
+
+        Raises:
+            InvalidExportError: If a row is bad. A row is bad if it does not
+                have a Revolut column, has an unknown state, a currency that
+                is not SEK, a cell that is empty or not valid, or a balance
+                that does not agree with the balance before it.
+        """
+        return tuple(_transactions(rows, account))
+
+
+def _checked_header(header: list[str] | None) -> list[str]:
     if header is None:
         raise InvalidExportError(_SOURCE, "header must be present, got an empty file")
+    repeated_columns = sorted({column for column in header if header.count(column) > 1})
+    if repeated_columns:
+        raise InvalidExportError(
+            _SOURCE,
+            f"header must have each column one time, got {', '.join(repeated_columns)}"
+            " two or more times",
+        )
     missing_columns = [column for column in _REQUIRED_COLUMNS if column not in header]
     if missing_columns:
         raise InvalidExportError(
             _SOURCE, f"header must have the columns {', '.join(missing_columns)}"
         )
+    return header
 
 
-def _transactions(
-    csv_reader: csv.DictReader[str], account: str
-) -> Iterator[Transaction]:
+def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
+    if len(cells) != len(header):
+        raise InvalidExportError(
+            _SOURCE,
+            f"row must have {len(header)} cells, got {len(cells)}",
+            line=line,
+        )
+    return ExportRow(line=line, cells=dict(zip(header, cells, strict=True)))
+
+
+def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transaction]:
     previous_balance: Decimal | None = None
-    for cells in csv_reader:
-        row = _ExportRow(cells, csv_reader.line_num)
+    for export_row in rows:
+        row = _Row(export_row)
 
         if row.state() is not _State.COMPLETED:
             continue
@@ -128,21 +169,16 @@ class _State(StrEnum):
     PENDING = "PENDING"
 
 
-class _ExportRow:
-    def __init__(self, cells: dict[str | Any, str | Any], line_number: int) -> None:
-        self.line_number = line_number
-        if None in cells:
-            cell_count = len(_REQUIRED_COLUMNS) + len(cells[None])
-            raise self.error(
-                f"row must have {len(_REQUIRED_COLUMNS)} cells, got {cell_count}"
-            )
+class _Row:
+    def __init__(self, export_row: ExportRow) -> None:
+        self.line = export_row.line
         for column in _REQUIRED_COLUMNS:
-            if cells[column] is None:
+            if column not in export_row.cells:
                 raise self.error(f"{column} is missing")
-        self._cells: dict[str, str] = cells
+        self._cells = export_row.cells
 
     def error(self, problem: str) -> InvalidExportError:
-        return InvalidExportError(_SOURCE, problem, line=self.line_number)
+        return InvalidExportError(_SOURCE, problem, line=self.line)
 
     def cell(self, column: str) -> str:
         return self._cells[column]

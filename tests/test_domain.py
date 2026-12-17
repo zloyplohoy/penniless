@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 
 
 def make_transaction() -> Transaction:
@@ -165,3 +165,41 @@ def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
     """
     with pytest.raises(ValueError, match=field):
         replace(make_export(), **{field: value})
+
+
+# ExportRow
+
+
+def test_export_row_keeps_the_cells_in_column_order() -> None:
+    """The cells keep their text and the order of the columns."""
+    export_row = ExportRow(line=2, cells={"Type": "Deposit", "Amount": " 5000.00 "})
+
+    assert export_row.line == 2
+    assert list(export_row.cells.items()) == [
+        ("Type", "Deposit"),
+        ("Amount", " 5000.00 "),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("line", True, id="line-bool"),
+        pytest.param("line", 2.0, id="line-float"),
+        pytest.param("line", "2", id="line-str"),
+        pytest.param("cells", [("Type", "Deposit")], id="cells-list"),
+        pytest.param("cells", {1: "Deposit"}, id="cells-column-int"),
+        pytest.param("cells", {"Type": None}, id="cells-text-none"),
+    ],
+)
+def test_export_row_rejects_wrong_kinds(field: str, value: object) -> None:
+    """A value of the wrong type raises TypeError. The message names the field."""
+    with pytest.raises(TypeError, match=field):
+        replace(ExportRow(line=2, cells={}), **{field: value})
+
+
+@pytest.mark.parametrize("line", [0, -1])
+def test_export_row_rejects_a_line_before_the_first(line: int) -> None:
+    """The first line of a file is line 1."""
+    with pytest.raises(ValueError, match="line"):
+        ExportRow(line=line, cells={})

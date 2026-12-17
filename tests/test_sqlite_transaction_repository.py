@@ -2,6 +2,7 @@
 
 import sqlite3
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -9,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.database import migrate, open_database
+from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.ports import StorageError
 
 EXPORT = IngestedExport(
@@ -21,6 +23,7 @@ EXPORT = IngestedExport(
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
 )
+ROW = ExportRow(line=2, cells={"Description": "Café", "Amount": "-38.00"})
 
 
 def test_transactions_survive_reopening_the_database(tmp_path: Path) -> None:
@@ -40,7 +43,7 @@ def test_transactions_survive_reopening_the_database(tmp_path: Path) -> None:
         ),
     )
     with open_database(path) as connection:
-        SQLiteTransactionRepository(connection).add_export(EXPORT, stored)
+        SQLiteTransactionRepository(connection).add_export(EXPORT, (), stored)
 
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
@@ -71,7 +74,7 @@ def test_exports_survive_reopening_the_database(tmp_path: Path) -> None:
         ingested_at=datetime(2026, 12, 17, 11, 0, 5, tzinfo=stockholm_winter),
     )
     with open_database(path) as connection:
-        SQLiteTransactionRepository(connection).add_export(export, ())
+        SQLiteTransactionRepository(connection).add_export(export, (), ())
 
     with open_database(path) as connection:
         assert SQLiteTransactionRepository(connection).list_exports() == (export,)
@@ -81,6 +84,55 @@ def test_exports_survive_reopening_the_database(tmp_path: Path) -> None:
             FROM exports
             """
         ).fetchall() == [("a" * 64, "revolut-export.csv", "2026-12-17T10:00:05+00:00")]
+
+
+def test_rows_survive_reopening_the_database(tmp_path: Path) -> None:
+    """A second open of the same file returns the rows from the first.
+
+    cells is stored as JSON text. Letters that are not ASCII stay as they are.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with open_database(path) as connection:
+        SQLiteTransactionRepository(connection).add_export(EXPORT, (ROW,), ())
+
+    with open_database(path) as connection:
+        assert SQLiteTransactionRepository(connection).list_rows(EXPORT.sha256) == (
+            ROW,
+        )
+        assert connection.execute(
+            """
+            SELECT line, cells
+            FROM export_rows
+            """
+        ).fetchall() == [(2, '{"Description": "Café", "Amount": "-38.00"}')]
+
+
+def test_a_database_from_before_rows_keeps_its_exports(tmp_path: Path) -> None:
+    """A database made before the rows table gets it, and keeps its exports.
+
+    An export from before has no rows. A new export stores its rows.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        migrate(connection, MIGRATIONS[:3])
+        connection.execute(
+            """
+            INSERT INTO exports (sha256, name, ingested_at)
+            VALUES (?, ?, ?)
+            """,
+            ("b" * 64, "old.csv", "2026-12-16T10:00:00+00:00"),
+        )
+
+    with open_database(path) as connection:
+        repository = SQLiteTransactionRepository(connection)
+        repository.add_export(EXPORT, (ROW,), ())
+
+        assert [export.name for export in repository.list_exports()] == [
+            "old.csv",
+            "revolut-export.csv",
+        ]
+        assert repository.list_rows("b" * 64) == ()
+        assert repository.list_rows(EXPORT.sha256) == (ROW,)
 
 
 @pytest.fixture
@@ -105,10 +157,25 @@ def test_a_failed_insert_stores_neither_the_export_nor_the_transactions(
     duplicate = replace(first, amount=Decimal("-5.00"))
 
     with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.add_export(EXPORT, (first, duplicate))
+        strict_repository.add_export(EXPORT, (ROW,), (first, duplicate))
 
     assert strict_repository.list_all() == ()
     assert strict_repository.list_exports() == ()
+    assert strict_repository.list_rows(EXPORT.sha256) == ()
+
+
+def test_a_failed_row_insert_stores_nothing(tmp_path: Path) -> None:
+    """Two rows on one line drop the export, its rows and its transactions."""
+    transit = Transaction("account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"))
+    with open_database(tmp_path / "penniless.sqlite") as connection:
+        repository = SQLiteTransactionRepository(connection)
+
+        with pytest.raises(sqlite3.IntegrityError):
+            repository.add_export(EXPORT, (ROW, ROW), (transit,))
+
+        assert repository.list_all() == ()
+        assert repository.list_exports() == ()
+        assert repository.list_rows(EXPORT.sha256) == ()
 
 
 def test_the_connection_works_after_a_failed_add(
@@ -118,9 +185,9 @@ def test_the_connection_works_after_a_failed_add(
     transit = Transaction("account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"))
     salary = replace(transit, description="Salary", amount=Decimal("25000.00"))
     with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.add_export(EXPORT, (transit, transit))
+        strict_repository.add_export(EXPORT, (), (transit, transit))
 
-    strict_repository.add_export(EXPORT, (salary,))
+    strict_repository.add_export(EXPORT, (), (salary,))
 
     assert strict_repository.list_all() == (salary,)
     assert strict_repository.list_exports() == (EXPORT,)
@@ -143,7 +210,7 @@ def test_add_export_raises_storage_error_if_the_database_fails(
     transit = Transaction("account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"))
 
     with pytest.raises(StorageError, match="cannot store the export") as excinfo:
-        closed_repository(tmp_path).add_export(EXPORT, (transit,))
+        closed_repository(tmp_path).add_export(EXPORT, (), (transit,))
 
     cause = excinfo.value.__cause__
     assert isinstance(cause, sqlite3.ProgrammingError)
@@ -154,11 +221,17 @@ LIST_ALL = SQLiteTransactionRepository.list_all
 LIST_EXPORTS = SQLiteTransactionRepository.list_exports
 
 
+def list_rows(repository: SQLiteTransactionRepository) -> object:
+    """Read the rows of EXPORT."""
+    return repository.list_rows(EXPORT.sha256)
+
+
 @pytest.mark.parametrize(
     ("read", "message"),
     [
         pytest.param(LIST_ALL, "cannot read the transactions", id="list_all"),
         pytest.param(LIST_EXPORTS, "cannot read the exports", id="list_exports"),
+        pytest.param(list_rows, "cannot read the rows", id="list_rows"),
     ],
 )
 def test_a_read_raises_storage_error_if_the_database_fails(
@@ -197,20 +270,22 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
             with pytest.raises(
                 StorageError, match="cannot store the export"
             ) as excinfo:
-                repository.add_export(EXPORT, (transit,))
+                repository.add_export(EXPORT, (), (transit,))
             cause = excinfo.value.__cause__
         finally:
             other.close()
 
         assert isinstance(cause, sqlite3.OperationalError)
         assert str(cause) == "database is locked"
-        repository.add_export(EXPORT, (transit,))
+        repository.add_export(EXPORT, (), (transit,))
         assert repository.list_all() == (transit,)
         assert repository.list_exports() == (EXPORT,)
 
 
 @pytest.mark.parametrize(
-    "read", [LIST_ALL, LIST_EXPORTS], ids=["list_all", "list_exports"]
+    "read",
+    [LIST_ALL, LIST_EXPORTS, list_rows],
+    ids=["list_all", "list_exports", "list_rows"],
 )
 def test_a_missing_table_is_not_a_storage_error(
     read: Callable[[SQLiteTransactionRepository], object],
