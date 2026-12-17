@@ -82,20 +82,25 @@ class IngestedExport:
         name: The name of the export file, without its folder.
         ingested_at: The time of the first ingestion of the export. It has a
             time zone.
+        account: The account that all transactions of the export belong to.
+            The person who ingests the export gives it, because an export does
+            not always name its account.
     """
 
     sha256: str
     name: str
     ingested_at: datetime
+    account: str
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
 
         Raises:
-            TypeError: If sha256 or name is not a str, or ingested_at is not a
-                datetime.
+            TypeError: If sha256, name or account is not a str, or ingested_at
+                is not a datetime.
             ValueError: If sha256 is not 64 lowercase hexadecimal characters,
-                the name is blank, or ingested_at has no time zone.
+                the name or the account is blank, or ingested_at has no time
+                zone.
         """
         if not isinstance(self.sha256, str):
             raise TypeError(f"sha256 must be a str, got {type(self.sha256).__name__}")
@@ -118,6 +123,11 @@ class IngestedExport:
             raise ValueError(
                 f"ingested_at must have a time zone, got {self.ingested_at!r}"
             )
+
+        if not isinstance(self.account, str):
+            raise TypeError(f"account must be a str, got {type(self.account).__name__}")
+        if self.account.strip() == "":
+            raise ValueError(f"account must not be blank, got {self.account!r}")
 
 
 @dataclass(frozen=True, slots=True)

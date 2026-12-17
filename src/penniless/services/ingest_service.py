@@ -1,4 +1,4 @@
-"""The service that ingests one export."""
+"""The service that ingests exports and converts their stored rows again."""
 
 import hashlib
 import io
@@ -26,8 +26,25 @@ class IngestReport:
     total: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class RebuildReport:
+    """Tell what one rebuild did.
+
+    Attributes:
+        exports: The number of exports whose rows the rebuild converted.
+        transactions: The number of transactions that the rebuild stored.
+    """
+
+    exports: int
+    transactions: int
+
+
 class IngestService:
     """Read an export, and store its rows, its transactions and a register entry.
+
+    The service can also make all stored transactions again from the stored
+    rows. Thus a fix in an export reader applies to exports that are already
+    ingested.
 
     The service uses only the ports. The composition root gives it the
     adapters, so the service does not know the source of the export or the
@@ -85,7 +102,38 @@ class IngestService:
             sha256=hashlib.sha256(content).hexdigest(),
             name=name,
             ingested_at=self._clock(),
+            account=account,
         )
         total = sum((t.amount for t in transactions), start=Decimal(0))
         self._repository.add_export(ingested_export, rows, transactions)
         return IngestReport(inserted=len(transactions), total=total)
+
+    def rebuild(self) -> RebuildReport:
+        """Convert the stored rows of all exports again, and replace all transactions.
+
+        The service converts the rows of each export with the account of that
+        export, in the order of the register. It converts all exports before
+        it changes the stored transactions. Thus a bad row changes nothing.
+        The exports and their rows do not change.
+
+        Returns:
+            The report of this rebuild.
+
+        Raises:
+            InvalidExportError: If the export reader cannot convert a stored
+                row. The service does not change the error of the export
+                reader.
+            StorageError: If the repository cannot read the rows or replace
+                the transactions. The service does not change the error of the
+                repository.
+        """
+        exports = self._repository.list_exports()
+        transactions = tuple(
+            transaction
+            for export in exports
+            for transaction in self._reader.transactions(
+                self._repository.list_rows(export.sha256), export.account
+            )
+        )
+        self._repository.replace_transactions(transactions)
+        return RebuildReport(exports=len(exports), transactions=len(transactions))

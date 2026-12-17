@@ -2,11 +2,14 @@
 
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored transactions and exports stay
-in the database file between runs, that the report reads them, and that main
+in the database file between runs, that rebuild makes them again from the
+stored rows, that the report reads them, and that main
 reads the arguments of the process when the caller gives none.
 """
 
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -70,6 +73,30 @@ def test_exports_lists_a_file_that_was_ingested_twice_once(
     line_count = len(FIXTURE.read_bytes().splitlines())
     assert len(lines) == 2
     assert lines[1].split()[-2:] == ["revolut-export.csv", str(line_count - 1)]
+
+
+def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rebuild makes the deleted transactions again from the stored rows."""
+    database_path = tmp_path / "penniless.sqlite"
+    main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    capsys.readouterr()
+    main(["list"], database_path=database_path)
+    listed_after_ingest = capsys.readouterr().out
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute("DELETE FROM transactions")
+
+    exit_code = main(["rebuild"], database_path=database_path)
+    main(["list"], database_path=database_path)
+
+    assert exit_code == 0
+    rebuild_output, *listed_after_rebuild = capsys.readouterr().out.splitlines(True)
+    assert rebuild_output == "rebuilt 5 transactions from 1 exports\n"
+    assert "".join(listed_after_rebuild) == listed_after_ingest
 
 
 def test_report_monthly_reads_the_stored_transactions(

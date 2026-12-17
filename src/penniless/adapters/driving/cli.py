@@ -29,6 +29,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="The account of the transactions in the export.",
     )
 
+    commands.add_parser(
+        "rebuild",
+        help="Convert the stored rows of all exports to transactions again,"
+        " and replace the stored transactions.",
+    )
     commands.add_parser("list", help="Print all stored transactions.")
     commands.add_parser(
         "exports", help="Print the ingested exports and their row counts as a table."
@@ -60,7 +65,7 @@ def run(
 
     Args:
         argv: The arguments of the command line, without the program name.
-        ingest_service: The service that the ingest command uses.
+        ingest_service: The service that the ingest and rebuild commands use.
         list_service: The service that the list and exports commands use.
         report_service: The service that the report command uses.
 
@@ -74,6 +79,8 @@ def run(
     """
     args = _build_parser().parse_args(argv)
 
+    if args.command == "rebuild":
+        return _rebuild(ingest_service)
     if args.command == "list":
         return _list(list_service)
     if args.command == "exports":
@@ -81,6 +88,17 @@ def run(
     if args.command == "report":
         return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
+
+
+def _rebuild(ingest_service: IngestService) -> int:
+    try:
+        report = ingest_service.rebuild()
+    except (InvalidExportError, StorageError) as err:
+        _print_error(f"failed to rebuild the transactions: {err}")
+        return 1
+
+    print(f"rebuilt {report.transactions} transactions from {report.exports} exports")
+    return 0
 
 
 def _list(list_service: ListService) -> int:
