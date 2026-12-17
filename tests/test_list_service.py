@@ -4,13 +4,13 @@ The tests use the in-memory adapter as a fake for the TransactionRepository
 port.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 from penniless.services.list_service import ListService
 
 
@@ -29,7 +29,12 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         description="Salary",
         amount=Decimal("25000.00"),
     )
-    repository.add_all((first, second))
+    export = IngestedExport(
+        sha256="a" * 64,
+        name="export.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    )
+    repository.add_export(export, (first, second))
 
     assert ListService(repository).list_transactions() == (first, second)
 

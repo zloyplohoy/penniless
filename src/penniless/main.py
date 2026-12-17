@@ -5,6 +5,7 @@ This is the only module that builds concrete adapters.
 
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
@@ -22,6 +23,10 @@ from penniless.services.report_service import ReportService
 
 DATABASE_PATH = Path("data") / "penniless.sqlite"
 """The database file, relative to the current folder."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def main(
@@ -48,7 +53,7 @@ def main(
 
         revolut_export_reader = RevolutExportReader()
         revolut_ingest_service = IngestService(
-            revolut_export_reader, transaction_repository
+            revolut_export_reader, transaction_repository, _now
         )
         list_service = ListService(transaction_repository)
         report_service = ReportService(SQLiteReportQueries(connection))

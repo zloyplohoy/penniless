@@ -132,7 +132,7 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
 
     try:
         with export_file:
-            report = ingest_service.ingest(export_file, account_name)
+            report = ingest_service.ingest(export_file, export_path.name, account_name)
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")
         return 1

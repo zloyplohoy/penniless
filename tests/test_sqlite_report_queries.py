@@ -6,7 +6,7 @@ report from the view on the same connection.
 
 import sqlite3
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,7 +19,7 @@ from penniless.adapters.driven.sqlite_storage.report_queries import (
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 from penniless.ports import MonthlyTotals, StorageError
 
 
@@ -37,7 +37,13 @@ def test_monthly_totals_sums_in_and_out_per_account_and_month(
 
     Items come ordered by month, then by account, whatever the insert order.
     """
-    SQLiteTransactionRepository(connection).add_all(
+    export = IngestedExport(
+        sha256="a" * 64,
+        name="export.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    )
+    SQLiteTransactionRepository(connection).add_export(
+        export,
         (
             Transaction("seb", date(2026, 10, 31), "Rent", Decimal("-9000.00")),
             Transaction("revolut", date(2026, 10, 1), "Salary", Decimal("25000.00")),
@@ -45,7 +51,7 @@ def test_monthly_totals_sums_in_and_out_per_account_and_month(
             Transaction("revolut", date(2026, 10, 3), "Coffee", Decimal("-42.50")),
             Transaction("revolut", date(2026, 10, 4), "Refund", Decimal("0.01")),
             Transaction("revolut", date(2026, 9, 30), "Transit", Decimal("-38.00")),
-        )
+        ),
     )
 
     assert SQLiteReportQueries(connection).monthly_totals() == (

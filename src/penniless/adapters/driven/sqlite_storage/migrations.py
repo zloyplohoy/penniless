@@ -21,6 +21,15 @@ MIGRATIONS: tuple[str, ...] = (
     FROM transactions
     GROUP BY account, month;
     """,
+    """
+    CREATE TABLE exports
+    (
+        id          INTEGER PRIMARY KEY,
+        sha256      TEXT    NOT NULL UNIQUE,
+        name        TEXT    NOT NULL,
+        ingested_at TEXT    NOT NULL
+    );
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
