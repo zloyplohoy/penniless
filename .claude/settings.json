@@ -2,13 +2,19 @@
   "enabledPlugins": {
     "learn-by-building@zloyplohoy": true,
     "ty-lsp-server@zloyplohoy": true,
-    "superpowers@claude-plugins-official": true
+    "pstack@cursor-plugins": true
   },
   "extraKnownMarketplaces": {
     "zloyplohoy": {
       "source": {
         "source": "github",
         "repo": "zloyplohoy/claude-plugins"
+      }
+    },
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins"
       }
     }
   }
