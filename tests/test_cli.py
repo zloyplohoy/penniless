@@ -3,6 +3,8 @@
 The tests call cli.run with a list of arguments, not a shell. The services
 use the real Revolut export reader, the fixture export and the in-memory
 repository. The fixture has 5 completed transactions with a total of 4532.26.
+The overlap fixture repeats 2 of them, and has 2 new transactions with a
+total of -650.24.
 """
 
 import hashlib
@@ -32,6 +34,7 @@ from penniless.services.report_service import ReportService
 ACCOUNT = "revolut-main"
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
+OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.csv"
 
 
 # Fixtures. They are the composition root of these tests.
@@ -84,7 +87,71 @@ def test_ingest_prints_count_and_total(
     exit_code = run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "ingested 5 transactions, total 4532.26\n"
+    assert capsys.readouterr().out == (
+        "ingested: inserted 5 / updated 0 / skipped 0, total 4532.26\n"
+    )
+
+
+def test_ingest_of_the_same_file_again_skips_each_transaction(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The second ingest stores nothing new. The total is still the export total."""
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    exit_code = run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        "ingested: inserted 0 / updated 0 / skipped 5, total 4532.26\n"
+    )
+    assert len(repository.list_all()) == 5
+
+
+def test_ingest_of_an_overlapping_export_inserts_only_the_new_rows(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The rows of the overlap are skipped.
+
+    The pending row of the first export is completed in the second, so it
+    is new.
+    """
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    run(["ingest", str(OVERLAP_FIXTURE), "--account", ACCOUNT], repository)
+
+    assert capsys.readouterr().out == (
+        "ingested: inserted 2 / updated 0 / skipped 2, total -650.24\n"
+    )
+    assert len(repository.list_all()) == 7
+
+
+def test_ingest_of_a_changed_description_updates_the_transaction(
+    repository: TransactionRepository,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Revolut renamed a merchant in a later export of the same rows.
+
+    The stored transaction gets the new description and is not duplicated.
+    """
+    renamed = tmp_path / "renamed.csv"
+    renamed.write_text(
+        FIXTURE.read_text(encoding="utf-8").replace("Pizza Place", "Pizza Place AB"),
+        encoding="utf-8",
+    )
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    run(["ingest", str(renamed), "--account", ACCOUNT], repository)
+
+    assert capsys.readouterr().out == (
+        "ingested: inserted 0 / updated 1 / skipped 4, total 4532.26\n"
+    )
+    descriptions = [t.description for t in repository.list_all()]
+    assert len(descriptions) == 5
+    assert descriptions[0] == "Pizza Place AB"
 
 
 def test_ingest_gives_the_account_to_the_transactions(

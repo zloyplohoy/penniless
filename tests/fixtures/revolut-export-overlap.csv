@@ -1,0 +1,5 @@
+Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance
+Card Payment,Current,2026-10-12 17:30:45,2026-10-12 17:30:45,Transit,-38.00,0.00,SEK,COMPLETED,9609.33
+Card Payment,Current,2026-10-11 15:15:58,2026-10-14 11:06:23,Software Co,-153.21,1.53,SEK,COMPLETED,9454.59
+Card Payment,Current,2026-10-31 21:10:03,2026-11-02 09:12:40,Grocery Store,-412.50,0.00,SEK,COMPLETED,9042.09
+Card Payment,Current,2026-11-03 07:45:00,2026-11-03 07:45:00,Coffee Bar,-45.00,0.00,SEK,COMPLETED,8997.09

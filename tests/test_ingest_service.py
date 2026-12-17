@@ -137,7 +137,7 @@ def test_stores_the_transactions_and_reports_how_many(
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
     assert repository.list_all() == (first, second)
-    assert report.inserted == 2
+    assert (report.inserted, report.updated, report.skipped) == (2, 0, 0)
 
 
 def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
@@ -191,18 +191,46 @@ def test_registers_an_export_without_transactions(
     assert [export.sha256 for export in repository.list_exports()] == [SHA256_OF_ABC]
 
 
-def test_each_ingest_reports_only_its_own_count(
-    service: IngestService, reader: StubExportReader
+def test_the_same_export_again_inserts_nothing(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """A second ingest does not count the transactions of the first ingest."""
-    transaction = make_transaction()
+    """A second ingest of the same export skips each transaction."""
+    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
-    reader.given_transactions = (transaction, transaction)
-    first_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
-    reader.given_transactions = (transaction,)
-    second_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
+    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
-    assert (first_report.inserted, second_report.inserted) == (2, 1)
+    assert (report.inserted, report.updated, report.skipped) == (0, 0, 2)
+    assert len(repository.list_all()) == 2
+
+
+def test_an_overlapping_export_inserts_only_its_new_transactions(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The transactions of the overlap are skipped. Only the others are new."""
+    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
+    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
+    reader.given_transactions = (make_transaction("key-2"), make_transaction("key-3"))
+
+    report = service.ingest(io.BytesIO(b"overlapping"), NAME, ACCOUNT)
+
+    assert (report.inserted, report.updated, report.skipped) == (1, 0, 1)
+    assert len(repository.list_all()) == 3
+
+
+def test_a_changed_description_updates_the_stored_transaction(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """A later export with a new description changes the stored transaction."""
+    reader.given_transactions = (make_transaction(),)
+    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
+    renamed = replace(make_transaction(), description="Pizza Place AB")
+    reader.given_transactions = (renamed,)
+
+    report = service.ingest(io.BytesIO(b"later"), NAME, ACCOUNT)
+
+    assert (report.inserted, report.updated, report.skipped) == (0, 1, 0)
+    assert repository.list_all() == (renamed,)
 
 
 def test_reports_the_total_of_the_export(
@@ -300,7 +328,11 @@ def test_rebuild_converts_the_stored_rows_of_each_export_with_its_account(
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """The converted transactions replace the stored ones. Exports stay."""
+    """The converted transactions replace the stored ones. Exports stay.
+
+    Both exports give the same transaction, so the repository stores it one
+    time, and the report counts it one time.
+    """
     stale = replace(make_transaction("key-1"), description="Stale")
     fresh = make_transaction("key-2")
     repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale,))
@@ -310,7 +342,7 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     report = service.rebuild()
 
     assert repository.list_all() == (fresh,)
-    assert (report.exports, report.transactions) == (2, 2)
+    assert (report.exports, report.transactions) == (2, 1)
     assert len(repository.list_exports()) == 2
 
 

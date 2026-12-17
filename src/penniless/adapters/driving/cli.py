@@ -182,5 +182,8 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
         _print_error(f"failed to ingest {export_path}: {err}")
         return 1
 
-    print(f"ingested {report.inserted} transactions, total {report.total}")
+    print(
+        f"ingested: inserted {report.inserted} / updated {report.updated}"
+        f" / skipped {report.skipped}, total {report.total}"
+    )
     return 0
