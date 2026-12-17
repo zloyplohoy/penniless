@@ -1,10 +1,12 @@
 """Tests for the command line adapter.
 
-The tests call cli.run with a list of arguments, not a shell. The service
-uses the real Revolut export reader, the fixture export and the in-memory
+The tests call cli.run with a list of arguments, not a shell. The services
+use the real Revolut export reader, the fixture export and the in-memory
 repository. The fixture has 5 completed transactions with a total of 4532.26.
 """
 
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from penniless.adapters.driving import cli
 from penniless.domain import Transaction
 from penniless.ports import StorageError, TransactionRepository
 from penniless.services.ingest_service import IngestService
+from penniless.services.list_service import ListService
 
 ACCOUNT = "revolut-main"
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
@@ -31,27 +34,30 @@ def repository() -> TransactionRepository:
     return InMemoryTransactionRepository()
 
 
-@pytest.fixture
-def service(repository: TransactionRepository) -> IngestService:
-    """Build the service with the Revolut export reader and the in-memory repository."""
-    return IngestService(RevolutExportReader(), repository)
+def run(argv: list[str], repository: TransactionRepository) -> int:
+    """Build the services on the repository and run the command line once."""
+    return cli.run(
+        argv,
+        ingest_service=IngestService(RevolutExportReader(), repository),
+        list_service=ListService(repository),
+    )
 
 
 def test_ingest_prints_count_and_total(
-    service: IngestService, capsys: pytest.CaptureFixture[str]
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The ingest command prints the report of the service and returns 0."""
-    exit_code = cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+    exit_code = run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
 
     assert exit_code == 0
     assert capsys.readouterr().out == "ingested 5 transactions, total 4532.26\n"
 
 
 def test_ingest_gives_the_account_to_the_transactions(
-    service: IngestService, repository: TransactionRepository
+    repository: TransactionRepository,
 ) -> None:
     """The value of --account becomes the account of each stored transaction."""
-    cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
 
     stored = repository.list_all()
     assert stored
@@ -59,20 +65,20 @@ def test_ingest_gives_the_account_to_the_transactions(
 
 
 def test_ingest_without_account_is_a_usage_error(
-    service: IngestService, capsys: pytest.CaptureFixture[str]
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The ingest command requires --account. Argparse exits with code 2."""
     with pytest.raises(SystemExit) as excinfo:
-        cli.run(["ingest", str(FIXTURE)], service)
+        run(["ingest", str(FIXTURE)], repository)
 
     assert excinfo.value.code == 2
     assert "--account" in capsys.readouterr().err
 
 
-def test_no_command_is_a_usage_error(service: IngestService) -> None:
+def test_no_command_is_a_usage_error(repository: TransactionRepository) -> None:
     """A call without a command exits with code 2 and does not succeed silently."""
     with pytest.raises(SystemExit) as excinfo:
-        cli.run([], service)
+        run([], repository)
 
     assert excinfo.value.code == 2
 
@@ -81,13 +87,15 @@ def test_no_command_is_a_usage_error(service: IngestService) -> None:
 
 
 def test_bad_export_prints_the_error_and_returns_1(
-    service: IngestService, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    repository: TransactionRepository,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An InvalidExportError becomes one line on stderr and the exit code 1."""
     export_path = tmp_path / "bad.csv"
     export_path.write_text("not,a,revolut,header\n")
 
-    exit_code = cli.run(["ingest", str(export_path), "--account", ACCOUNT], service)
+    exit_code = run(["ingest", str(export_path), "--account", ACCOUNT], repository)
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -100,7 +108,7 @@ def test_bad_export_prints_the_error_and_returns_1(
     "name", ["missing.csv", "folder"], ids=["missing", "directory"]
 )
 def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
-    service: IngestService,
+    repository: TransactionRepository,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     name: str,
@@ -109,7 +117,7 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     (tmp_path / "folder").mkdir()
     export_path = tmp_path / name
 
-    exit_code = cli.run(["ingest", str(export_path), "--account", ACCOUNT], service)
+    exit_code = run(["ingest", str(export_path), "--account", ACCOUNT], repository)
 
     captured = capsys.readouterr()
     assert exit_code == 2
@@ -143,10 +151,8 @@ def test_oserror_after_the_open_is_not_caught() -> None:
     The port does not define OSError. The CLI must not report it as a file
     that it cannot open.
     """
-    service = IngestService(RevolutExportReader(), FailingRepository())
-
     with pytest.raises(OSError, match="disk full"):
-        cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+        run(["ingest", str(FIXTURE), "--account", ACCOUNT], FailingRepository())
 
 
 class StorageErrorRepository(InMemoryTransactionRepository):
@@ -172,9 +178,9 @@ def test_storage_error_prints_the_error_and_returns_1(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A StorageError becomes one line on stderr and the exit code 1."""
-    service = IngestService(RevolutExportReader(), StorageErrorRepository())
-
-    exit_code = cli.run(["ingest", str(FIXTURE), "--account", ACCOUNT], service)
+    exit_code = run(
+        ["ingest", str(FIXTURE), "--account", ACCOUNT], StorageErrorRepository()
+    )
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -182,4 +188,79 @@ def test_storage_error_prints_the_error_and_returns_1(
     assert captured.err == (
         f"penniless: failed to ingest {FIXTURE}: "
         "cannot store the transactions: disk full\n"
+    )
+
+
+# The list command
+
+
+def test_list_prints_each_stored_transaction_and_the_count(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The list command prints one line for each transaction, then the count."""
+    repository.add_all(
+        (
+            Transaction(
+                account=ACCOUNT,
+                started_on=date(2026, 10, 1),
+                description="Transit",
+                amount=Decimal("-38.00"),
+            ),
+            Transaction(
+                account=ACCOUNT,
+                started_on=date(2026, 10, 2),
+                description="Salary",
+                amount=Decimal("25000.00"),
+            ),
+        )
+    )
+
+    exit_code = run(["list"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        f"2026-10-01\t{ACCOUNT}\t-38.00\tTransit\n"
+        f"2026-10-02\t{ACCOUNT}\t25000.00\tSalary\n"
+        "listed 2 transactions\n"
+    )
+
+
+def test_list_of_an_empty_repository_prints_zero(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With nothing stored, the list command prints only the count."""
+    exit_code = run(["list"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "listed 0 transactions\n"
+
+
+class UnreadableRepository(InMemoryTransactionRepository):
+    """Raise a StorageError when it reads, as a locked database can cause.
+
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
+    """
+
+    def list_all(self) -> tuple[Transaction, ...]:
+        """Raise a StorageError.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the transactions: database is locked")
+
+
+def test_list_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError from the list command becomes one line on stderr and code 1."""
+    exit_code = run(["list"], UnreadableRepository())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to list the transactions: "
+        "cannot read the transactions: database is locked\n"
     )

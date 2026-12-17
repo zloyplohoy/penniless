@@ -5,34 +5,49 @@ This is the only module that builds concrete adapters.
 
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
-from penniless.adapters.driven.in_memory_transaction_repository import (
-    InMemoryTransactionRepository,
-)
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
+)
 from penniless.adapters.driving import cli
 from penniless.services.ingest_service import IngestService
+from penniless.services.list_service import ListService
+
+DATABASE_PATH = Path("data") / "penniless.sqlite"
+"""The database file, relative to the current folder."""
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, *, database_path: Path = DATABASE_PATH
+) -> int:
     """Build the adapters and the services, and run one command.
+
+    Open the database before the command and close it after the command.
 
     Args:
         argv: The arguments of the command line, without the program name.
             If it is None, main uses the arguments of the process
             (``sys.argv[1:]``). The entry point gives None.
+        database_path: The database file. Tests give a temporary file.
 
     Returns:
         The exit code of the command.
     """
-    in_memory_transaction_repository = InMemoryTransactionRepository()
-
-    revolut_export_reader = RevolutExportReader()
-    revolut_ingest_service = IngestService(
-        revolut_export_reader, in_memory_transaction_repository
-    )
-
     if argv is None:
         argv = sys.argv[1:]
 
-    return cli.run(argv, ingest_service=revolut_ingest_service)
+    with open_database(database_path) as connection:
+        transaction_repository = SQLiteTransactionRepository(connection)
+
+        revolut_export_reader = RevolutExportReader()
+        revolut_ingest_service = IngestService(
+            revolut_export_reader, transaction_repository
+        )
+        list_service = ListService(transaction_repository)
+
+        return cli.run(
+            argv, ingest_service=revolut_ingest_service, list_service=list_service
+        )
