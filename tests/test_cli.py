@@ -238,6 +238,48 @@ def test_storage_error_prints_the_error_and_returns_1(
     )
 
 
+# The rebuild command
+
+
+def test_rebuild_prints_the_counts(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The rebuild command makes the transactions again from the stored rows."""
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    ingested = repository.list_all()
+    repository.replace_transactions(())
+    capsys.readouterr()
+
+    exit_code = run(["rebuild"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "rebuilt 5 transactions from 1 exports\n"
+    assert repository.list_all() == ingested
+
+
+def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An InvalidExportError becomes one line on stderr and the exit code 1."""
+    repository.add_export(
+        IngestedExport(
+            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+        ),
+        (ExportRow(line=2, cells={"Amount": "-38.00"}),),
+        (),
+    )
+
+    exit_code = run(["rebuild"], repository)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to rebuild the transactions:"
+        " Revolut CSV, line 2: Type is missing\n"
+    )
+
+
 # The list command
 
 
@@ -246,7 +288,9 @@ def test_list_prints_each_stored_transaction_and_the_count(
 ) -> None:
     """The list command prints one line for each transaction, then the count."""
     repository.add_export(
-        IngestedExport(sha256="a" * 64, name="export.csv", ingested_at=NOW),
+        IngestedExport(
+            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+        ),
         (),
         (
             Transaction(

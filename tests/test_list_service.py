@@ -33,6 +33,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         sha256="a" * 64,
         name="export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
     repository.add_export(export, (), (first, second))
 
@@ -51,11 +52,13 @@ def test_list_exports_gives_the_register_in_order() -> None:
         sha256="b" * 64,
         name="october.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
     second = IngestedExport(
         sha256="a" * 64,
         name="november.csv",
         ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
     repository.add_export(first, (), ())
     repository.add_export(second, (), ())
@@ -76,6 +79,7 @@ def test_list_rows_gives_the_rows_of_one_export() -> None:
         sha256="a" * 64,
         name="october.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
     rows = (
         ExportRow(line=2, cells={"Description": "Transit"}),

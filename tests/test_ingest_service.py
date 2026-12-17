@@ -16,7 +16,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.domain import ExportRow, IngestedExport, Transaction
-from penniless.ports import InvalidExportError, TransactionRepository
+from penniless.ports import InvalidExportError, StorageError, TransactionRepository
 from penniless.services.ingest_service import IngestService
 
 ACCOUNT = "revolut-a"
@@ -149,14 +149,16 @@ def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
     assert reader.received_rows == [((ROW,), ACCOUNT)]
 
 
-def test_registers_the_export_with_its_hash_name_and_time(
+def test_registers_the_export_with_its_hash_name_time_and_account(
     service: IngestService, repository: TransactionRepository
 ) -> None:
-    """The register gets the SHA-256 hash of the bytes, the name and the clock time."""
+    """The register gets the hash of the bytes, the name, the time and the account."""
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
     assert repository.list_exports() == (
-        IngestedExport(sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW),
+        IngestedExport(
+            sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW, account=ACCOUNT
+        ),
     )
 
 
@@ -261,3 +263,100 @@ def test_bad_export_stores_nothing(
 
     assert repository.list_all() == ()
     assert repository.list_exports() == ()
+
+
+# Rebuild
+
+
+def make_export(sha256: str, account: str) -> IngestedExport:
+    """Build one ingested export with the given sha256 and account."""
+    return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
+
+
+def test_rebuild_converts_the_stored_rows_of_each_export_with_its_account(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """Each export gives its own stored rows and account to the export reader.
+
+    The exports come in the order of the register.
+    """
+    other = ExportRow(line=2, cells={"Description": "Coffee", "Amount": "-35.00"})
+    repository.add_export(make_export("a" * 64, "revolut-a"), (ROW,), ())
+    repository.add_export(make_export("b" * 64, "revolut-b"), (other,), ())
+
+    service.rebuild()
+
+    assert reader.received_rows == [((ROW,), "revolut-a"), ((other,), "revolut-b")]
+
+
+def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The converted transactions replace the stored ones. Exports stay."""
+    stale = replace(make_transaction(), description="Stale")
+    fresh = make_transaction()
+    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale, stale))
+    repository.add_export(make_export("b" * 64, ACCOUNT), (ROW,), ())
+    reader.given_transactions = (fresh,)
+
+    report = service.rebuild()
+
+    assert repository.list_all() == (fresh, fresh)
+    assert (report.exports, report.transactions) == (2, 2)
+    assert len(repository.list_exports()) == 2
+
+
+def test_rebuild_without_exports_empties_the_transactions(
+    service: IngestService, repository: TransactionRepository
+) -> None:
+    """Transactions that no export gives do not stay after a rebuild."""
+    repository.replace_transactions((make_transaction(),))
+
+    report = service.rebuild()
+
+    assert repository.list_all() == ()
+    assert (report.exports, report.transactions) == (0, 0)
+
+
+def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The error of the export reader reaches the caller unchanged.
+
+    The stored transactions stay as they were.
+    """
+    stored = make_transaction()
+    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stored,))
+    error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=2)
+    reader.transactions_error = error
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        service.rebuild()
+
+    assert excinfo.value is error
+    assert repository.list_all() == (stored,)
+
+
+class ReplaceFailsRepository(InMemoryTransactionRepository):
+    """Raise a StorageError when it replaces the transactions."""
+
+    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+        """Raise a StorageError.
+
+        Args:
+            transactions: The transactions. The stub does not store them.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot replace the transactions: database is locked")
+
+
+def test_rebuild_storage_error_reaches_the_caller_unchanged(
+    reader: StubExportReader,
+) -> None:
+    """The service does not catch, replace or wrap the error of the repository."""
+    service = IngestService(reader, ReplaceFailsRepository(), lambda: NOW)
+
+    with pytest.raises(StorageError, match="database is locked"):
+        service.rebuild()

@@ -40,6 +40,15 @@ MIGRATIONS: tuple[str, ...] = (
         UNIQUE (export_id, line)
     );
     """,
+    # An export from before this script has no account. If all stored
+    # transactions have the same account, that account is the account of each
+    # such export.
+    """
+    ALTER TABLE exports ADD COLUMN account TEXT NOT NULL DEFAULT '';
+    UPDATE exports
+    SET account = (SELECT min(account) FROM transactions)
+    WHERE (SELECT count(DISTINCT account) FROM transactions) = 1;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

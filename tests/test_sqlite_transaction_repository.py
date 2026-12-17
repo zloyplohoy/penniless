@@ -22,6 +22,7 @@ EXPORT = IngestedExport(
     sha256="a" * 64,
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    account="account-a",
 )
 ROW = ExportRow(line=2, cells={"Description": "Café", "Amount": "-38.00"})
 
@@ -72,6 +73,7 @@ def test_exports_survive_reopening_the_database(tmp_path: Path) -> None:
         sha256="a" * 64,
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 11, 0, 5, tzinfo=stockholm_winter),
+        account="account-a",
     )
     with open_database(path) as connection:
         SQLiteTransactionRepository(connection).add_export(export, (), ())
@@ -110,7 +112,8 @@ def test_rows_survive_reopening_the_database(tmp_path: Path) -> None:
 def test_a_database_from_before_rows_keeps_its_exports(tmp_path: Path) -> None:
     """A database made before the rows table gets it, and keeps its exports.
 
-    An export from before has no rows. A new export stores its rows.
+    An export from before has no rows. Its account is the one account of the
+    stored transactions. A new export stores its rows.
     """
     path = tmp_path / "penniless.sqlite"
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
@@ -122,15 +125,21 @@ def test_a_database_from_before_rows_keeps_its_exports(tmp_path: Path) -> None:
             """,
             ("b" * 64, "old.csv", "2026-12-16T10:00:00+00:00"),
         )
+        connection.execute(
+            """
+            INSERT INTO transactions (account, started_on, description, amount)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("account-a", "2026-10-01", "Transit", -3800),
+        )
 
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
         repository.add_export(EXPORT, (ROW,), ())
 
-        assert [export.name for export in repository.list_exports()] == [
-            "old.csv",
-            "revolut-export.csv",
-        ]
+        assert [
+            (export.name, export.account) for export in repository.list_exports()
+        ] == [("old.csv", "account-a"), ("revolut-export.csv", "account-a")]
         assert repository.list_rows("b" * 64) == ()
         assert repository.list_rows(EXPORT.sha256) == (ROW,)
 
@@ -193,6 +202,20 @@ def test_the_connection_works_after_a_failed_add(
     assert strict_repository.list_exports() == (EXPORT,)
 
 
+def test_a_failed_replace_keeps_the_old_transactions(
+    strict_repository: SQLiteTransactionRepository,
+) -> None:
+    """A duplicate description in a replace keeps the transactions from before."""
+    transit = Transaction("account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"))
+    salary = replace(transit, description="Salary", amount=Decimal("25000.00"))
+    strict_repository.add_export(EXPORT, (), (transit,))
+
+    with pytest.raises(sqlite3.IntegrityError):
+        strict_repository.replace_transactions((salary, salary))
+
+    assert strict_repository.list_all() == (transit,)
+
+
 def closed_repository(tmp_path: Path) -> SQLiteTransactionRepository:
     """Return a repository whose connection is already closed."""
     with open_database(tmp_path / "penniless.sqlite") as connection:
@@ -215,6 +238,19 @@ def test_add_export_raises_storage_error_if_the_database_fails(
     cause = excinfo.value.__cause__
     assert isinstance(cause, sqlite3.ProgrammingError)
     assert str(cause) == "Cannot operate on a closed database."
+
+
+def test_replace_transactions_raises_storage_error_if_the_database_fails(
+    tmp_path: Path,
+) -> None:
+    """replace_transactions on a closed connection raises StorageError.
+
+    The cause is the sqlite3 error from that closed connection.
+    """
+    with pytest.raises(StorageError, match="cannot replace the transactions") as err:
+        closed_repository(tmp_path).replace_transactions(())
+
+    assert isinstance(err.value.__cause__, sqlite3.ProgrammingError)
 
 
 LIST_ALL = SQLiteTransactionRepository.list_all

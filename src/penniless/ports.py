@@ -29,9 +29,9 @@ class TransactionRepository(Protocol):
         names only exports whose rows and transactions are stored.
 
         If the repository has an export with the same sha256, the method keeps
-        that first export with its name, ingested_at and rows. It does not add
-        a second export, and it does not store the rows again: the same bytes
-        give the same rows. It stores the transactions all the same: this
+        that first export with its name, ingested_at, account and rows. It
+        does not add a second export, and it does not store the rows again:
+        the same bytes give the same rows. It stores the transactions all the same: this
         method does not find transactions that the repository has already.
 
         Args:
@@ -47,6 +47,25 @@ class TransactionRepository(Protocol):
                 for example a full disk or a database file that a different
                 process uses. Then the method stores neither the export nor
                 its rows nor the transactions.
+        """
+        ...
+
+    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+        """Remove all stored transactions, and store these transactions in their place.
+
+        The exports and their rows stay as they are. If the method cannot
+        store one of the transactions, it keeps the transactions that were
+        stored before the call.
+
+        Args:
+            transactions: The transactions to store, in the order to store
+                them. ``list_all`` gives them back in this order. The tuple
+                can be empty.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then the stored transactions do not change.
         """
         ...
 

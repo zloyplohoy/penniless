@@ -45,6 +45,7 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
         sha256=sha256,
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
 
 
@@ -227,3 +228,31 @@ def test_keeps_the_cells_exactly(repository: TransactionRepository) -> None:
     (stored,) = repository.list_rows(make_export().sha256)
     assert stored == row
     assert list(stored.cells.items()) == list(row.cells.items())
+
+
+def test_replace_transactions_removes_the_old_and_keeps_the_new_in_order(
+    repository: TransactionRepository,
+) -> None:
+    """After a replace, the repository gives only the new transactions, in order."""
+    old = make_transaction()
+    first = replace(make_transaction(), description="Coffee")
+    second = replace(make_transaction(), description="Rent")
+    repository.add_export(make_export(), (), (old, old))
+
+    repository.replace_transactions((first, second))
+
+    assert repository.list_all() == (first, second)
+
+
+def test_replace_transactions_keeps_the_exports_and_their_rows(
+    repository: TransactionRepository,
+) -> None:
+    """A replace with no transactions empties only the transactions."""
+    export = make_export()
+    repository.add_export(export, (make_row(2),), (make_transaction(),))
+
+    repository.replace_transactions(())
+
+    assert repository.list_all() == ()
+    assert repository.list_exports() == (export,)
+    assert repository.list_rows(export.sha256) == (make_row(2),)

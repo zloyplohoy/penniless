@@ -41,6 +41,15 @@ class InMemoryTransactionRepository:
             self._rows[export.sha256] = tuple(sorted(rows, key=lambda row: row.line))
         self._items.extend(transactions)
 
+    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+        """Remove all stored transactions, and store these transactions in their place.
+
+        Args:
+            transactions: The transactions to store, in the order to store
+                them.
+        """
+        self._items = list(transactions)
+
     def list_all(self) -> tuple[Transaction, ...]:
         """Return all stored transactions.
 

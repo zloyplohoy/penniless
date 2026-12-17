@@ -112,6 +112,7 @@ def make_export() -> IngestedExport:
         sha256=SHA256_OF_ABC,
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="revolut-a",
     )
 
 
@@ -130,6 +131,7 @@ def test_ingested_export_allows_a_time_zone_other_than_utc() -> None:
     [
         pytest.param("sha256", b"ab" * 32, id="sha256-bytes"),
         pytest.param("name", None, id="name-none"),
+        pytest.param("account", None, id="account-none"),
         pytest.param("ingested_at", date(2026, 12, 17), id="ingested-at-date"),
         pytest.param("ingested_at", "2026-12-17T10:00:00+00:00", id="ingested-at-str"),
     ],
@@ -151,6 +153,8 @@ def test_ingested_export_rejects_wrong_kinds(field: str, value: object) -> None:
         pytest.param("sha256", SHA256_OF_ABC[:-1] + "\n", id="sha256-newline"),
         pytest.param("name", "", id="empty-name"),
         pytest.param("name", "   ", id="blank-name"),
+        pytest.param("account", "", id="empty-account"),
+        pytest.param("account", "   ", id="blank-account"),
         pytest.param(
             "ingested_at",
             datetime.fromisoformat("2026-12-17T10:00:00"),

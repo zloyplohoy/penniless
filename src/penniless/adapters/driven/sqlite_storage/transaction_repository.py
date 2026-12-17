@@ -54,23 +54,12 @@ class SQLiteTransactionRepository:
             sqlite3.IntegrityError: A constraint rejects one transaction, or
                 two rows have the same line. Nothing is stored.
         """
-        # sqlite3 has no Decimal binding. Its default date adapter warns, and
-        # pytest treats that warning as an error.
-        transaction_parameters = [
-            (
-                transaction.account,
-                transaction.started_on.isoformat(),
-                transaction.description,
-                int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
-            )
-            for transaction in transactions
-        ]
         try:
             with database_transaction(self._connection):
                 inserted = self._connection.execute(
                     """
-                    INSERT INTO exports (sha256, name, ingested_at)
-                    VALUES (?, ?, ?)
+                    INSERT INTO exports (sha256, name, ingested_at, account)
+                    VALUES (?, ?, ?, ?)
                     ON CONFLICT (sha256) DO NOTHING
                     RETURNING id
                     """,
@@ -78,6 +67,7 @@ class SQLiteTransactionRepository:
                         export.sha256,
                         export.name,
                         export.ingested_at.astimezone(UTC).isoformat(),
+                        export.account,
                     ),
                 ).fetchall()
                 # No id comes back when the export is stored already. Its rows
@@ -98,16 +88,54 @@ class SQLiteTransactionRepository:
                             for row in rows
                         ],
                     )
-                self._connection.executemany(
-                    """
-                    INSERT INTO transactions (account, started_on, description, amount)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    transaction_parameters,
-                )
+                self._insert_transactions(transactions)
         except sqlite3.Error as err:
             raise_if_storage_failure(err, "store the export and its transactions")
             raise
+
+    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+        """Delete all transactions and insert these, in one database transaction.
+
+        The exports and export_rows tables do not change. Call
+        replace_transactions only when the connection has no open database
+        transaction.
+
+        Args:
+            transactions: Transactions in the order to insert them. list_all
+                returns that same order. The tuple can be empty.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+                The transactions table does not change.
+            sqlite3.IntegrityError: A constraint rejects one transaction. The
+                transactions table does not change.
+        """
+        try:
+            with database_transaction(self._connection):
+                self._connection.execute("DELETE FROM transactions")
+                self._insert_transactions(transactions)
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "replace the transactions")
+            raise
+
+    def _insert_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+        # sqlite3 has no Decimal binding. Its default date adapter warns, and
+        # pytest treats that warning as an error.
+        self._connection.executemany(
+            """
+            INSERT INTO transactions (account, started_on, description, amount)
+            VALUES (?, ?, ?, ?)
+            """,
+            [
+                (
+                    transaction.account,
+                    transaction.started_on.isoformat(),
+                    transaction.description,
+                    int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
+                )
+                for transaction in transactions
+            ],
+        )
 
     def list_all(self) -> tuple[Transaction, ...]:
         """Build a Transaction for each stored transaction, oldest insert first.
@@ -156,7 +184,7 @@ class SQLiteTransactionRepository:
         try:
             result = self._connection.execute(
                 """
-                SELECT sha256, name, ingested_at
+                SELECT sha256, name, ingested_at, account
                 FROM exports
                 ORDER BY id
                 """
@@ -169,8 +197,9 @@ class SQLiteTransactionRepository:
                 sha256=sha256,
                 name=name,
                 ingested_at=datetime.fromisoformat(ingested_at),
+                account=account,
             )
-            for sha256, name, ingested_at in result
+            for sha256, name, ingested_at, account in result
         )
 
     def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
