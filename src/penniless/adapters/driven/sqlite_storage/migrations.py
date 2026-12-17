@@ -11,6 +11,16 @@ MIGRATIONS: tuple[str, ...] = (
         amount      INTEGER NOT NULL
     );
     """,
+    """
+    CREATE VIEW monthly_totals AS
+    SELECT
+        account,
+        substr(started_on, 1, 7)                          AS month,
+        sum(CASE WHEN amount > 0 THEN amount ELSE 0 END)  AS money_in,
+        sum(CASE WHEN amount < 0 THEN amount ELSE 0 END)  AS money_out
+    FROM transactions
+    GROUP BY account, month;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

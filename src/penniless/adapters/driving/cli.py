@@ -8,6 +8,7 @@ from pathlib import Path
 from penniless.ports import InvalidExportError, StorageError
 from penniless.services.ingest_service import IngestService
 from penniless.services.list_service import ListService
+from penniless.services.report_service import ReportService
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -29,6 +30,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("list", help="Print all stored transactions.")
+
+    report = commands.add_parser("report", help="Print a report as a table.")
+    report.add_argument(
+        "report",
+        choices=["monthly"],
+        help="monthly: the money in and out of each account in each month.",
+    )
     return parser
 
 
@@ -37,7 +45,11 @@ def _print_error(message: str) -> None:
 
 
 def run(
-    argv: Sequence[str], *, ingest_service: IngestService, list_service: ListService
+    argv: Sequence[str],
+    *,
+    ingest_service: IngestService,
+    list_service: ListService,
+    report_service: ReportService,
 ) -> int:
     """Run one command of the command line and return its exit code.
 
@@ -47,6 +59,7 @@ def run(
         argv: The arguments of the command line, without the program name.
         ingest_service: The service that the ingest command uses.
         list_service: The service that the list command uses.
+        report_service: The service that the report command uses.
 
     Returns:
         The exit code. 0 tells that the command was successful.
@@ -60,6 +73,8 @@ def run(
 
     if args.command == "list":
         return _list(list_service)
+    if args.command == "report":
+        return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
 
 
@@ -77,6 +92,35 @@ def _list(list_service: ListService) -> int:
         )
     print(f"listed {len(transactions)} transactions")
     return 0
+
+
+def _report_monthly(report_service: ReportService) -> int:
+    try:
+        monthly_totals = report_service.monthly_totals()
+    except StorageError as err:
+        _print_error(f"failed to make the monthly report: {err}")
+        return 1
+
+    rows = [
+        (f"{item.month:%Y-%m}", item.account, str(item.money_in), str(item.money_out))
+        for item in monthly_totals
+    ]
+    print(_table(("month", "account", "in", "out"), rows, left_columns=2))
+    return 0
+
+
+def _table(
+    header: tuple[str, ...], rows: Sequence[tuple[str, ...]], *, left_columns: int
+) -> str:
+    lines = [header, *rows]
+    widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
+    return "\n".join(
+        "  ".join(
+            cell.ljust(width) if i < left_columns else cell.rjust(width)
+            for i, (cell, width) in enumerate(zip(line, widths, strict=True))
+        ).rstrip()
+        for line in lines
+    )
 
 
 def _ingest(export_path: Path, account_name: str, ingest_service: IngestService) -> int:

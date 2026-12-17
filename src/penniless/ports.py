@@ -1,5 +1,8 @@
 """Ports. The core uses them, and driven adapters implement them."""
 
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from typing import BinaryIO, Protocol
 
 from penniless.domain import Transaction
@@ -45,16 +48,55 @@ class TransactionRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class MonthlyTotals:
+    """The money in and the money out of one account in one month.
+
+    Attributes:
+        account: The account.
+        month: The first day of the month. The month of a transaction is the
+            month of its started-on date.
+        money_in: The sum of the positive amounts. It is 0 or more.
+        money_out: The sum of the negative amounts. It is 0 or less.
+    """
+
+    account: str
+    month: date
+    money_in: Decimal
+    money_out: Decimal
+
+
+class ReportQueries(Protocol):
+    """Give reports that the storage calculates from the stored transactions.
+
+    The core uses only this port. A storage adapter, such as one for SQLite,
+    supplies the implementation.
+    """
+
+    def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
+        """Return the money in and the money out of each account in each month.
+
+        Returns:
+            One item for each account and month that has a transaction,
+            ordered by month, then by account.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+
 class StorageError(Exception):
     """Tell that the storage failed for a reason outside the app.
 
-    The core defines this error, and a ``TransactionRepository`` raises only
-    this error when its storage fails. Examples are a full disk, a database
-    file that a different process uses, or a COMMIT that fails. An adapter
-    converts the errors of its libraries to this error with
-    ``raise ... from err``, so the original error stays available as
-    ``__cause__``. Callers catch this error and not the errors of the
-    libraries.
+    The core defines this error. A ``TransactionRepository`` and a
+    ``ReportQueries`` raise only this error when their storage fails.
+    Examples are a full disk, a database file that a different process uses,
+    or a COMMIT that fails. An adapter converts the errors of its libraries to
+    this error with ``raise ... from err``, so the original error stays
+    available as ``__cause__``. Callers catch this error and not the errors of
+    the libraries.
 
     An error that comes from a bug, for example SQL that does not fit the
     schema, is not a ``StorageError``. The adapter does not convert it.

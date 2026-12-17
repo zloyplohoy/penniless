@@ -17,9 +17,15 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driving import cli
 from penniless.domain import Transaction
-from penniless.ports import StorageError, TransactionRepository
+from penniless.ports import (
+    MonthlyTotals,
+    ReportQueries,
+    StorageError,
+    TransactionRepository,
+)
 from penniless.services.ingest_service import IngestService
 from penniless.services.list_service import ListService
+from penniless.services.report_service import ReportService
 
 ACCOUNT = "revolut-main"
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
@@ -34,12 +40,37 @@ def repository() -> TransactionRepository:
     return InMemoryTransactionRepository()
 
 
-def run(argv: list[str], repository: TransactionRepository) -> int:
-    """Build the services on the repository and run the command line once."""
+class StubReportQueries:
+    """Give the monthly totals that the test supplies."""
+
+    def __init__(self, monthly_totals: tuple[MonthlyTotals, ...] = ()) -> None:
+        """Keep the monthly totals to give.
+
+        Args:
+            monthly_totals: The items that monthly_totals returns.
+        """
+        self._monthly_totals = monthly_totals
+
+    def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
+        """Return the monthly totals from the constructor.
+
+        Returns:
+            The items that the test supplied.
+        """
+        return self._monthly_totals
+
+
+def run(
+    argv: list[str],
+    repository: TransactionRepository,
+    report_queries: ReportQueries | None = None,
+) -> int:
+    """Build the services on the adapters and run the command line once."""
     return cli.run(
         argv,
         ingest_service=IngestService(RevolutExportReader(), repository),
         list_service=ListService(repository),
+        report_service=ReportService(report_queries or StubReportQueries()),
     )
 
 
@@ -263,4 +294,78 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     assert captured.err == (
         "penniless: failed to list the transactions: "
         "cannot read the transactions: database is locked\n"
+    )
+
+
+# The report command
+
+
+def test_report_monthly_prints_an_aligned_table(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Text columns align left, amount columns align right, under a header."""
+    report_queries = StubReportQueries(
+        (
+            MonthlyTotals(
+                "revolut-main", date(2026, 9, 1), Decimal("25000.00"), Decimal("-38.00")
+            ),
+            MonthlyTotals("seb", date(2026, 10, 1), Decimal("0.00"), Decimal("-1.50")),
+        )
+    )
+
+    exit_code = run(["report", "monthly"], repository, report_queries)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        "month    account             in     out\n"
+        "2026-09  revolut-main  25000.00  -38.00\n"
+        "2026-10  seb               0.00   -1.50\n"
+    )
+
+
+def test_report_monthly_without_transactions_prints_only_the_header(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no monthly totals, the table has only its header line."""
+    exit_code = run(["report", "monthly"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "month  account  in  out\n"
+
+
+def test_report_with_an_unknown_name_is_a_usage_error(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Argparse rejects a report name that is not known, with code 2."""
+    with pytest.raises(SystemExit) as excinfo:
+        run(["report", "yearly"], repository)
+
+    assert excinfo.value.code == 2
+    assert "monthly" in capsys.readouterr().err
+
+
+class UnreadableReportQueries:
+    """Raise a StorageError, as a locked database can cause."""
+
+    def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
+        """Raise a StorageError.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the monthly totals: database is locked")
+
+
+def test_report_storage_error_prints_the_error_and_returns_1(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A StorageError from the report becomes one line on stderr and code 1."""
+    exit_code = run(["report", "monthly"], repository, UnreadableReportQueries())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to make the monthly report: "
+        "cannot read the monthly totals: database is locked\n"
     )

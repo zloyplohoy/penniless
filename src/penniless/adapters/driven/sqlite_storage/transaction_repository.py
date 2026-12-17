@@ -4,9 +4,11 @@ import sqlite3
 from datetime import date
 from decimal import Decimal
 
-from penniless.adapters.driven.sqlite_storage.database import database_transaction
+from penniless.adapters.driven.sqlite_storage.database import (
+    database_transaction,
+    raise_if_storage_failure,
+)
 from penniless.domain import AMOUNT_QUANTUM, Transaction
-from penniless.ports import StorageError
 
 
 class SQLiteTransactionRepository:
@@ -65,7 +67,7 @@ class SQLiteTransactionRepository:
                     parameters,
                 )
         except sqlite3.Error as err:
-            _raise_if_storage_failure(err, "store")
+            raise_if_storage_failure(err, "store the transactions")
             raise
 
     def list_all(self) -> tuple[Transaction, ...]:
@@ -89,7 +91,7 @@ class SQLiteTransactionRepository:
                 """
             ).fetchall()
         except sqlite3.Error as err:
-            _raise_if_storage_failure(err, "read")
+            raise_if_storage_failure(err, "read the transactions")
             raise
         return tuple(
             Transaction(
@@ -100,12 +102,3 @@ class SQLiteTransactionRepository:
             )
             for account, started_on, description, amount in result
         )
-
-
-def _raise_if_storage_failure(err: sqlite3.Error, action: str) -> None:
-    # A missing table is OperationalError as well. Only a closed connection
-    # and a lock are storage failures.
-    closed = "closed database" in str(err)
-    locked = getattr(err, "sqlite_errorname", None) in {"SQLITE_BUSY", "SQLITE_LOCKED"}
-    if closed or locked:
-        raise StorageError(f"cannot {action} the transactions: {err}") from err
