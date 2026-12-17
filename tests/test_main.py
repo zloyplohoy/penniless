@@ -51,7 +51,10 @@ def test_transactions_stay_stored_between_runs(
 def test_exports_lists_a_file_that_was_ingested_twice_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two runs that ingest the same file give one export in the register."""
+    """Two runs that ingest the same file give one export in the register.
+
+    Its row count is the line count of the file without the header, one time.
+    """
     database_path = tmp_path / "penniless.sqlite"
     for _ in range(2):
         main(
@@ -64,8 +67,9 @@ def test_exports_lists_a_file_that_was_ingested_twice_once(
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
+    line_count = len(FIXTURE.read_bytes().splitlines())
     assert len(lines) == 2
-    assert lines[1].endswith("  revolut-export.csv")
+    assert lines[1].split()[-2:] == ["revolut-export.csv", str(line_count - 1)]
 
 
 def test_report_monthly_reads_the_stored_transactions(

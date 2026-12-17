@@ -10,7 +10,7 @@ from decimal import Decimal
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.services.list_service import ListService
 
 
@@ -67,3 +67,23 @@ def test_list_exports_gives_the_register_in_order() -> None:
 def test_list_exports_of_an_empty_repository_is_empty() -> None:
     """With nothing ingested, the service gives an empty tuple."""
     assert ListService(InMemoryTransactionRepository()).list_exports() == ()
+
+
+def test_list_rows_gives_the_rows_of_one_export() -> None:
+    """The service gives the stored rows of the export with this hash."""
+    repository = InMemoryTransactionRepository()
+    export = IngestedExport(
+        sha256="a" * 64,
+        name="october.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    )
+    rows = (
+        ExportRow(line=2, cells={"Description": "Transit"}),
+        ExportRow(line=3, cells={"Description": "Salary"}),
+    )
+    repository.add_export(export, rows, ())
+
+    service = ListService(repository)
+
+    assert service.list_rows("a" * 64) == rows
+    assert service.list_rows("b" * 64) == ()
