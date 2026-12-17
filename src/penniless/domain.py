@@ -1,4 +1,4 @@
-"""Core types. They use one money convention."""
+"""Core types. Transactions use one money convention."""
 
 import re
 from dataclasses import dataclass
@@ -118,3 +118,44 @@ class IngestedExport:
             raise ValueError(
                 f"ingested_at must have a time zone, got {self.ingested_at!r}"
             )
+
+
+@dataclass(frozen=True, slots=True)
+class ExportRow:
+    """One row of an export, with the text of its cells exactly as read.
+
+    A row is raw data. It keeps the rules of its source, so the core does not
+    read its cells. An export reader converts rows to transactions.
+
+    Attributes:
+        line: The line in the export file where the row is. The header is
+            line 1.
+        cells: The text of each cell, by column name, in the order of the
+            columns in the export.
+    """
+
+    line: int
+    cells: dict[str, str]
+
+    def __post_init__(self) -> None:
+        """Check the fields. Reject a value that is not valid.
+
+        Raises:
+            TypeError: If line is not an int, cells is not a dict, or a column
+                name or a cell text is not a str.
+            ValueError: If line is less than 1.
+        """
+        if type(self.line) is not int:
+            raise TypeError(f"line must be an int, got {type(self.line).__name__}")
+        if self.line < 1:
+            raise ValueError(f"line must be 1 or more, got {self.line!r}")
+
+        if not isinstance(self.cells, dict):
+            raise TypeError(f"cells must be a dict, got {type(self.cells).__name__}")
+        for column, text in self.cells.items():
+            if not isinstance(column, str):
+                raise TypeError(
+                    f"cells column must be a str, got {type(column).__name__}"
+                )
+            if not isinstance(text, str):
+                raise TypeError(f"cells text must be a str, got {type(text).__name__}")
