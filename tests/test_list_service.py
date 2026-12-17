@@ -42,3 +42,28 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
 def test_list_transactions_of_an_empty_repository_is_empty() -> None:
     """With nothing stored, the service gives an empty tuple."""
     assert ListService(InMemoryTransactionRepository()).list_transactions() == ()
+
+
+def test_list_exports_gives_the_register_in_order() -> None:
+    """The service gives each export once, in the order of first ingestion."""
+    repository = InMemoryTransactionRepository()
+    first = IngestedExport(
+        sha256="b" * 64,
+        name="october.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    )
+    second = IngestedExport(
+        sha256="a" * 64,
+        name="november.csv",
+        ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    repository.add_export(first, ())
+    repository.add_export(second, ())
+    repository.add_export(first, ())
+
+    assert ListService(repository).list_exports() == (first, second)
+
+
+def test_list_exports_of_an_empty_repository_is_empty() -> None:
+    """With nothing ingested, the service gives an empty tuple."""
+    assert ListService(InMemoryTransactionRepository()).list_exports() == ()

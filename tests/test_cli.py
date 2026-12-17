@@ -5,6 +5,7 @@ use the real Revolut export reader, the fixture export and the in-memory
 repository. The fixture has 5 completed transactions with a total of 4532.26.
 """
 
+import hashlib
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -275,7 +276,7 @@ def test_list_of_an_empty_repository_prints_zero(
 
 
 class UnreadableRepository(InMemoryTransactionRepository):
-    """Raise a StorageError when it reads, as a locked database can cause.
+    """Raise a StorageError for each read, as a locked database can cause.
 
     The class gets the other methods of the port from the in-memory
     repository. Thus a new method in the port does not change this class.
@@ -288,6 +289,14 @@ class UnreadableRepository(InMemoryTransactionRepository):
             StorageError: Always.
         """
         raise StorageError("cannot read the transactions: database is locked")
+
+    def list_exports(self) -> tuple[IngestedExport, ...]:
+        """Raise a StorageError.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the exports: database is locked")
 
 
 def test_list_storage_error_prints_the_error_and_returns_1(
@@ -302,6 +311,55 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     assert captured.err == (
         "penniless: failed to list the transactions: "
         "cannot read the transactions: database is locked\n"
+    )
+
+
+# The exports command
+
+
+def test_exports_prints_each_ingested_file_once(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two ingests of one file give one row: time, start of the hash, file name.
+
+    The name is the file name without its folder.
+    """
+    sha256 = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    exit_code = run(["exports"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        "ingested at                sha256        name\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv\n"
+    )
+
+
+def test_exports_without_ingests_prints_only_the_header(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With nothing ingested, the table has only its header line."""
+    exit_code = run(["exports"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "ingested at  sha256  name\n"
+
+
+def test_exports_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError from the exports command becomes one line on stderr and code 1."""
+    exit_code = run(["exports"], UnreadableRepository())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to list the exports: "
+        "cannot read the exports: database is locked\n"
     )
 
 
