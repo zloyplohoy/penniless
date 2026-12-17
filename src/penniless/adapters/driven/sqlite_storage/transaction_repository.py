@@ -10,6 +10,7 @@ from penniless.adapters.driven.sqlite_storage.database import (
     raise_if_storage_failure,
 )
 from penniless.domain import AMOUNT_QUANTUM, ExportRow, IngestedExport, Transaction
+from penniless.ports import StoredCounts
 
 
 class SQLiteTransactionRepository:
@@ -34,19 +35,25 @@ class SQLiteTransactionRepository:
         export: IngestedExport,
         rows: tuple[ExportRow, ...],
         transactions: tuple[Transaction, ...],
-    ) -> None:
-        """Insert the export, its rows and transactions in one database transaction.
+    ) -> StoredCounts:
+        """Store the export, its rows and transactions in one database transaction.
 
         If the exports table has a row with the same sha256, keep that row and
-        its rows, and do not insert the rows again. started_on is stored as
-        ISO text. amount is stored as an integer step count. Call add_export
-        only when the connection has no open database transaction.
+        its rows, and do not insert the rows again. Store the transactions by
+        their account and identity key: insert a new one, update a stored one
+        that has a different value, and skip a stored one that has the same
+        values. An update keeps the id, so list_all keeps the order. started_on
+        is stored as ISO text. amount is stored as an integer step count. Call
+        add_export only when the connection has no open database transaction.
 
         Args:
             export: The export that the rows and the transactions came from.
             rows: All rows of the export. The tuple can be empty.
-            transactions: Transactions in the order to insert them. list_all
-                returns that same order. The tuple can be empty.
+            transactions: Transactions in the order to store them. The tuple
+                can be empty.
+
+        Returns:
+            The number of transactions that were inserted, updated and skipped.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
@@ -88,21 +95,27 @@ class SQLiteTransactionRepository:
                             for row in rows
                         ],
                     )
-                self._insert_transactions(transactions)
+                return self._store_transactions(transactions)
         except sqlite3.Error as err:
             raise_if_storage_failure(err, "store the export and its transactions")
             raise
 
-    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
-        """Delete all transactions and insert these, in one database transaction.
+    def replace_transactions(
+        self, transactions: tuple[Transaction, ...]
+    ) -> StoredCounts:
+        """Delete all transactions and store these, in one database transaction.
 
-        The exports and export_rows tables do not change. Call
-        replace_transactions only when the connection has no open database
-        transaction.
+        Store the transactions by their account and identity key, as
+        add_export does. The exports and export_rows tables do not change.
+        Call replace_transactions only when the connection has no open
+        database transaction.
 
         Args:
-            transactions: Transactions in the order to insert them. list_all
-                returns that same order. The tuple can be empty.
+            transactions: Transactions in the order to store them. The tuple
+                can be empty.
+
+        Returns:
+            The number of transactions that were inserted, updated and skipped.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
@@ -113,22 +126,34 @@ class SQLiteTransactionRepository:
         try:
             with database_transaction(self._connection):
                 self._connection.execute("DELETE FROM transactions")
-                self._insert_transactions(transactions)
+                return self._store_transactions(transactions)
         except sqlite3.Error as err:
             raise_if_storage_failure(err, "replace the transactions")
             raise
 
-    def _insert_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+    def _store_transactions(
+        self, transactions: tuple[Transaction, ...]
+    ) -> StoredCounts:
+        count_before = self._count_transactions()
+        changes_before = self._connection.total_changes
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
         self._connection.executemany(
             """
-            INSERT INTO transactions (account, started_on, description, amount)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO transactions
+                (account, identity_key, started_on, description, amount)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (account, identity_key) DO UPDATE
+            SET started_on  = excluded.started_on,
+                description = excluded.description,
+                amount      = excluded.amount
+            WHERE (started_on, description, amount)
+                IS NOT (excluded.started_on, excluded.description, excluded.amount)
             """,
             [
                 (
                     transaction.account,
+                    transaction.identity_key,
                     transaction.started_on.isoformat(),
                     transaction.description,
                     int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
@@ -136,15 +161,30 @@ class SQLiteTransactionRepository:
                 for transaction in transactions
             ],
         )
+        # An insert and an update each change one row. A skip changes no row,
+        # because the WHERE of the update is false. Only an insert adds a row.
+        changed = self._connection.total_changes - changes_before
+        inserted = self._count_transactions() - count_before
+        return StoredCounts(
+            inserted=inserted,
+            updated=changed - inserted,
+            skipped=len(transactions) - changed,
+        )
+
+    def _count_transactions(self) -> int:
+        (count,) = self._connection.execute(
+            "SELECT count(*) FROM transactions"
+        ).fetchone()
+        return count
 
     def list_all(self) -> tuple[Transaction, ...]:
-        """Build a Transaction for each stored transaction, oldest insert first.
+        """Build a Transaction for each stored transaction, oldest first.
 
         started_on comes back from ISO text. amount comes back from the integer
         step count.
 
         Returns:
-            The stored transactions, in insert order.
+            The stored transactions, in the order of their first insert.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
@@ -152,7 +192,7 @@ class SQLiteTransactionRepository:
         try:
             result = self._connection.execute(
                 """
-                SELECT account, started_on, description, amount
+                SELECT account, started_on, description, amount, identity_key
                 FROM transactions
                 ORDER BY id
                 """
@@ -166,8 +206,9 @@ class SQLiteTransactionRepository:
                 started_on=date.fromisoformat(started_on),
                 description=description,
                 amount=Decimal(amount) * AMOUNT_QUANTUM,
+                identity_key=identity_key,
             )
-            for account, started_on, description, amount in result
+            for account, started_on, description, amount, identity_key in result
         )
 
     def list_exports(self) -> tuple[IngestedExport, ...]:

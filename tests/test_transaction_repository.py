@@ -21,16 +21,17 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import ExportRow, IngestedExport, Transaction
-from penniless.ports import TransactionRepository
+from penniless.ports import StoredCounts, TransactionRepository
 
 
-def make_transaction() -> Transaction:
-    """Build one valid transaction. Tests change single fields."""
+def make_transaction(identity_key: str = "key-1") -> Transaction:
+    """Build one valid transaction. Tests give a key and change single fields."""
     return Transaction(
         account="account-a",
         started_on=date(2026, 10, 1),
         description="Transit",
         amount=Decimal("-38.00"),
+        identity_key=identity_key,
     )
 
 
@@ -83,9 +84,9 @@ def test_new_repository_is_empty(repository: TransactionRepository) -> None:
 
 def test_lists_added_transactions_in_order(repository: TransactionRepository) -> None:
     """The repository gives the transactions in the order they were added."""
-    first = make_transaction()
-    second = replace(make_transaction(), description="Coffee")
-    third = replace(make_transaction(), description="Rent")
+    first = make_transaction("key-1")
+    second = replace(make_transaction("key-2"), description="Coffee")
+    third = replace(make_transaction("key-3"), description="Rent")
 
     repository.add_export(make_export("a" * 64), (), (first, second))
     repository.add_export(make_export("b" * 64), (), (third,))
@@ -116,8 +117,8 @@ def test_the_same_export_twice_is_registered_once(
     """A second export with the same sha256 keeps the first export in the register.
 
     The rows of the first add stay, and the rows of the second add are not
-    stored again. The repository stores the transactions of both adds. It
-    does not find transactions that it has already.
+    stored again. The transaction of the second add is the same transaction,
+    so the repository skips it.
     """
     t = make_transaction()
     rows = (make_row(2), make_row(3, "Coffee"))
@@ -129,11 +130,12 @@ def test_the_same_export_twice_is_registered_once(
     )
 
     repository.add_export(first, rows, (t,))
-    repository.add_export(again, rows, (t,))
+    counts = repository.add_export(again, rows, (t,))
 
     assert repository.list_exports() == (first,)
     assert repository.list_rows(first.sha256) == rows
-    assert repository.list_all() == (t, t)
+    assert repository.list_all() == (t,)
+    assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
 
 
 def test_an_export_without_transactions_is_registered(
@@ -147,28 +149,107 @@ def test_an_export_without_transactions_is_registered(
     repository.add_export(make_export("a" * 64), (), (t,))
     empty = make_export("b" * 64)
 
-    repository.add_export(empty, (), ())
+    counts = repository.add_export(empty, (), ())
 
+    assert counts == StoredCounts(inserted=0, updated=0, skipped=0)
     assert repository.list_all() == (t,)
     assert repository.list_exports() == (make_export("a" * 64), empty)
 
 
-def test_keeps_equal_transactions(repository: TransactionRepository) -> None:
-    """Two equal transactions are both kept. The repository does not deduplicate."""
+# Identity: the same account and the same identity key
+
+
+def test_inserts_new_transactions_and_counts_them(
+    repository: TransactionRepository,
+) -> None:
+    """Transactions with different keys are all inserted."""
+    first = make_transaction("key-1")
+    second = make_transaction("key-2")
+
+    counts = repository.add_export(make_export(), (), (first, second))
+
+    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
+    assert repository.list_all() == (first, second)
+
+
+def test_skips_a_stored_transaction_with_the_same_values(
+    repository: TransactionRepository,
+) -> None:
+    """A transaction that is stored with the same values is not stored again."""
     t = make_transaction()
+    repository.add_export(make_export("a" * 64), (), (t,))
 
-    repository.add_export(make_export(), (), (t, t))
+    counts = repository.add_export(make_export("b" * 64), (), (t,))
 
-    assert repository.list_all() == (t, t)
+    assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
+    assert repository.list_all() == (t,)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("description", "Transit SL", id="description"),
+        pytest.param("amount", Decimal("-39.00"), id="amount"),
+        pytest.param("started_on", date(2026, 10, 2), id="started-on"),
+    ],
+)
+def test_updates_a_changed_transaction_in_its_place(
+    repository: TransactionRepository, field: str, value: object
+) -> None:
+    """A stored transaction with a different value gets the new value.
+
+    It keeps its position in the list. It is not added a second time.
+    """
+    first = make_transaction("key-1")
+    second = make_transaction("key-2")
+    repository.add_export(make_export("a" * 64), (), (first, second))
+    changed = replace(first, **{field: value})
+
+    counts = repository.add_export(make_export("b" * 64), (), (changed,))
+
+    assert counts == StoredCounts(inserted=0, updated=1, skipped=0)
+    assert repository.list_all() == (changed, second)
+
+
+def test_the_same_key_on_a_different_account_is_a_different_transaction(
+    repository: TransactionRepository,
+) -> None:
+    """The identity is the account and the key together."""
+    first = make_transaction()
+    other_account = replace(first, account="account-b")
+
+    counts = repository.add_export(make_export(), (), (first, other_account))
+
+    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
+    assert repository.list_all() == (first, other_account)
+
+
+def test_inside_one_call_the_last_transaction_with_a_key_wins(
+    repository: TransactionRepository,
+) -> None:
+    """Each transaction of a call counts as if it came in a later call.
+
+    The first is inserted, the changed one updates it, and the equal one
+    after it is skipped.
+    """
+    first = make_transaction()
+    changed = replace(first, description="Transit SL")
+
+    counts = repository.add_export(make_export(), (), (first, changed, changed))
+
+    assert counts == StoredCounts(inserted=1, updated=1, skipped=1)
+    assert repository.list_all() == (changed,)
 
 
 def test_keeps_the_exact_amount_at_the_limits(
     repository: TransactionRepository,
 ) -> None:
     """The amounts at both limits and the smallest step come back unchanged."""
-    most_out = replace(make_transaction(), amount=Decimal("-9999999999999999.99"))
-    most_in = replace(make_transaction(), amount=Decimal("9999999999999999.99"))
-    smallest = replace(make_transaction(), amount=Decimal("0.01"))
+    most_out = replace(
+        make_transaction("key-1"), amount=Decimal("-9999999999999999.99")
+    )
+    most_in = replace(make_transaction("key-2"), amount=Decimal("9999999999999999.99"))
+    smallest = replace(make_transaction("key-3"), amount=Decimal("0.01"))
 
     repository.add_export(make_export(), (), (most_out, most_in, smallest))
 
@@ -233,15 +314,37 @@ def test_keeps_the_cells_exactly(repository: TransactionRepository) -> None:
 def test_replace_transactions_removes_the_old_and_keeps_the_new_in_order(
     repository: TransactionRepository,
 ) -> None:
-    """After a replace, the repository gives only the new transactions, in order."""
-    old = make_transaction()
-    first = replace(make_transaction(), description="Coffee")
-    second = replace(make_transaction(), description="Rent")
-    repository.add_export(make_export(), (), (old, old))
+    """After a replace, the repository gives only the new transactions, in order.
 
-    repository.replace_transactions((first, second))
+    A new transaction with the key of a removed one counts as inserted.
+    """
+    old = make_transaction("key-1")
+    first = replace(make_transaction("key-1"), description="Coffee")
+    second = replace(make_transaction("key-2"), description="Rent")
+    repository.add_export(make_export(), (), (old,))
 
+    counts = repository.replace_transactions((first, second))
+
+    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
     assert repository.list_all() == (first, second)
+
+
+def test_replace_transactions_stores_each_transaction_one_time(
+    repository: TransactionRepository,
+) -> None:
+    """Two overlapping exports give the same transaction two times.
+
+    The replace stores it one time. inserted is the number of stored
+    transactions. A later transaction with the same key wins.
+    """
+    shared = make_transaction("key-1")
+    changed = replace(shared, description="Transit SL")
+    only_new = make_transaction("key-2")
+
+    counts = repository.replace_transactions((shared, shared, changed, only_new))
+
+    assert counts == StoredCounts(inserted=2, updated=1, skipped=1)
+    assert repository.list_all() == (changed, only_new)
 
 
 def test_replace_transactions_keeps_the_exports_and_their_rows(

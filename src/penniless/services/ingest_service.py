@@ -17,12 +17,18 @@ class IngestReport:
     """Tell what one ingest did.
 
     Attributes:
-        inserted: The number of transactions that the ingest stored.
+        inserted: The number of new transactions that the ingest stored.
+        updated: The number of stored transactions that got new values from
+            the export.
+        skipped: The number of transactions of the export that were stored
+            already, with the same values.
         total: The sum of the amounts of all transactions in the export. It
-            includes transactions that the ingest did not store.
+            includes transactions that the ingest updated or skipped.
     """
 
     inserted: int
+    updated: int
+    skipped: int
     total: Decimal
 
 
@@ -32,7 +38,8 @@ class RebuildReport:
 
     Attributes:
         exports: The number of exports whose rows the rebuild converted.
-        transactions: The number of transactions that the rebuild stored.
+        transactions: The number of stored transactions after the rebuild.
+            Two exports that overlap give one transaction for the overlap.
     """
 
     exports: int
@@ -86,7 +93,9 @@ class IngestService:
 
         Returns:
             The report of this ingest. It counts only the transactions of this
-            export.
+            export. A transaction that is stored already is updated or
+            skipped, not stored a second time. Thus an ingest of the same
+            export again inserts nothing.
 
         Raises:
             InvalidExportError: If the export is bad. The service does not
@@ -105,8 +114,13 @@ class IngestService:
             account=account,
         )
         total = sum((t.amount for t in transactions), start=Decimal(0))
-        self._repository.add_export(ingested_export, rows, transactions)
-        return IngestReport(inserted=len(transactions), total=total)
+        counts = self._repository.add_export(ingested_export, rows, transactions)
+        return IngestReport(
+            inserted=counts.inserted,
+            updated=counts.updated,
+            skipped=counts.skipped,
+            total=total,
+        )
 
     def rebuild(self) -> RebuildReport:
         """Convert the stored rows of all exports again, and replace all transactions.
@@ -135,5 +149,5 @@ class IngestService:
                 self._repository.list_rows(export.sha256), export.account
             )
         )
-        self._repository.replace_transactions(transactions)
-        return RebuildReport(exports=len(exports), transactions=len(transactions))
+        counts = self._repository.replace_transactions(transactions)
+        return RebuildReport(exports=len(exports), transactions=counts.inserted)

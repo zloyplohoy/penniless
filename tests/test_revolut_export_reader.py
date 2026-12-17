@@ -90,7 +90,8 @@ def reader() -> ExportReader:
 def test_reads_completed_row(reader: ExportReader) -> None:
     """A completed row gives one transaction. The account comes from the caller.
 
-    The started date gives started_on; its time is not used.
+    The started date gives started_on; its time is not used. The identity key
+    is the started date, the type, the amount, the fee and the occurrence.
     """
     result = read(reader, export_of(row()), ACCOUNT)
 
@@ -100,6 +101,7 @@ def test_reads_completed_row(reader: ExportReader) -> None:
             started_on=date(2026, 10, 1),
             description="Pizza Place",
             amount=Decimal("-237.00"),
+            identity_key="2026-10-01 18:48:18|Card Payment|-237|0|1",
         ),
     )
 
@@ -145,12 +147,14 @@ def test_keeps_file_order(reader: ExportReader) -> None:
             started_on=date(2026, 10, 12),
             description="Started later",
             amount=Decimal("-38.00"),
+            identity_key="2026-10-12 08:02:11|Card Payment|-38|0|1",
         ),
         Transaction(
             account=ACCOUNT,
             started_on=date(2026, 10, 11),
             description="Started earlier",
             amount=Decimal("-154.74"),
+            identity_key="2026-10-11 15:15:58|Card Payment|-153.21|1.53|1",
         ),
     )
 
@@ -180,6 +184,99 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
 
     assert len(result) == 5
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("4532.26")
+
+
+# Identity keys
+
+
+def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
+    """Read the export and give the identity key of each transaction."""
+    return [t.identity_key for t in read(reader, export, ACCOUNT)]
+
+
+def test_key_stays_the_same_when_revolut_changes_the_description(
+    reader: ExportReader,
+) -> None:
+    """Revolut cleans merchant names in a later export of the same row.
+
+    The completed date and the balance can also change, so they are not in
+    the key either.
+    """
+    first = export_of(row(description="JOE & THE JUICE"))
+    later = export_of(
+        row(
+            description="Joe & the Juice",
+            completed="2026-10-03 09:00:00",
+            balance="1000.00",
+        )
+    )
+
+    assert keys(reader, first) == keys(reader, later)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("started", "2026-10-01 18:48:19", id="started-date"),
+        pytest.param("amount", "-238.00", id="amount"),
+        pytest.param("fee", "1.00", id="fee"),
+    ],
+)
+def test_key_changes_with_an_identity_cell(
+    reader: ExportReader, field: str, value: str
+) -> None:
+    """A different started date, amount or fee is a different transaction."""
+    other = export_of(row(**{field: value}))
+
+    assert keys(reader, export_of(row())) != keys(reader, other)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("started", "2026-10-1 18:48:18", id="started-date-padding"),
+        pytest.param("amount", "-237.0", id="amount-decimals"),
+        pytest.param("fee", "0", id="fee-decimals"),
+        pytest.param("fee", "-0.00", id="fee-negative-zero"),
+    ],
+)
+def test_key_stays_the_same_when_a_number_is_written_differently(
+    reader: ExportReader, field: str, value: str
+) -> None:
+    """The key has the parsed values, not the text that Revolut writes."""
+    other = export_of(row(**{field: value}))
+
+    assert keys(reader, export_of(row())) == keys(reader, other)
+
+
+def test_equal_rows_get_their_occurrence_number(reader: ExportReader) -> None:
+    """Two equal tickets at the same second differ only in their occurrence.
+
+    A reverted row with the same cells between them does not count.
+    """
+    export = export_of(
+        row(amount="-38.00", balance="4647.33"),
+        row(amount="-38.00", state="REVERTED"),
+        row(amount="-38.00", balance="4609.33"),
+    )
+
+    assert keys(reader, export) == [
+        "2026-10-01 18:48:18|Card Payment|-38|0|1",
+        "2026-10-01 18:48:18|Card Payment|-38|0|2",
+    ]
+
+
+def test_an_overlapping_export_gives_the_same_keys(reader: ExportReader) -> None:
+    """The rows of the overlap give the keys that the first export gave."""
+    october_1 = row(started="2026-10-01 08:00:00", amount="-38.00", balance="962.00")
+    october_2 = row(started="2026-10-02 08:00:00", amount="-38.00", balance="924.00")
+    october_3 = row(started="2026-10-03 08:00:00", amount="-38.00", balance="886.00")
+
+    first = keys(reader, export_of(october_1, october_2))
+    overlapping = keys(reader, export_of(october_2, october_3))
+
+    assert overlapping[0] == first[1]
+    assert overlapping[1] not in first
 
 
 # Rows: the text of the export, split into cells

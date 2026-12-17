@@ -17,6 +17,7 @@ import pytest
 from penniless.main import main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
+OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.csv"
 
 
 def test_main_ingests_an_export(
@@ -97,6 +98,33 @@ def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
     rebuild_output, *listed_after_rebuild = capsys.readouterr().out.splitlines(True)
     assert rebuild_output == "rebuilt 5 transactions from 1 exports\n"
     assert "".join(listed_after_rebuild) == listed_after_ingest
+
+
+def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two overlapping exports give 5 and then 2 new transactions.
+
+    A third ingest of the first export adds none. The rebuild converts the
+    rows of both exports and stores 7 transactions, the same as the ingests.
+    """
+    database_path = tmp_path / "penniless.sqlite"
+    for export in (FIXTURE, OVERLAP_FIXTURE, FIXTURE):
+        main(
+            ["ingest", str(export), "--account", "revolut-main"],
+            database_path=database_path,
+        )
+    main(["list"], database_path=database_path)
+    *_, listed_after_ingest = capsys.readouterr().out.splitlines()
+
+    exit_code = main(["rebuild"], database_path=database_path)
+    main(["list"], database_path=database_path)
+
+    rebuild_output, *_, listed_after_rebuild = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert listed_after_ingest == "listed 7 transactions"
+    assert rebuild_output == "rebuilt 7 transactions from 2 exports"
+    assert listed_after_rebuild == listed_after_ingest
 
 
 def test_report_monthly_reads_the_stored_transactions(

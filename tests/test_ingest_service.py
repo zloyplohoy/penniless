@@ -16,7 +16,12 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.domain import ExportRow, IngestedExport, Transaction
-from penniless.ports import InvalidExportError, StorageError, TransactionRepository
+from penniless.ports import (
+    InvalidExportError,
+    StorageError,
+    StoredCounts,
+    TransactionRepository,
+)
 from penniless.services.ingest_service import IngestService
 
 ACCOUNT = "revolut-a"
@@ -26,13 +31,14 @@ SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015a
 ROW = ExportRow(line=2, cells={"Description": "Pizza Place", "Amount": "-237.00"})
 
 
-def make_transaction() -> Transaction:
-    """Build one valid transaction. Tests change single fields."""
+def make_transaction(identity_key: str = "key-1") -> Transaction:
+    """Build one valid transaction. Tests give a key and change single fields."""
     return Transaction(
         account=ACCOUNT,
         started_on=date(2026, 10, 1),
         description="Pizza Place",
         amount=Decimal("-237.00"),
+        identity_key=identity_key,
     )
 
 
@@ -124,14 +130,14 @@ def test_stores_the_transactions_and_reports_how_many(
     repository: TransactionRepository,
 ) -> None:
     """The service stores the transactions in order and counts them."""
-    first = make_transaction()
-    second = replace(first, description="Coffee")
+    first = make_transaction("key-1")
+    second = replace(make_transaction("key-2"), description="Coffee")
     reader.given_transactions = (first, second)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
     assert repository.list_all() == (first, second)
-    assert report.inserted == 2
+    assert (report.inserted, report.updated, report.skipped) == (2, 0, 0)
 
 
 def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
@@ -185,26 +191,56 @@ def test_registers_an_export_without_transactions(
     assert [export.sha256 for export in repository.list_exports()] == [SHA256_OF_ABC]
 
 
-def test_each_ingest_reports_only_its_own_count(
-    service: IngestService, reader: StubExportReader
+def test_the_same_export_again_inserts_nothing(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """A second ingest does not count the transactions of the first ingest."""
-    transaction = make_transaction()
+    """A second ingest of the same export skips each transaction."""
+    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
-    reader.given_transactions = (transaction, transaction)
-    first_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
-    reader.given_transactions = (transaction,)
-    second_report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
+    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
-    assert (first_report.inserted, second_report.inserted) == (2, 1)
+    assert (report.inserted, report.updated, report.skipped) == (0, 0, 2)
+    assert len(repository.list_all()) == 2
+
+
+def test_an_overlapping_export_inserts_only_its_new_transactions(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The transactions of the overlap are skipped. Only the others are new."""
+    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
+    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
+    reader.given_transactions = (make_transaction("key-2"), make_transaction("key-3"))
+
+    report = service.ingest(io.BytesIO(b"overlapping"), NAME, ACCOUNT)
+
+    assert (report.inserted, report.updated, report.skipped) == (1, 0, 1)
+    assert len(repository.list_all()) == 3
+
+
+def test_a_changed_description_updates_the_stored_transaction(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """A later export with a new description changes the stored transaction."""
+    reader.given_transactions = (make_transaction(),)
+    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
+    renamed = replace(make_transaction(), description="Pizza Place AB")
+    reader.given_transactions = (renamed,)
+
+    report = service.ingest(io.BytesIO(b"later"), NAME, ACCOUNT)
+
+    assert (report.inserted, report.updated, report.skipped) == (0, 1, 0)
+    assert repository.list_all() == (renamed,)
 
 
 def test_reports_the_total_of_the_export(
     service: IngestService, reader: StubExportReader
 ) -> None:
     """The total is the exact sum of the amounts of all transactions in the export."""
-    payment = make_transaction()
-    top_up = replace(payment, description="Top-up", amount=Decimal("5000.00"))
+    payment = make_transaction("key-1")
+    top_up = replace(
+        make_transaction("key-2"), description="Top-up", amount=Decimal("5000.00")
+    )
     reader.given_transactions = (payment, top_up)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
@@ -292,17 +328,21 @@ def test_rebuild_converts_the_stored_rows_of_each_export_with_its_account(
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """The converted transactions replace the stored ones. Exports stay."""
-    stale = replace(make_transaction(), description="Stale")
-    fresh = make_transaction()
-    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale, stale))
+    """The converted transactions replace the stored ones. Exports stay.
+
+    Both exports give the same transaction, so the repository stores it one
+    time, and the report counts it one time.
+    """
+    stale = replace(make_transaction("key-1"), description="Stale")
+    fresh = make_transaction("key-2")
+    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale,))
     repository.add_export(make_export("b" * 64, ACCOUNT), (ROW,), ())
     reader.given_transactions = (fresh,)
 
     report = service.rebuild()
 
-    assert repository.list_all() == (fresh, fresh)
-    assert (report.exports, report.transactions) == (2, 2)
+    assert repository.list_all() == (fresh,)
+    assert (report.exports, report.transactions) == (2, 1)
     assert len(repository.list_exports()) == 2
 
 
@@ -340,7 +380,9 @@ def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
 class ReplaceFailsRepository(InMemoryTransactionRepository):
     """Raise a StorageError when it replaces the transactions."""
 
-    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+    def replace_transactions(
+        self, transactions: tuple[Transaction, ...]
+    ) -> StoredCounts:
         """Raise a StorageError.
 
         Args:
