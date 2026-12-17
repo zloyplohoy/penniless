@@ -57,7 +57,7 @@ class StubExportReader:
         self.rows_error: InvalidExportError | None = None
         self.transactions_error: InvalidExportError | None = None
         self.received_exports: list[bytes] = []
-        self.received_rows: list[tuple[tuple[ExportRow, ...], str]] = []
+        self.received_rows: list[tuple[tuple[ExportRow, ...], IngestedExport]] = []
 
     def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
         """Record the bytes. Then raise the rows error, if set, or give the rows.
@@ -77,13 +77,13 @@ class StubExportReader:
         return self.given_rows
 
     def transactions(
-        self, rows: tuple[ExportRow, ...], account: str
+        self, rows: tuple[ExportRow, ...], export: IngestedExport
     ) -> tuple[Transaction, ...]:
         """Record the call. Then raise the error, if set, or give the transactions.
 
         Args:
             rows: The rows. The stub only records them.
-            account: The account. The stub only records it.
+            export: The export of the rows. The stub only records it.
 
         Returns:
             The transactions that the test set.
@@ -91,7 +91,7 @@ class StubExportReader:
         Raises:
             InvalidExportError: If the test set a transactions error.
         """
-        self.received_rows.append((rows, account))
+        self.received_rows.append((rows, export))
         if self.transactions_error is not None:
             raise self.transactions_error
         return self.given_transactions
@@ -140,19 +140,27 @@ def test_stores_the_transactions_and_reports_how_many(
     assert (report.inserted, report.updated, report.skipped) == (2, 0, 0)
 
 
-def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
+def test_gives_the_bytes_then_the_rows_and_the_export_to_the_reader(
     service: IngestService, reader: StubExportReader
 ) -> None:
     """The export reader splits all bytes of the export into rows, once.
 
-    Then it converts those rows, with the account, once.
+    Then it converts those rows, with the export that the service registers,
+    once. The export has the hash of the bytes and the account.
     """
     reader.given_rows = (ROW,)
 
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
     assert reader.received_exports == [b"abc"]
-    assert reader.received_rows == [((ROW,), ACCOUNT)]
+    assert reader.received_rows == [
+        (
+            (ROW,),
+            IngestedExport(
+                sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW, account=ACCOUNT
+            ),
+        )
+    ]
 
 
 def test_registers_the_export_with_its_hash_name_time_and_account(
@@ -309,20 +317,22 @@ def make_export(sha256: str, account: str) -> IngestedExport:
     return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
 
 
-def test_rebuild_converts_the_stored_rows_of_each_export_with_its_account(
+def test_rebuild_converts_the_stored_rows_of_each_export_with_that_export(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """Each export gives its own stored rows and account to the export reader.
+    """Each export gives its own stored rows and itself to the export reader.
 
     The exports come in the order of the register.
     """
     other = ExportRow(line=2, cells={"Description": "Coffee", "Amount": "-35.00"})
-    repository.add_export(make_export("a" * 64, "revolut-a"), (ROW,), ())
-    repository.add_export(make_export("b" * 64, "revolut-b"), (other,), ())
+    first = make_export("a" * 64, "revolut-a")
+    second = make_export("b" * 64, "revolut-b")
+    repository.add_export(first, (ROW,), ())
+    repository.add_export(second, (other,), ())
 
     service.rebuild()
 
-    assert reader.received_rows == [((ROW,), "revolut-a"), ((other,), "revolut-b")]
+    assert reader.received_rows == [((ROW,), first), ((other,), second)]
 
 
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(

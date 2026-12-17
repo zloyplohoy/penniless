@@ -106,13 +106,13 @@ class IngestService:
         """
         content = export.read()
         rows = self._reader.rows(io.BytesIO(content))
-        transactions = self._reader.transactions(rows, account)
         ingested_export = IngestedExport(
             sha256=hashlib.sha256(content).hexdigest(),
             name=name,
             ingested_at=self._clock(),
             account=account,
         )
+        transactions = self._reader.transactions(rows, ingested_export)
         total = sum((t.amount for t in transactions), start=Decimal(0))
         counts = self._repository.add_export(ingested_export, rows, transactions)
         return IngestReport(
@@ -125,8 +125,8 @@ class IngestService:
     def rebuild(self) -> RebuildReport:
         """Convert the stored rows of all exports again, and replace all transactions.
 
-        The service converts the rows of each export with the account of that
-        export, in the order of the register. It converts all exports before
+        The service gives the rows of each export to the export reader with
+        that export, in the order of the register. It converts all exports before
         it changes the stored transactions. Thus a bad row changes nothing.
         The exports and their rows do not change.
 
@@ -146,7 +146,7 @@ class IngestService:
             transaction
             for export in exports
             for transaction in self._reader.transactions(
-                self._repository.list_rows(export.sha256), export.account
+                self._repository.list_rows(export.sha256), export
             )
         )
         counts = self._repository.replace_transactions(transactions)

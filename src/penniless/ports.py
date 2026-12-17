@@ -253,16 +253,15 @@ class ExportReader(Protocol):
         ...
 
     def transactions(
-        self, rows: tuple[ExportRow, ...], account: str
+        self, rows: tuple[ExportRow, ...], export: IngestedExport
     ) -> tuple[Transaction, ...]:
         """Convert the rows of one export to transactions in the core convention.
 
         Args:
             rows: The rows of one export, in the order of the file, as
                 ``rows`` gives them.
-            account: The account that all transactions of this export belong
-                to. The caller gives it, because an export does not always
-                name its account.
+            export: The ingested export that the rows come from. Each
+                transaction gets the account of the export.
 
         Returns:
             The transactions in the order of the rows. Rows that moved no

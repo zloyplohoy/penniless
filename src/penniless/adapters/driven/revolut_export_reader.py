@@ -10,7 +10,7 @@ from io import TextIOWrapper
 from typing import BinaryIO
 from zoneinfo import ZoneInfo
 
-from penniless.domain import ExportRow, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction
 from penniless.ports import InvalidExportError
 
 _SOURCE = "Revolut CSV"
@@ -95,14 +95,14 @@ class RevolutExportReader:
 
     @staticmethod
     def transactions(
-        rows: tuple[ExportRow, ...], account: str
+        rows: tuple[ExportRow, ...], export: IngestedExport
     ) -> tuple[Transaction, ...]:
         """Convert the rows of one Revolut export to transactions.
 
         Args:
             rows: The rows of one export, in the order of the file.
-            account: The account that all transactions of this export
-                belong to.
+            export: The ingested export that the rows come from. Each
+                transaction gets the account of the export.
 
         Returns:
             The transactions of the completed rows, in the order of the rows.
@@ -114,7 +114,7 @@ class RevolutExportReader:
                 is not SEK, a cell that is empty or not valid, or a balance
                 that does not agree with the balance before it.
         """
-        return tuple(_transactions(rows, account))
+        return tuple(_transactions(rows, export))
 
 
 def _checked_header(header: list[str] | None) -> list[str]:
@@ -145,7 +145,9 @@ def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
     return ExportRow(line=line, cells=dict(zip(header, cells, strict=True)))
 
 
-def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transaction]:
+def _transactions(
+    rows: tuple[ExportRow, ...], export: IngestedExport
+) -> Iterator[Transaction]:
     previous_balance: Decimal | None = None
     occurrences: Counter[tuple[str, ...]] = Counter()
     for export_row in rows:
@@ -179,7 +181,7 @@ def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transac
         )
         occurrences[identity] += 1
         yield Transaction(
-            account=account,
+            account=export.account,
             started_on=started_at.date(),
             description=row.non_empty_cell("Description"),
             amount=amount,
