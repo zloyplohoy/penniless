@@ -79,7 +79,8 @@ class IngestService:
                 change the error of the repository.
         """
         content = export.read()
-        transactions = self._reader.read(io.BytesIO(content), account)
+        rows = self._reader.rows(io.BytesIO(content))
+        transactions = self._reader.transactions(rows, account)
         ingested_export = IngestedExport(
             sha256=hashlib.sha256(content).hexdigest(),
             name=name,
