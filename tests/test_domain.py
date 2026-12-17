@@ -1,12 +1,12 @@
-"""Tests for the Transaction type."""
+"""Tests for the core types."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 
 
 def make_transaction() -> Transaction:
@@ -99,3 +99,69 @@ def test_allows_amount_just_below_limit(amount: Decimal) -> None:
     t = replace(make_transaction(), amount=amount)
 
     assert t.amount == amount
+
+
+# IngestedExport
+
+SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+def make_export() -> IngestedExport:
+    """Build one valid ingested export. Tests change single fields."""
+    return IngestedExport(
+        sha256=SHA256_OF_ABC,
+        name="revolut-export.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+    )
+
+
+def test_ingested_export_allows_a_time_zone_other_than_utc() -> None:
+    """Any time zone is valid. The time stays the same."""
+    stockholm_winter = timezone(timedelta(hours=1))
+    ingested_at = datetime(2026, 12, 17, 11, 0, tzinfo=stockholm_winter)
+
+    export = replace(make_export(), ingested_at=ingested_at)
+
+    assert export.ingested_at == datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("sha256", b"ab" * 32, id="sha256-bytes"),
+        pytest.param("name", None, id="name-none"),
+        pytest.param("ingested_at", date(2026, 12, 17), id="ingested-at-date"),
+        pytest.param("ingested_at", "2026-12-17T10:00:00+00:00", id="ingested-at-str"),
+    ],
+)
+def test_ingested_export_rejects_wrong_kinds(field: str, value: object) -> None:
+    """A value of the wrong type raises TypeError. The message names the field."""
+    with pytest.raises(TypeError, match=field):
+        replace(make_export(), **{field: value})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("sha256", "", id="empty-sha256"),
+        pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
+        pytest.param("sha256", SHA256_OF_ABC + "0", id="sha256-too-long"),
+        pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
+        pytest.param("sha256", "g" * 64, id="sha256-not-hexadecimal"),
+        pytest.param("sha256", SHA256_OF_ABC[:-1] + "\n", id="sha256-newline"),
+        pytest.param("name", "", id="empty-name"),
+        pytest.param("name", "   ", id="blank-name"),
+        pytest.param(
+            "ingested_at",
+            datetime.fromisoformat("2026-12-17T10:00:00"),
+            id="ingested-at-no-time-zone",
+        ),
+    ],
+)
+def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
+    """A value of the correct type with bad content raises ValueError.
+
+    The message names the field.
+    """
+    with pytest.raises(ValueError, match=field):
+        replace(make_export(), **{field: value})
