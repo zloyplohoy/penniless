@@ -1,9 +1,9 @@
 """Tests for the composition root.
 
 The CLI tests cover the commands. These tests only show that main connects
-the real adapters to the CLI, that the stored transactions stay in the
-database file between runs, that the report reads them, and that main reads
-the arguments of the process when the caller gives none.
+the real adapters to the CLI, that the stored transactions and exports stay
+in the database file between runs, that the report reads them, and that main
+reads the arguments of the process when the caller gives none.
 """
 
 import sys
@@ -46,6 +46,26 @@ def test_transactions_stay_stored_between_runs(
     assert exit_code == 0
     assert output.endswith("listed 5 transactions\n")
     assert output.count("\trevolut-main\t") == 5
+
+
+def test_exports_lists_a_file_that_was_ingested_twice_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two runs that ingest the same file give one export in the register."""
+    database_path = tmp_path / "penniless.sqlite"
+    for _ in range(2):
+        main(
+            ["ingest", str(FIXTURE), "--account", "revolut-main"],
+            database_path=database_path,
+        )
+    capsys.readouterr()
+
+    exit_code = main(["exports"], database_path=database_path)
+
+    lines = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert len(lines) == 2
+    assert lines[1].endswith("  revolut-export.csv")
 
 
 def test_report_monthly_reads_the_stored_transactions(

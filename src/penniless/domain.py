@@ -1,7 +1,8 @@
 """Core types. They use one money convention."""
 
+import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 AMOUNT_LIMIT = Decimal("1E+16")
@@ -9,6 +10,8 @@ AMOUNT_LIMIT = Decimal("1E+16")
 
 AMOUNT_QUANTUM = Decimal("0.01")
 """The smallest step of an amount. Each amount is a multiple of this step."""
+
+_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,4 +68,53 @@ class Transaction:
         if type(self.started_on) is not date:
             raise TypeError(
                 f"started_on must be a date, got {type(self.started_on).__name__}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class IngestedExport:
+    """One export file that the app ingested.
+
+    Attributes:
+        sha256: The SHA-256 hash of the bytes of the export, as 64 lowercase
+            hexadecimal characters. Two files with the same bytes have the
+            same hash, also if their names are different.
+        name: The name of the export file, without its folder.
+        ingested_at: The time of the first ingestion of the export. It has a
+            time zone.
+    """
+
+    sha256: str
+    name: str
+    ingested_at: datetime
+
+    def __post_init__(self) -> None:
+        """Check the fields. Reject a value that is not valid.
+
+        Raises:
+            TypeError: If sha256 or name is not a str, or ingested_at is not a
+                datetime.
+            ValueError: If sha256 is not 64 lowercase hexadecimal characters,
+                the name is blank, or ingested_at has no time zone.
+        """
+        if not isinstance(self.sha256, str):
+            raise TypeError(f"sha256 must be a str, got {type(self.sha256).__name__}")
+        if not _SHA256_PATTERN.fullmatch(self.sha256):
+            raise ValueError(
+                f"sha256 must be 64 lowercase hexadecimal characters,"
+                f" got {self.sha256!r}"
+            )
+
+        if not isinstance(self.name, str):
+            raise TypeError(f"name must be a str, got {type(self.name).__name__}")
+        if self.name.strip() == "":
+            raise ValueError(f"name must not be blank, got {self.name!r}")
+
+        if not isinstance(self.ingested_at, datetime):
+            raise TypeError(
+                f"ingested_at must be a datetime, got {type(self.ingested_at).__name__}"
+            )
+        if self.ingested_at.utcoffset() is None:
+            raise ValueError(
+                f"ingested_at must have a time zone, got {self.ingested_at!r}"
             )

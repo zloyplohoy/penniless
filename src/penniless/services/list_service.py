@@ -1,11 +1,11 @@
-"""The service that gives the stored transactions."""
+"""The service that gives the stored transactions and ingested exports."""
 
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 from penniless.ports import TransactionRepository
 
 
 class ListService:
-    """Give all stored transactions.
+    """Give all stored transactions and the register of ingested exports.
 
     The service uses only the repository port. The composition root gives it
     the adapter, so the service does not know the type of storage.
@@ -15,7 +15,7 @@ class ListService:
         """Make the service with its dependency.
 
         Args:
-            repository: Gives the stored transactions.
+            repository: Gives the stored transactions and exports.
         """
         self._repository = repository
 
@@ -30,3 +30,15 @@ class ListService:
                 service does not change the error of the repository.
         """
         return self._repository.list_all()
+
+    def list_exports(self) -> tuple[IngestedExport, ...]:
+        """Return the register of ingested exports, in the order of first ingestion.
+
+        Returns:
+            One export for each different file content.
+
+        Raises:
+            StorageError: If the repository cannot read the exports. The
+                service does not change the error of the repository.
+        """
+        return self._repository.list_exports()

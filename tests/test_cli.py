@@ -5,7 +5,8 @@ use the real Revolut export reader, the fixture export and the in-memory
 repository. The fixture has 5 completed transactions with a total of 4532.26.
 """
 
-from datetime import date
+import hashlib
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
 )
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driving import cli
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 from penniless.ports import (
     MonthlyTotals,
     ReportQueries,
@@ -28,6 +29,7 @@ from penniless.services.list_service import ListService
 from penniless.services.report_service import ReportService
 
 ACCOUNT = "revolut-main"
+NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 
 
@@ -68,7 +70,7 @@ def run(
     """Build the services on the adapters and run the command line once."""
     return cli.run(
         argv,
-        ingest_service=IngestService(RevolutExportReader(), repository),
+        ingest_service=IngestService(RevolutExportReader(), repository, lambda: NOW),
         list_service=ListService(repository),
         report_service=ReportService(report_queries or StubReportQueries()),
     )
@@ -164,10 +166,13 @@ class FailingRepository(InMemoryTransactionRepository):
     repository. Thus a new method in the port does not change this class.
     """
 
-    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+    def add_export(
+        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+    ) -> None:
         """Raise an OSError.
 
         Args:
+            export: The export. The stub does not store it.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -193,10 +198,13 @@ class StorageErrorRepository(InMemoryTransactionRepository):
     repository. Thus a new method in the port does not change this class.
     """
 
-    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
+    def add_export(
+        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+    ) -> None:
         """Raise a StorageError.
 
         Args:
+            export: The export. The stub does not store it.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -229,7 +237,8 @@ def test_list_prints_each_stored_transaction_and_the_count(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The list command prints one line for each transaction, then the count."""
-    repository.add_all(
+    repository.add_export(
+        IngestedExport(sha256="a" * 64, name="export.csv", ingested_at=NOW),
         (
             Transaction(
                 account=ACCOUNT,
@@ -243,7 +252,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 description="Salary",
                 amount=Decimal("25000.00"),
             ),
-        )
+        ),
     )
 
     exit_code = run(["list"], repository)
@@ -267,7 +276,7 @@ def test_list_of_an_empty_repository_prints_zero(
 
 
 class UnreadableRepository(InMemoryTransactionRepository):
-    """Raise a StorageError when it reads, as a locked database can cause.
+    """Raise a StorageError for each read, as a locked database can cause.
 
     The class gets the other methods of the port from the in-memory
     repository. Thus a new method in the port does not change this class.
@@ -280,6 +289,14 @@ class UnreadableRepository(InMemoryTransactionRepository):
             StorageError: Always.
         """
         raise StorageError("cannot read the transactions: database is locked")
+
+    def list_exports(self) -> tuple[IngestedExport, ...]:
+        """Raise a StorageError.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the exports: database is locked")
 
 
 def test_list_storage_error_prints_the_error_and_returns_1(
@@ -294,6 +311,55 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     assert captured.err == (
         "penniless: failed to list the transactions: "
         "cannot read the transactions: database is locked\n"
+    )
+
+
+# The exports command
+
+
+def test_exports_prints_each_ingested_file_once(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two ingests of one file give one row: time, start of the hash, file name.
+
+    The name is the file name without its folder.
+    """
+    sha256 = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
+    capsys.readouterr()
+
+    exit_code = run(["exports"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        "ingested at                sha256        name\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv\n"
+    )
+
+
+def test_exports_without_ingests_prints_only_the_header(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With nothing ingested, the table has only its header line."""
+    exit_code = run(["exports"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "ingested at  sha256  name\n"
+
+
+def test_exports_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError from the exports command becomes one line on stderr and code 1."""
+    exit_code = run(["exports"], UnreadableRepository())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to list the exports: "
+        "cannot read the exports: database is locked\n"
     )
 
 

@@ -5,31 +5,42 @@ from datetime import date
 from decimal import Decimal
 from typing import BinaryIO, Protocol
 
-from penniless.domain import Transaction
+from penniless.domain import IngestedExport, Transaction
 
 
 class TransactionRepository(Protocol):
-    """Store transactions and give them back.
+    """Store transactions and the exports they came from, and give them back.
 
     The core uses only this port. A storage adapter, such as one for SQLite,
     supplies the implementation.
     """
 
-    def add_all(self, transactions: tuple[Transaction, ...]) -> None:
-        """Store all the transactions, or store none of them.
+    def add_export(
+        self, export: IngestedExport, transactions: tuple[Transaction, ...]
+    ) -> None:
+        """Store one ingested export and its transactions, or store none of them.
 
-        If the method cannot store one of the transactions, it stores none of
-        them. Thus a failure does not leave part of the transactions in the
-        repository.
+        If the method cannot store the export or one of the transactions, it
+        stores none of them. Thus a failure does not leave part of an export
+        in the repository, and the register of exports names only exports
+        whose transactions are stored.
+
+        If the repository has an export with the same sha256, the method keeps
+        that first export with its name and ingested_at. It does not add a
+        second export. It stores the transactions all the same: this method
+        does not find transactions that the repository has already.
 
         Args:
+            export: The export that the transactions came from.
             transactions: The transactions to store, in the order to store
-                them. ``list_all`` gives them back in this order.
+                them. ``list_all`` gives them back in this order. The tuple
+                can be empty. Then the method stores only the export.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a full disk or a database file that a different
-                process uses. Then the method stores none of the transactions.
+                process uses. Then the method stores neither the export nor
+                the transactions.
         """
         ...
 
@@ -40,6 +51,19 @@ class TransactionRepository(Protocol):
             All transactions in the repository, in the order they were added.
             The result is a tuple, so a caller cannot change the stored
             transactions through it.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def list_exports(self) -> tuple[IngestedExport, ...]:
+        """Return the register of ingested exports.
+
+        Returns:
+            One item for each different sha256, in the order of the first
+            ingestion.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,

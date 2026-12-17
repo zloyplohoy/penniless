@@ -30,6 +30,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("list", help="Print all stored transactions.")
+    commands.add_parser("exports", help="Print the ingested exports as a table.")
 
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
@@ -58,7 +59,7 @@ def run(
     Args:
         argv: The arguments of the command line, without the program name.
         ingest_service: The service that the ingest command uses.
-        list_service: The service that the list command uses.
+        list_service: The service that the list and exports commands use.
         report_service: The service that the report command uses.
 
     Returns:
@@ -73,6 +74,8 @@ def run(
 
     if args.command == "list":
         return _list(list_service)
+    if args.command == "exports":
+        return _exports(list_service)
     if args.command == "report":
         return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
@@ -91,6 +94,25 @@ def _list(list_service: ListService) -> int:
             f"{transaction.amount}\t{transaction.description}"
         )
     print(f"listed {len(transactions)} transactions")
+    return 0
+
+
+def _exports(list_service: ListService) -> int:
+    try:
+        exports = list_service.list_exports()
+    except StorageError as err:
+        _print_error(f"failed to list the exports: {err}")
+        return 1
+
+    rows = [
+        (
+            export.ingested_at.isoformat(sep=" ", timespec="seconds"),
+            export.sha256[:12],
+            export.name,
+        )
+        for export in exports
+    ]
+    print(_table(("ingested at", "sha256", "name"), rows, left_columns=3))
     return 0
 
 
@@ -132,7 +154,7 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
 
     try:
         with export_file:
-            report = ingest_service.ingest(export_file, account_name)
+            report = ingest_service.ingest(export_file, export_path.name, account_name)
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")
         return 1
