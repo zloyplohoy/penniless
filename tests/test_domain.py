@@ -17,6 +17,7 @@ def make_transaction() -> Transaction:
         description="Transit",
         amount=Decimal("-38.00"),
         identity_key="2026-10-01 08:02:11|Card Payment|-38.00|0.00|1",
+        source=SourceRow(sha256="a" * 64, line=2),
     )
 
 
@@ -102,6 +103,16 @@ def test_allows_amount_just_below_limit(amount: Decimal) -> None:
     t = replace(make_transaction(), amount=amount)
 
     assert t.amount == amount
+
+
+def test_transactions_from_different_sources_are_equal() -> None:
+    """Equality ignores the source. Each other field still counts."""
+    t = make_transaction()
+    from_other_export = replace(t, source=SourceRow(sha256="b" * 64, line=7))
+
+    assert from_other_export == t
+    assert hash(from_other_export) == hash(t)
+    assert replace(from_other_export, description="Transit SL") != t
 
 
 # IngestedExport

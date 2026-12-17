@@ -1,7 +1,7 @@
 """Core types. Transactions use one money convention."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -31,6 +31,9 @@ class Transaction:
             that stay the same across exports of its source. Two transactions
             with the same account and the same identity key are the same
             transaction. The core does not read the key.
+        source: The row of an ingested export that gave the transaction.
+            Two transactions with the same values in all other fields are
+            equal, also if they came from different rows or exports.
     """
 
     account: str
@@ -38,6 +41,7 @@ class Transaction:
     description: str
     amount: Decimal
     identity_key: str
+    source: SourceRow = field(compare=False)
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.

@@ -10,7 +10,7 @@ from decimal import Decimal
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.services.list_service import ListService
 
 
@@ -23,6 +23,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         description="Transit",
         amount=Decimal("-38.00"),
         identity_key="key-1",
+        source=SourceRow(sha256="a" * 64, line=2),
     )
     second = Transaction(
         account="revolut-main",
@@ -30,6 +31,7 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         description="Salary",
         amount=Decimal("25000.00"),
         identity_key="key-2",
+        source=SourceRow(sha256="a" * 64, line=3),
     )
     export = IngestedExport(
         sha256="a" * 64,
@@ -37,7 +39,8 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
     )
-    repository.add_export(export, (), (first, second))
+    rows = (ExportRow(line=2, cells={}), ExportRow(line=3, cells={}))
+    repository.add_export(export, rows, (first, second))
 
     assert ListService(repository).list_transactions() == (first, second)
 

@@ -10,7 +10,7 @@ from io import TextIOWrapper
 from typing import BinaryIO
 from zoneinfo import ZoneInfo
 
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import InvalidExportError
 
 _SOURCE = "Revolut CSV"
@@ -106,7 +106,9 @@ class RevolutExportReader:
 
         Returns:
             The transactions of the completed rows, in the order of the rows.
-            The amount of each transaction includes its fee.
+            The amount of each transaction includes its fee. The source of
+            each transaction is the sha256 of the export and the line of its
+            row.
 
         Raises:
             InvalidExportError: If a row is bad. A row is bad if it does not
@@ -188,6 +190,7 @@ def _transactions(
             identity_key=_IDENTITY_SEPARATOR.join(
                 (*identity, str(occurrences[identity]))
             ),
+            source=SourceRow(sha256=export.sha256, line=export_row.line),
         )
 
 

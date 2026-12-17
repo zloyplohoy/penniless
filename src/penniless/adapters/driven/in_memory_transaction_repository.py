@@ -1,6 +1,6 @@
 """A transaction repository that keeps transactions in memory."""
 
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import StoredCounts
 
 
@@ -28,10 +28,10 @@ class InMemoryTransactionRepository:
     ) -> StoredCounts:
         """Store the export, its rows and its transactions by their identity.
 
-        Changes to a dict in memory cannot fail partway, so the method always
-        stores all of them. If an export with the same sha256 is stored, the
-        method keeps that export and its rows, and does not add this export
-        or its rows.
+        If an export with the same sha256 is stored, the method keeps that
+        export and its rows, and does not add this export or its rows. The
+        method checks the source of each transaction before it changes
+        anything. Thus a bad source stores nothing.
 
         Args:
             export: The export that the rows and the transactions came from.
@@ -42,16 +42,29 @@ class InMemoryTransactionRepository:
         Returns:
             The number of transactions that the method inserted, updated and
             skipped.
+
+        Raises:
+            ValueError: If the source of a transaction is not a row of this
+                export or a stored row of a stored export.
         """
-        if export.sha256 not in self._rows:
+        new_rows = (
+            {}
+            if export.sha256 in self._rows
+            else {export.sha256: tuple(sorted(rows, key=lambda row: row.line))}
+        )
+        _check_sources(transactions, {**self._rows, **new_rows})
+        if new_rows:
             self._exports.append(export)
-            self._rows[export.sha256] = tuple(sorted(rows, key=lambda row: row.line))
+            self._rows.update(new_rows)
         return self._store(transactions)
 
     def replace_transactions(
         self, transactions: tuple[Transaction, ...]
     ) -> StoredCounts:
         """Remove all stored transactions, and store these by their identity.
+
+        The method checks the source of each transaction before it removes
+        the stored transactions. Thus a bad source changes nothing.
 
         Args:
             transactions: The transactions to store, in the order to store
@@ -60,7 +73,12 @@ class InMemoryTransactionRepository:
         Returns:
             The number of transactions that the method inserted, updated and
             skipped.
+
+        Raises:
+            ValueError: If the source of a transaction is not a stored row of
+                a stored export.
         """
+        _check_sources(transactions, self._rows)
         self._items = {}
         return self._store(transactions)
 
@@ -69,10 +87,12 @@ class InMemoryTransactionRepository:
         for transaction in transactions:
             identity = (transaction.account, transaction.identity_key)
             stored = self._items.get(identity)
+            if stored == transaction:
+                # A skip keeps the stored transaction with its source.
+                skipped += 1
+                continue
             if stored is None:
                 inserted += 1
-            elif stored == transaction:
-                skipped += 1
             else:
                 updated += 1
             self._items[identity] = transaction
@@ -107,3 +127,19 @@ class InMemoryTransactionRepository:
             unknown sha256.
         """
         return self._rows.get(sha256, ())
+
+
+def _check_sources(
+    transactions: tuple[Transaction, ...], rows: dict[str, tuple[ExportRow, ...]]
+) -> None:
+    sources = {
+        SourceRow(sha256=sha256, line=row.line)
+        for sha256, export_rows in rows.items()
+        for row in export_rows
+    }
+    for transaction in transactions:
+        if transaction.source not in sources:
+            raise ValueError(
+                f"source must be a stored row of a stored export,"
+                f" got {transaction.source!r}"
+            )

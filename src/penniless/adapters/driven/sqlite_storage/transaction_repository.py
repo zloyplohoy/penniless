@@ -9,7 +9,13 @@ from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     raise_if_storage_failure,
 )
-from penniless.domain import AMOUNT_QUANTUM, ExportRow, IngestedExport, Transaction
+from penniless.domain import (
+    AMOUNT_QUANTUM,
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+)
 from penniless.ports import StoredCounts
 
 
@@ -18,8 +24,9 @@ class SQLiteTransactionRepository:
 
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
-    transaction amount. ingested_at holds ISO 8601 text in UTC. cells holds
-    a JSON object of the cells of one row, in column order.
+    transaction amount. export_row_id holds the id of the row in export_rows
+    that is the source of the transaction. ingested_at holds ISO 8601 text in
+    UTC. cells holds a JSON object of the cells of one row, in column order.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -42,9 +49,11 @@ class SQLiteTransactionRepository:
         its rows, and do not insert the rows again. Store the transactions by
         their account and identity key: insert a new one, update a stored one
         that has a different value, and skip a stored one that has the same
-        values. An update keeps the id, so list_all keeps the order. started_on
-        is stored as ISO text. amount is stored as an integer step count. Call
-        add_export only when the connection has no open database transaction.
+        values. An insert and an update store the source row, and a skip keeps
+        the stored one. An update keeps the id, so list_all keeps the order.
+        started_on is stored as ISO text. amount is stored as an integer step
+        count. Call add_export only when the connection has no open database
+        transaction.
 
         Args:
             export: The export that the rows and the transactions came from.
@@ -58,8 +67,9 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
                 Nothing is stored.
-            sqlite3.IntegrityError: A constraint rejects one transaction, or
-                two rows have the same line. Nothing is stored.
+            sqlite3.IntegrityError: A constraint rejects one transaction, for
+                example because its source is not a stored row, or two rows
+                have the same line. Nothing is stored.
         """
         try:
             with database_transaction(self._connection):
@@ -120,7 +130,8 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
                 The transactions table does not change.
-            sqlite3.IntegrityError: A constraint rejects one transaction. The
+            sqlite3.IntegrityError: A constraint rejects one transaction, for
+                example because its source is not a stored row. The
                 transactions table does not change.
         """
         try:
@@ -138,15 +149,25 @@ class SQLiteTransactionRepository:
         changes_before = self._connection.total_changes
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
+        #
+        # A source without a stored row makes export_row_id NULL. Then the
+        # NOT NULL constraint rejects the transaction, also before a skip.
         self._connection.executemany(
             """
             INSERT INTO transactions
-                (account, identity_key, started_on, description, amount)
-            VALUES (?, ?, ?, ?, ?)
+                (account, identity_key, started_on, description, amount,
+                 export_row_id)
+            VALUES (?, ?, ?, ?, ?, (
+                SELECT export_rows.id
+                FROM export_rows
+                JOIN exports ON exports.id = export_rows.export_id
+                WHERE exports.sha256 = ? AND export_rows.line = ?
+            ))
             ON CONFLICT (account, identity_key) DO UPDATE
-            SET started_on  = excluded.started_on,
-                description = excluded.description,
-                amount      = excluded.amount
+            SET started_on    = excluded.started_on,
+                description   = excluded.description,
+                amount        = excluded.amount,
+                export_row_id = excluded.export_row_id
             WHERE (started_on, description, amount)
                 IS NOT (excluded.started_on, excluded.description, excluded.amount)
             """,
@@ -157,6 +178,8 @@ class SQLiteTransactionRepository:
                     transaction.started_on.isoformat(),
                     transaction.description,
                     int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
+                    transaction.source.sha256,
+                    transaction.source.line,
                 )
                 for transaction in transactions
             ],
@@ -181,7 +204,7 @@ class SQLiteTransactionRepository:
         """Build a Transaction for each stored transaction, oldest first.
 
         started_on comes back from ISO text. amount comes back from the integer
-        step count.
+        step count. source comes back from the stored row and its export.
 
         Returns:
             The stored transactions, in the order of their first insert.
@@ -192,9 +215,18 @@ class SQLiteTransactionRepository:
         try:
             result = self._connection.execute(
                 """
-                SELECT account, started_on, description, amount, identity_key
+                SELECT
+                    transactions.account,
+                    transactions.started_on,
+                    transactions.description,
+                    transactions.amount,
+                    transactions.identity_key,
+                    exports.sha256,
+                    export_rows.line
                 FROM transactions
-                ORDER BY id
+                JOIN export_rows ON export_rows.id = transactions.export_row_id
+                JOIN exports ON exports.id = export_rows.export_id
+                ORDER BY transactions.id
                 """
             ).fetchall()
         except sqlite3.Error as err:
@@ -207,8 +239,17 @@ class SQLiteTransactionRepository:
                 description=description,
                 amount=Decimal(amount) * AMOUNT_QUANTUM,
                 identity_key=identity_key,
+                source=SourceRow(sha256=sha256, line=line),
             )
-            for account, started_on, description, amount, identity_key in result
+            for (
+                account,
+                started_on,
+                description,
+                amount,
+                identity_key,
+                sha256,
+                line,
+            ) in result
         )
 
     def list_exports(self) -> tuple[IngestedExport, ...]:

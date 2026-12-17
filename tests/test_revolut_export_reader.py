@@ -15,7 +15,7 @@ from typing import BinaryIO
 import pytest
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "revolut-a"
@@ -109,6 +109,7 @@ def test_reads_completed_row(reader: ExportReader) -> None:
             description="Pizza Place",
             amount=Decimal("-237.00"),
             identity_key="2026-10-01 18:48:18|Card Payment|-237|0|1",
+            source=SourceRow(sha256=EXPORT.sha256, line=2),
         ),
     )
 
@@ -155,6 +156,7 @@ def test_keeps_file_order(reader: ExportReader) -> None:
             description="Started later",
             amount=Decimal("-38.00"),
             identity_key="2026-10-12 08:02:11|Card Payment|-38|0|1",
+            source=SourceRow(sha256=EXPORT.sha256, line=2),
         ),
         Transaction(
             account=ACCOUNT,
@@ -162,8 +164,31 @@ def test_keeps_file_order(reader: ExportReader) -> None:
             description="Started earlier",
             amount=Decimal("-154.74"),
             identity_key="2026-10-11 15:15:58|Card Payment|-153.21|1.53|1",
+            source=SourceRow(sha256=EXPORT.sha256, line=3),
         ),
     )
+
+
+def test_source_of_each_transaction_is_the_line_of_its_row(
+    reader: ExportReader,
+) -> None:
+    """The source is the export and the line of the row that gave the transaction.
+
+    A reverted row between the completed rows gives no transaction. The
+    second transaction therefore comes from line 4, not line 3.
+    """
+    export = export_of(
+        row(amount="-237.00", balance="4685.33"),
+        row(state="REVERTED", amount="-1690.00"),
+        row(amount="-38.00", balance="4647.33"),
+    )
+
+    result = read(reader, export)
+
+    assert [t.source for t in result] == [
+        SourceRow(sha256=EXPORT.sha256, line=2),
+        SourceRow(sha256=EXPORT.sha256, line=4),
+    ]
 
 
 def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
