@@ -32,8 +32,7 @@ Open item is decided, remove it from Open.
 - **Means:** any file can be reloaded at any time and ends in the same correct state. Rows are identified
   only by fields that stay the same across exports of that source (see `data-sources.md`). Changed rows are
   updated rather than skipped, and ingestion reports inserted/updated/skipped counts. Rows from an earlier
-  export that are missing from a later one are left in place, never deleted. *How* exactly a transaction is
-  identified stays Open.
+  export that are missing from a later one are left in place, never deleted.
 
 ### D9 — Error message pattern for invalid values  (2026-11-24)
 - **Why:** parser authors read these messages, and tests match on them. A consistent shape makes a bad
@@ -86,6 +85,18 @@ Open item is decided, remove it from Open.
 - **Why:** one local file and ordinary SQL are enough. An analytical engine does not earn a dependency for this app.
 - **Means:** one local database file under `data/`, which must be gitignored (it holds real financial data), accessed only from a storage adapter.
 
+### D14 — The export reader gives each transaction its identity  (2026-12-18)
+- **Why:** no source gives a transaction ID. Only the rules of a source tell which of its fields stay the
+  same across exports: Revolut rewrites `Description`, and SEB credit changes no field (see
+  [data-sources.md](data-sources.md)). The fields of the core convention are not sufficient. `started_on` is
+  a date without a time, so two identical tickets on the same day would become one transaction.
+- **Means:** each export reader gives each transaction an identity key. The reader makes the key only from
+  row fields that stay the same across exports of its source. If two rows of one export have the same key
+  fields, the key also includes the occurrence number of the row among them (1st, 2nd, and so on). Thus an
+  overlapping export gives the same keys again. Two transactions are the same transaction if they have the
+  same account and the same key. The core does not read the key or make it. When the key rules of a reader
+  change, a rebuild applies the new keys to all stored transactions.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
@@ -98,7 +109,6 @@ Open item is decided, remove it from Open.
 
 ## Open
 
-- How deduplication identifies a transaction: content hash vs natural key (account + date + amount + normalized description).
 - Categorizer approach: rules in code vs YAML vs something smarter later.
 - PDF and OFX parsing approach.
 - Charts library.

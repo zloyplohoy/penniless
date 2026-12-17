@@ -27,7 +27,8 @@ depends on something still Open, it is marked **(provisional)**.
 | **export reader** | A driven adapter that reads the exports of one source and turns each row into a transaction in the core convention. The core never sees source rules. | reader (alone, for this meaning), parser, importer, converter |
 | **ingestion** | Reading exports, converting rows to transactions, and storing them. It reports inserted, updated and skipped counts. | import, load, sync |
 | **rebuild** | Converting the stored rows of all exports to transactions again, and replacing all stored transactions with the result. The exports and their rows do not change. A fix in an export reader then applies to exports that are already ingested. | reprocess, replay, re-ingest (ingestion reads the export file again) |
-| **deduplication** | Recognising that a transaction from a new export is already stored, so it is updated or skipped, not added twice. **(provisional: how a transaction is identified is Open.)** | merge, dedupe (in prose), filtering |
+| **deduplication** | Recognising that a transaction from a new export is already stored, so it is updated or skipped, not added twice. Two transactions are the same if they have the same account and the same identity key. | merge, dedupe (in prose), filtering |
+| **identity key** | Text that the export reader makes for each transaction, only from row fields that stay the same across exports of its source. If two rows of one export have the same fields, it includes the occurrence number of the row. The core does not read it. | ID, hash, fingerprint, natural key |
 | **pending** | A transaction the bank has not finished yet (Revolut `PENDING`). It can change before it completes. | reserved (SEB reserved purchases are not exported at all), provisional |
 | **completed** | A transaction the bank has finished. Its fields are final. | settled, posted (posted is a date, not a state) |
 
