@@ -3,7 +3,7 @@
 import csv
 from collections import Counter
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from io import TextIOWrapper
@@ -26,9 +26,6 @@ _REQUIRED_COLUMNS = (
     "State",
     "Balance",
 )
-# Revolut can change Description, Balance and Completed Date in a later export
-# of the same rows. These columns stay the same.
-_IDENTITY_COLUMNS = ("Started Date", "Type", "Amount", "Fee")
 _IDENTITY_SEPARATOR = "|"
 _TZINFO = ZoneInfo("Europe/Stockholm")
 _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -44,13 +41,15 @@ class RevolutExportReader:
     The balance of each completed row must agree with the balance of the
     completed row before it.
 
-    The identity key of a transaction is the text of the cells Started Date,
-    Type, Amount and Fee, then the occurrence number of the row among the
-    completed rows of the export with the same four cells. A "|" comes
+    The identity key of a transaction is made from the values of Started
+    Date, Type, Amount and Fee, then the occurrence number of the row among
+    the completed rows of the export with the same four values. A "|" comes
     between the parts, for example
-    ``2026-10-12 08:02:11|Card Payment|-38.00|0.00|1``. Description,
-    Balance and Completed Date are not in the key, because Revolut can change
-    them in a later export.
+    ``2026-10-12 08:02:11|Card Payment|-38|0|1``. The key has the parsed
+    values, not the cell text. Thus ``-38.00`` and ``-38.0`` give the same
+    key, and ``2026-10-12 8:02:11`` and ``2026-10-12 08:02:11`` give the
+    same key. Description, Balance and Completed Date are not in the key,
+    because Revolut can change them in a later export.
     """
 
     @staticmethod
@@ -158,7 +157,10 @@ def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transac
         if currency != "SEK":
             raise row.error(f"Currency must be SEK, got {currency!r}")
 
-        amount = row.decimal("Amount") - row.decimal("Fee")
+        started_at = row.started_at()
+        amount_cell = row.decimal("Amount")
+        fee = row.decimal("Fee")
+        amount = amount_cell - fee
         balance = row.decimal("Balance")
         if previous_balance is not None:
             expected_balance = previous_balance + amount
@@ -169,17 +171,28 @@ def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transac
                 )
         previous_balance = balance
 
-        identity_cells = tuple(row.cell(column) for column in _IDENTITY_COLUMNS)
-        occurrences[identity_cells] += 1
+        identity = (
+            started_at.strftime(_STARTED_DATE_FORMAT),
+            row.cell("Type"),
+            _identity_number(amount_cell),
+            _identity_number(fee),
+        )
+        occurrences[identity] += 1
         yield Transaction(
             account=account,
-            started_on=row.started_on(),
+            started_on=started_at.date(),
             description=row.non_empty_cell("Description"),
             amount=amount,
             identity_key=_IDENTITY_SEPARATOR.join(
-                (*identity_cells, str(occurrences[identity_cells]))
+                (*identity, str(occurrences[identity]))
             ),
         )
+
+
+def _identity_number(number: Decimal) -> str:
+    # Equal numbers give the same text, whatever their trailing zeros.
+    # Adding 0 turns -0 into 0.
+    return format((number + 0).normalize(), "f")
 
 
 class _State(StrEnum):
@@ -227,7 +240,7 @@ class _Row:
             raise self.error(f"{column} must be finite, got {cell_text!r}")
         return number
 
-    def started_on(self) -> date:
+    def started_at(self) -> datetime:
         cell_text = self.non_empty_cell("Started Date")
         try:
             # The replace call does not convert the time. Revolut writes the
@@ -241,4 +254,4 @@ class _Row:
             raise self.error(
                 f"Started Date must be YYYY-MM-DD HH:MM:SS, got {cell_text!r}"
             ) from err
-        return started_at.date()
+        return started_at

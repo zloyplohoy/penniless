@@ -101,7 +101,7 @@ def test_reads_completed_row(reader: ExportReader) -> None:
             started_on=date(2026, 10, 1),
             description="Pizza Place",
             amount=Decimal("-237.00"),
-            identity_key="2026-10-01 18:48:18|Card Payment|-237.00|0.00|1",
+            identity_key="2026-10-01 18:48:18|Card Payment|-237|0|1",
         ),
     )
 
@@ -147,7 +147,7 @@ def test_keeps_file_order(reader: ExportReader) -> None:
             started_on=date(2026, 10, 12),
             description="Started later",
             amount=Decimal("-38.00"),
-            identity_key="2026-10-12 08:02:11|Card Payment|-38.00|0.00|1",
+            identity_key="2026-10-12 08:02:11|Card Payment|-38|0|1",
         ),
         Transaction(
             account=ACCOUNT,
@@ -231,6 +231,24 @@ def test_key_changes_with_an_identity_cell(
     assert keys(reader, export_of(row())) != keys(reader, other)
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("started", "2026-10-1 18:48:18", id="started-date-padding"),
+        pytest.param("amount", "-237.0", id="amount-decimals"),
+        pytest.param("fee", "0", id="fee-decimals"),
+        pytest.param("fee", "-0.00", id="fee-negative-zero"),
+    ],
+)
+def test_key_stays_the_same_when_a_number_is_written_differently(
+    reader: ExportReader, field: str, value: str
+) -> None:
+    """The key has the parsed values, not the text that Revolut writes."""
+    other = export_of(row(**{field: value}))
+
+    assert keys(reader, export_of(row())) == keys(reader, other)
+
+
 def test_equal_rows_get_their_occurrence_number(reader: ExportReader) -> None:
     """Two equal tickets at the same second differ only in their occurrence.
 
@@ -243,8 +261,8 @@ def test_equal_rows_get_their_occurrence_number(reader: ExportReader) -> None:
     )
 
     assert keys(reader, export) == [
-        "2026-10-01 18:48:18|Card Payment|-38.00|0.00|1",
-        "2026-10-01 18:48:18|Card Payment|-38.00|0.00|2",
+        "2026-10-01 18:48:18|Card Payment|-38|0|1",
+        "2026-10-01 18:48:18|Card Payment|-38|0|2",
     ]
 
 
