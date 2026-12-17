@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 
 
 def make_transaction() -> Transaction:
@@ -210,3 +210,49 @@ def test_export_row_rejects_a_line_before_the_first(line: int) -> None:
     """The first line of a file is line 1."""
     with pytest.raises(ValueError, match="line"):
         ExportRow(line=line, cells={})
+
+
+# SourceRow
+
+
+def test_source_row_keeps_its_export_and_line() -> None:
+    """A source row names the export by its sha256 and the row by its line."""
+    source = SourceRow(sha256=SHA256_OF_ABC, line=2)
+
+    assert source.sha256 == SHA256_OF_ABC
+    assert source.line == 2
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("sha256", b"ab" * 32, id="sha256-bytes"),
+        pytest.param("sha256", None, id="sha256-none"),
+        pytest.param("line", True, id="line-bool"),
+        pytest.param("line", 2.0, id="line-float"),
+        pytest.param("line", "2", id="line-str"),
+    ],
+)
+def test_source_row_rejects_wrong_kinds(field: str, value: object) -> None:
+    """A value of the wrong type raises TypeError. The message names the field."""
+    with pytest.raises(TypeError, match=field):
+        replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("sha256", "", id="empty-sha256"),
+        pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
+        pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
+        pytest.param("line", 0, id="line-zero"),
+        pytest.param("line", -1, id="line-negative"),
+    ],
+)
+def test_source_row_rejects_bad_values(field: str, value: object) -> None:
+    """A value of the correct type with bad content raises ValueError.
+
+    The message names the field.
+    """
+    with pytest.raises(ValueError, match=field):
+        replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
