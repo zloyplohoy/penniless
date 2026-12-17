@@ -1,6 +1,7 @@
 """An export reader for the Revolut CSV."""
 
 import csv
+from collections import Counter
 from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -25,6 +26,10 @@ _REQUIRED_COLUMNS = (
     "State",
     "Balance",
 )
+# Revolut can change Description, Balance and Completed Date in a later export
+# of the same rows. These columns stay the same.
+_IDENTITY_COLUMNS = ("Started Date", "Type", "Amount", "Fee")
+_IDENTITY_SEPARATOR = "|"
 _TZINFO = ZoneInfo("Europe/Stockholm")
 _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -38,6 +43,14 @@ class RevolutExportReader:
     accepts only SEK, so a row in a different currency stops the conversion.
     The balance of each completed row must agree with the balance of the
     completed row before it.
+
+    The identity key of a transaction is the text of the cells Started Date,
+    Type, Amount and Fee, then the occurrence number of the row among the
+    completed rows of the export with the same four cells. A "|" comes
+    between the parts, for example
+    ``2026-10-12 08:02:11|Card Payment|-38.00|0.00|1``. Description,
+    Balance and Completed Date are not in the key, because Revolut can change
+    them in a later export.
     """
 
     @staticmethod
@@ -135,6 +148,7 @@ def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
 
 def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transaction]:
     previous_balance: Decimal | None = None
+    occurrences: Counter[tuple[str, ...]] = Counter()
     for export_row in rows:
         row = _Row(export_row)
 
@@ -155,11 +169,16 @@ def _transactions(rows: tuple[ExportRow, ...], account: str) -> Iterator[Transac
                 )
         previous_balance = balance
 
+        identity_cells = tuple(row.cell(column) for column in _IDENTITY_COLUMNS)
+        occurrences[identity_cells] += 1
         yield Transaction(
             account=account,
             started_on=row.started_on(),
             description=row.non_empty_cell("Description"),
             amount=amount,
+            identity_key=_IDENTITY_SEPARATOR.join(
+                (*identity_cells, str(occurrences[identity_cells]))
+            ),
         )
 
 

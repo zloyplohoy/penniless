@@ -16,7 +16,12 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.domain import ExportRow, IngestedExport, Transaction
-from penniless.ports import InvalidExportError, StorageError, TransactionRepository
+from penniless.ports import (
+    InvalidExportError,
+    StorageError,
+    StoredCounts,
+    TransactionRepository,
+)
 from penniless.services.ingest_service import IngestService
 
 ACCOUNT = "revolut-a"
@@ -26,13 +31,14 @@ SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015a
 ROW = ExportRow(line=2, cells={"Description": "Pizza Place", "Amount": "-237.00"})
 
 
-def make_transaction() -> Transaction:
-    """Build one valid transaction. Tests change single fields."""
+def make_transaction(identity_key: str = "key-1") -> Transaction:
+    """Build one valid transaction. Tests give a key and change single fields."""
     return Transaction(
         account=ACCOUNT,
         started_on=date(2026, 10, 1),
         description="Pizza Place",
         amount=Decimal("-237.00"),
+        identity_key=identity_key,
     )
 
 
@@ -124,8 +130,8 @@ def test_stores_the_transactions_and_reports_how_many(
     repository: TransactionRepository,
 ) -> None:
     """The service stores the transactions in order and counts them."""
-    first = make_transaction()
-    second = replace(first, description="Coffee")
+    first = make_transaction("key-1")
+    second = replace(make_transaction("key-2"), description="Coffee")
     reader.given_transactions = (first, second)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
@@ -203,8 +209,10 @@ def test_reports_the_total_of_the_export(
     service: IngestService, reader: StubExportReader
 ) -> None:
     """The total is the exact sum of the amounts of all transactions in the export."""
-    payment = make_transaction()
-    top_up = replace(payment, description="Top-up", amount=Decimal("5000.00"))
+    payment = make_transaction("key-1")
+    top_up = replace(
+        make_transaction("key-2"), description="Top-up", amount=Decimal("5000.00")
+    )
     reader.given_transactions = (payment, top_up)
 
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
@@ -293,15 +301,15 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
     """The converted transactions replace the stored ones. Exports stay."""
-    stale = replace(make_transaction(), description="Stale")
-    fresh = make_transaction()
-    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale, stale))
+    stale = replace(make_transaction("key-1"), description="Stale")
+    fresh = make_transaction("key-2")
+    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (stale,))
     repository.add_export(make_export("b" * 64, ACCOUNT), (ROW,), ())
     reader.given_transactions = (fresh,)
 
     report = service.rebuild()
 
-    assert repository.list_all() == (fresh, fresh)
+    assert repository.list_all() == (fresh,)
     assert (report.exports, report.transactions) == (2, 2)
     assert len(repository.list_exports()) == 2
 
@@ -340,7 +348,9 @@ def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
 class ReplaceFailsRepository(InMemoryTransactionRepository):
     """Raise a StorageError when it replaces the transactions."""
 
-    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+    def replace_transactions(
+        self, transactions: tuple[Transaction, ...]
+    ) -> StoredCounts:
         """Raise a StorageError.
 
         Args:

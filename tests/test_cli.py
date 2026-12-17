@@ -22,6 +22,7 @@ from penniless.ports import (
     MonthlyTotals,
     ReportQueries,
     StorageError,
+    StoredCounts,
     TransactionRepository,
 )
 from penniless.services.ingest_service import IngestService
@@ -171,7 +172,7 @@ class FailingRepository(InMemoryTransactionRepository):
         export: IngestedExport,
         rows: tuple[ExportRow, ...],
         transactions: tuple[Transaction, ...],
-    ) -> None:
+    ) -> StoredCounts:
         """Raise an OSError.
 
         Args:
@@ -207,7 +208,7 @@ class StorageErrorRepository(InMemoryTransactionRepository):
         export: IngestedExport,
         rows: tuple[ExportRow, ...],
         transactions: tuple[Transaction, ...],
-    ) -> None:
+    ) -> StoredCounts:
         """Raise a StorageError.
 
         Args:
@@ -298,12 +299,14 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 started_on=date(2026, 10, 1),
                 description="Transit",
                 amount=Decimal("-38.00"),
+                identity_key="key-1",
             ),
             Transaction(
                 account=ACCOUNT,
                 started_on=date(2026, 10, 2),
                 description="Salary",
                 amount=Decimal("25000.00"),
+                identity_key="key-2",
             ),
         ),
     )

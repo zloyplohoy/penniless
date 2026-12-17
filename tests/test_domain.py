@@ -16,6 +16,7 @@ def make_transaction() -> Transaction:
         started_on=date(2026, 10, 1),
         description="Transit",
         amount=Decimal("-38.00"),
+        identity_key="2026-10-01 08:02:11|Card Payment|-38.00|0.00|1",
     )
 
 
@@ -41,6 +42,8 @@ def test_rejects_datetime_as_started_on() -> None:
         pytest.param("amount", Decimal("1E+30"), id="amount-above-precision"),
         pytest.param("account", "", id="empty-account"),
         pytest.param("account", "   ", id="blank-account"),
+        pytest.param("identity_key", "", id="empty-identity-key"),
+        pytest.param("identity_key", " \t", id="blank-identity-key"),
     ],
 )
 def test_rejects_bad_values(field: str, value: object) -> None:

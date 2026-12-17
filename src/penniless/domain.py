@@ -27,12 +27,17 @@ class Transaction:
         amount: The change to the account balance, in SEK. A negative amount is
             money out. The amount includes fees. After construction, the
             amount always has the same exponent as AMOUNT_QUANTUM.
+        identity_key: Text that the export reader makes from the row fields
+            that stay the same across exports of its source. Two transactions
+            with the same account and the same identity key are the same
+            transaction. The core does not read the key.
     """
 
     account: str
     started_on: date
     description: str
     amount: Decimal
+    identity_key: str
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
@@ -40,14 +45,19 @@ class Transaction:
         Set the amount to the same value with the exponent of AMOUNT_QUANTUM.
 
         Raises:
-            ValueError: If the account is blank, the amount is not finite,
-                the absolute value of the amount is not less than
-                AMOUNT_LIMIT, or the amount is not a multiple of
+            ValueError: If the account or the identity key is blank, the
+                amount is not finite, the absolute value of the amount is not
+                less than AMOUNT_LIMIT, or the amount is not a multiple of
                 AMOUNT_QUANTUM.
             TypeError: If started_on is not a date.
         """
         if self.account.strip() == "":
             raise ValueError(f"account must not be blank, got {self.account!r}")
+
+        if self.identity_key.strip() == "":
+            raise ValueError(
+                f"identity_key must not be blank, got {self.identity_key!r}"
+            )
 
         if not self.amount.is_finite():
             raise ValueError(f"amount must be finite, got {self.amount!r}")

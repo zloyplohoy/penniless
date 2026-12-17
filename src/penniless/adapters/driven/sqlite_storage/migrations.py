@@ -49,6 +49,16 @@ MIGRATIONS: tuple[str, ...] = (
     SET account = (SELECT min(account) FROM transactions)
     WHERE (SELECT count(DISTINCT account) FROM transactions) = 1;
     """,
+    # Only an export reader can make the identity key of a transaction, so
+    # this script cannot give a key to a stored transaction. It removes all
+    # transactions. The rebuild command makes them again, with their keys,
+    # from the stored rows.
+    """
+    DELETE FROM transactions;
+    ALTER TABLE transactions ADD COLUMN identity_key TEXT NOT NULL;
+    CREATE UNIQUE INDEX transactions_identity
+        ON transactions (account, identity_key);
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

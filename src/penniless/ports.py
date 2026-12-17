@@ -8,6 +8,22 @@ from typing import BinaryIO, Protocol
 from penniless.domain import ExportRow, IngestedExport, Transaction
 
 
+@dataclass(frozen=True, slots=True)
+class StoredCounts:
+    """Tell what a repository did with each transaction that it got.
+
+    Attributes:
+        inserted: The number of new transactions that the repository added.
+        updated: The number of stored transactions that got new values.
+        skipped: The number of transactions that the repository had already,
+            with the same values.
+    """
+
+    inserted: int
+    updated: int
+    skipped: int
+
+
 class TransactionRepository(Protocol):
     """Store transactions with their exports and rows, and give them back.
 
@@ -20,7 +36,7 @@ class TransactionRepository(Protocol):
         export: IngestedExport,
         rows: tuple[ExportRow, ...],
         transactions: tuple[Transaction, ...],
-    ) -> None:
+    ) -> StoredCounts:
         """Store one ingested export, its rows and its transactions, or none of them.
 
         If the method cannot store the export, one of the rows or one of the
@@ -31,16 +47,35 @@ class TransactionRepository(Protocol):
         If the repository has an export with the same sha256, the method keeps
         that first export with its name, ingested_at, account and rows. It
         does not add a second export, and it does not store the rows again:
-        the same bytes give the same rows. It stores the transactions all the same: this
-        method does not find transactions that the repository has already.
+        the same bytes give the same rows. It stores the transactions all the
+        same, by their identity.
+
+        Two transactions are the same transaction if they have the same
+        account and the same identity key. The method stores each transaction
+        in the order of the tuple:
+
+        - If the repository does not have the same transaction, the method
+          inserts it after all stored transactions.
+        - If the repository has the same transaction with the same
+          started_on, description and amount, the method skips it.
+        - If the repository has the same transaction with a different value,
+          the method updates the stored transaction to the new values. The
+          transaction keeps its position in the order of ``list_all``.
+
+        If the tuple has the same transaction two or more times, the method
+        stores each one as if it came in a later call. Thus the last one
+        wins.
 
         Args:
             export: The export that the rows and the transactions came from.
             rows: All rows of the export. Each row has a different line. The
                 tuple can be empty.
             transactions: The transactions to store, in the order to store
-                them. ``list_all`` gives them back in this order. The tuple
-                can be empty.
+                them. The tuple can be empty.
+
+        Returns:
+            The number of transactions that the method inserted, updated and
+            skipped. The sum is the length of ``transactions``.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -50,17 +85,26 @@ class TransactionRepository(Protocol):
         """
         ...
 
-    def replace_transactions(self, transactions: tuple[Transaction, ...]) -> None:
+    def replace_transactions(
+        self, transactions: tuple[Transaction, ...]
+    ) -> StoredCounts:
         """Remove all stored transactions, and store these transactions in their place.
 
-        The exports and their rows stay as they are. If the method cannot
-        store one of the transactions, it keeps the transactions that were
-        stored before the call.
+        The method stores the transactions by their identity, as
+        ``add_export`` does, after it removes all stored transactions. Thus
+        the repository has each transaction one time. The exports and their
+        rows stay as they are. If the method cannot store one of the
+        transactions, it keeps the transactions that were stored before the
+        call.
 
         Args:
             transactions: The transactions to store, in the order to store
-                them. ``list_all`` gives them back in this order. The tuple
-                can be empty.
+                them. The tuple can be empty.
+
+        Returns:
+            The number of transactions that the method inserted, updated and
+            skipped. ``inserted`` is the number of stored transactions after
+            the call.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -89,9 +133,10 @@ class TransactionRepository(Protocol):
         """Return all stored transactions.
 
         Returns:
-            All transactions in the repository, in the order they were added.
-            The result is a tuple, so a caller cannot change the stored
-            transactions through it.
+            All transactions in the repository, in the order they were first
+            inserted. An update does not change the order. The result is a
+            tuple, so a caller cannot change the stored transactions through
+            it.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -224,6 +269,13 @@ class ExportReader(Protocol):
             money, or that are not complete, give no transaction. The
             conversion is all or nothing: the tuple is complete before the
             method returns.
+
+            The adapter makes the identity key of each transaction only from
+            the row fields that stay the same across exports of its source.
+            If two rows of the export have the same such fields, the key also
+            has the occurrence number of the row among them (1, 2, and so
+            on). Thus each transaction of one export has a different key, and
+            an export that overlaps it gives the same keys again.
 
         Raises:
             InvalidExportError: If a row is bad, for example a row without a

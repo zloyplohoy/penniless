@@ -22,12 +22,14 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
         started_on=date(2026, 10, 2),
         description="Transit",
         amount=Decimal("-38.00"),
+        identity_key="key-1",
     )
     second = Transaction(
         account="revolut-main",
         started_on=date(2026, 10, 1),
         description="Salary",
         amount=Decimal("25000.00"),
+        identity_key="key-2",
     )
     export = IngestedExport(
         sha256="a" * 64,
