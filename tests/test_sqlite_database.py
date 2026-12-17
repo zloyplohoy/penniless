@@ -60,6 +60,21 @@ def test_open_database_applies_the_migrations(tmp_path: Path) -> None:
     assert row == (0,)
 
 
+def test_open_database_rejects_a_row_that_links_to_a_missing_export(
+    tmp_path: Path,
+) -> None:
+    """A row whose export_id names no export is not stored."""
+    with open_database(tmp_path / "penniless.sqlite") as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            connection.execute(
+                "INSERT INTO export_rows (export_id, line, cells) VALUES (?, ?, ?)",
+                (1, 2, "{}"),
+            )
+        row = connection.execute("SELECT count(*) FROM export_rows").fetchone()
+
+    assert row == (0,)
+
+
 def test_migrate_applies_only_new_migrations() -> None:
     """The second migrate runs CREATE_B and does not run CREATE_A again.
 
