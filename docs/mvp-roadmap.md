@@ -75,14 +75,16 @@ decided at the step that first needs them.
 ### 3. Bronze and idempotency
 14. Source file registry (hash, name, when it was loaded). **Check:** one row per ingested file.
 15. Raw bronze rows linked to their source file. **Check:** raw row count equals the file's line count.
-16. Bronze → silver as a separate step you can re-run. **Check:** wipe silver, rebuild, same counts.
+16. Bronze → silver as a separate step you can re-run. **Check:** wipe silver, rebuild, same counts. Ingest
+    the same file two times, then rebuild: the transaction count does not change.
 17. Decide how dedup identifies a transaction (drafted as an architecture entry). **Check:**
-    the decision is written down.
+    the decision is written down. Each silver transaction links to its source row in bronze.
 18. Idempotent ingest. **Check:** the same file twice reports `inserted 0 / skipped N`; an export with
     overlapping dates inserts only the new rows.
 
 ### 4. Second bank
-19. SEB parser adapter. **Check:** a fixture test passes.
+19. SEB parser adapter. **Check:** a fixture test passes. The test ingests the fixture, rebuilds silver from
+    the stored rows, and gets the same transactions.
 20. Choose the parser for a file + identify its account. **Check:** after ingesting both files, the report
     shows two accounts.
 21. Modularity check. **Check:** the diff for SEB touches no core files.
