@@ -32,7 +32,8 @@ class Transaction:
         identity_key: Text that the export reader makes from the row fields
             that stay the same across exports of its source. Two transactions
             with the same account and the same identity key are the same
-            transaction. The core does not read the key.
+            transaction. The core does not take the key apart. It only
+            compares keys as whole text.
         source_row: The row of an ingested export that gave the transaction.
             Two transactions with the same values in all other fields are
             equal, also if they came from different rows or exports.
