@@ -1,22 +1,21 @@
 """Tests for the command line adapter.
 
 The tests call cli.run with a list of arguments, not a shell. The services
-use the real Revolut export reader, the fixture export and the in-memory
-repository. The fixture has 5 completed transactions with a total of 4532.26.
+use the real Revolut export reader, the fixture export and the SQLite
+repository on a database in memory. The fixture has 5 completed transactions
+with a total of 4532.26.
 The overlap fixture repeats 2 of them, and has 2 new transactions with a
 total of -650.24.
 """
 
 import hashlib
+import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.in_memory_transaction_repository import (
-    InMemoryTransactionRepository,
-)
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
@@ -26,6 +25,9 @@ from penniless.adapters.driven.sqlite_storage.merchant_repository import (
 )
 from penniless.adapters.driven.sqlite_storage.report_queries import (
     SQLiteReportQueries,
+)
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
 )
 from penniless.adapters.driving import cli
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
@@ -56,9 +58,9 @@ def with_account[R: TransactionRepository](repository: R) -> R:
 
 
 @pytest.fixture
-def repository() -> TransactionRepository:
-    """Build an in-memory repository that has only the registered ACCOUNT."""
-    return with_account(InMemoryTransactionRepository())
+def repository(connection: sqlite3.Connection) -> TransactionRepository:
+    """Build a SQLite repository that has only the registered ACCOUNT."""
+    return with_account(SQLiteTransactionRepository(connection))
 
 
 class StubReportQueries:
@@ -271,10 +273,10 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     assert name in captured.err
 
 
-class FailingRepository(InMemoryTransactionRepository):
+class FailingRepository(SQLiteTransactionRepository):
     """Raise an OSError when it stores, as storage on a full disk can do.
 
-    The class gets the other methods of the port from the in-memory
+    The class gets the other methods of the port from the SQLite
     repository. Thus a new method in the port does not change this class.
     """
 
@@ -297,7 +299,7 @@ class FailingRepository(InMemoryTransactionRepository):
         raise OSError("disk full")
 
 
-def test_oserror_after_the_open_is_not_caught() -> None:
+def test_oserror_after_the_open_is_not_caught(connection: sqlite3.Connection) -> None:
     """An OSError from the repository is a bug, so the CLI does not catch it.
 
     The port does not define OSError. The CLI must not report it as a file
@@ -306,14 +308,14 @@ def test_oserror_after_the_open_is_not_caught() -> None:
     with pytest.raises(OSError, match="disk full"):
         run(
             ["ingest", str(FIXTURE), "--account", ACCOUNT],
-            with_account(FailingRepository()),
+            with_account(FailingRepository(connection)),
         )
 
 
-class StorageErrorRepository(InMemoryTransactionRepository):
+class StorageErrorRepository(SQLiteTransactionRepository):
     """Raise a StorageError when it stores, as a full disk can cause.
 
-    The class gets the other methods of the port from the in-memory
+    The class gets the other methods of the port from the SQLite
     repository. Thus a new method in the port does not change this class.
     """
 
@@ -337,12 +339,12 @@ class StorageErrorRepository(InMemoryTransactionRepository):
 
 
 def test_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], connection: sqlite3.Connection
 ) -> None:
     """A StorageError becomes one line on stderr and the exit code 1."""
     exit_code = run(
         ["ingest", str(FIXTURE), "--account", ACCOUNT],
-        with_account(StorageErrorRepository()),
+        with_account(StorageErrorRepository(connection)),
     )
 
     captured = capsys.readouterr()
@@ -452,10 +454,10 @@ def test_list_of_an_empty_repository_prints_zero(
     assert capsys.readouterr().out == "listed 0 transactions\n"
 
 
-class UnreadableRepository(InMemoryTransactionRepository):
+class UnreadableRepository(SQLiteTransactionRepository):
     """Raise a StorageError for each read, as a locked database can cause.
 
-    The class gets the other methods of the port from the in-memory
+    The class gets the other methods of the port from the SQLite
     repository. Thus a new method in the port does not change this class.
     """
 
@@ -477,10 +479,10 @@ class UnreadableRepository(InMemoryTransactionRepository):
 
 
 def test_list_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], connection: sqlite3.Connection
 ) -> None:
     """A StorageError from the list command becomes one line on stderr and code 1."""
-    exit_code = run(["list"], UnreadableRepository())
+    exit_code = run(["list"], UnreadableRepository(connection))
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -528,10 +530,10 @@ def test_exports_without_ingests_prints_only_the_header(
 
 
 def test_exports_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], connection: sqlite3.Connection
 ) -> None:
     """A StorageError from the exports command becomes one line on stderr and code 1."""
-    exit_code = run(["exports"], UnreadableRepository())
+    exit_code = run(["exports"], UnreadableRepository(connection))
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -542,10 +544,10 @@ def test_exports_storage_error_prints_the_error_and_returns_1(
     )
 
 
-class UnreadableRowsRepository(InMemoryTransactionRepository):
+class UnreadableRowsRepository(SQLiteTransactionRepository):
     """Raise a StorageError when it reads rows, as a locked database can cause.
 
-    The class gets the other methods of the port from the in-memory
+    The class gets the other methods of the port from the SQLite
     repository. Thus a new method in the port does not change this class.
     """
 
@@ -562,10 +564,10 @@ class UnreadableRowsRepository(InMemoryTransactionRepository):
 
 
 def test_exports_rows_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], connection: sqlite3.Connection
 ) -> None:
     """A StorageError from the rows of an export prints no table, only the error."""
-    repository = with_account(UnreadableRowsRepository())
+    repository = with_account(UnreadableRowsRepository(connection))
     run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
     capsys.readouterr()
 
@@ -717,18 +719,21 @@ def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
 
 
 def test_ingest_without_registered_accounts_tells_that_there_are_none(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], connection: sqlite3.Connection
 ) -> None:
     """The first ingest of a new database names no registered accounts."""
-    run(["ingest", str(FIXTURE), "--account", ACCOUNT], InMemoryTransactionRepository())
+    run(
+        ["ingest", str(FIXTURE), "--account", ACCOUNT],
+        SQLiteTransactionRepository(connection),
+    )
 
     assert "Registered accounts: none." in capsys.readouterr().err
 
 
-class AccountStorageErrorRepository(InMemoryTransactionRepository):
+class AccountStorageErrorRepository(SQLiteTransactionRepository):
     """Raise a StorageError when it registers or reads accounts.
 
-    The class gets the other methods of the port from the in-memory
+    The class gets the other methods of the port from the SQLite
     repository. Thus a new method in the port does not change this class.
     """
 
@@ -768,10 +773,13 @@ class AccountStorageErrorRepository(InMemoryTransactionRepository):
     ],
 )
 def test_account_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+    capsys: pytest.CaptureFixture[str],
+    connection: sqlite3.Connection,
+    argv: list[str],
+    message: str,
 ) -> None:
     """A StorageError becomes one line on stderr and the exit code 1."""
-    exit_code = run(argv, AccountStorageErrorRepository())
+    exit_code = run(argv, AccountStorageErrorRepository(connection))
 
     captured = capsys.readouterr()
     assert exit_code == 1

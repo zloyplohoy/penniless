@@ -1,10 +1,11 @@
 """Tests for the ingest service.
 
-The tests use a stub for the ExportReader port and the in-memory adapter as a
-fake for the TransactionRepository port. They read no files.
+The tests use a stub for the ExportReader port and the SQLite adapter on a
+database in memory for the TransactionRepository port. They read no files.
 """
 
 import io
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -12,8 +13,8 @@ from typing import BinaryIO
 
 import pytest
 
-from penniless.adapters.driven.in_memory_transaction_repository import (
-    InMemoryTransactionRepository,
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
 )
 from penniless.domain import (
     ExportRow,
@@ -140,12 +141,12 @@ def reader() -> StubExportReader:
 
 
 @pytest.fixture
-def repository() -> TransactionRepository:
-    """Build an in-memory repository that has only the registered accounts.
+def repository(connection: sqlite3.Connection) -> TransactionRepository:
+    """Build a SQLite repository that has only the registered accounts.
 
     The accounts are ACCOUNT and "seb-credit".
     """
-    repository = InMemoryTransactionRepository()
+    repository = SQLiteTransactionRepository(connection)
     repository.add_account(ACCOUNT)
     repository.add_account("seb-credit")
     return repository
@@ -155,7 +156,7 @@ def repository() -> TransactionRepository:
 def service(
     reader: StubExportReader, repository: TransactionRepository
 ) -> IngestService:
-    """Build the service with the stub reader, the in-memory repository and a clock.
+    """Build the service with the stub reader, the repository and a clock.
 
     The clock always gives NOW.
     """
@@ -622,7 +623,7 @@ def test_rebuild_of_an_export_with_an_unknown_source_raises_and_changes_nothing(
     assert repository.list_all() == (stored,)
 
 
-class ReplaceFailsRepository(InMemoryTransactionRepository):
+class ReplaceFailsRepository(SQLiteTransactionRepository):
     """Raise a StorageError when it replaces the transactions."""
 
     def replace_transactions(
@@ -640,10 +641,10 @@ class ReplaceFailsRepository(InMemoryTransactionRepository):
 
 
 def test_rebuild_storage_error_reaches_the_caller_unchanged(
-    reader: StubExportReader,
+    reader: StubExportReader, connection: sqlite3.Connection
 ) -> None:
     """The service does not catch, replace or wrap the error of the repository."""
-    service = IngestService((reader,), ReplaceFailsRepository(), lambda: NOW)
+    service = IngestService((reader,), ReplaceFailsRepository(connection), lambda: NOW)
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()
@@ -714,12 +715,16 @@ def test_rebuild_stores_the_transfers_again(
     assert repository.list_transfers() == (top_up,)
 
 
-class ReplaceTransfersFailsOnceRepository(InMemoryTransactionRepository):
+class ReplaceTransfersFailsOnceRepository(SQLiteTransactionRepository):
     """Raise a StorageError the first time it replaces the transfer links."""
 
-    def __init__(self) -> None:
-        """Make an empty repository that fails one time."""
-        super().__init__()
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Bind the repository to the connection. It has not failed yet.
+
+        Args:
+            connection: A connection on the current schema.
+        """
+        super().__init__(connection)
         self._failed = False
 
     def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
@@ -738,13 +743,13 @@ class ReplaceTransfersFailsOnceRepository(InMemoryTransactionRepository):
 
 
 def test_after_a_failed_store_of_the_links_the_next_ingest_stores_them(
-    reader: StubExportReader,
+    reader: StubExportReader, connection: sqlite3.Connection
 ) -> None:
     """The error reaches the caller, and the export and its transactions stay.
 
     An ingest of the same export again finds the pair and stores the link.
     """
-    repository = ReplaceTransfersFailsOnceRepository()
+    repository = ReplaceTransfersFailsOnceRepository(connection)
     repository.add_account(ACCOUNT)
     service = IngestService((reader,), repository, lambda: NOW)
     top_up = make_top_up()

@@ -1,14 +1,15 @@
 """Tests for the list service.
 
-The tests use the in-memory adapter as a fake for the TransactionRepository
-port.
+The tests use the SQLite adapter on a database in memory for the
+TransactionRepository port.
 """
 
+import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from penniless.adapters.driven.in_memory_transaction_repository import (
-    InMemoryTransactionRepository,
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
 )
 from penniless.domain import (
     ExportRow,
@@ -19,9 +20,11 @@ from penniless.domain import (
 from penniless.services.list_service import ListService
 
 
-def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
+def test_list_transactions_gives_the_stored_transactions_in_order(
+    connection: sqlite3.Connection,
+) -> None:
     """The service gives each stored transaction, in the order they were stored."""
-    repository = InMemoryTransactionRepository()
+    repository = SQLiteTransactionRepository(connection)
     first = Transaction(
         account="revolut-main",
         started_on=date(2026, 10, 2),
@@ -51,14 +54,20 @@ def test_list_transactions_gives_the_stored_transactions_in_order() -> None:
     assert ListService(repository).list_transactions() == (first, second)
 
 
-def test_list_transactions_of_an_empty_repository_is_empty() -> None:
+def test_list_transactions_of_an_empty_repository_is_empty(
+    connection: sqlite3.Connection,
+) -> None:
     """With nothing stored, the service gives an empty tuple."""
-    assert ListService(InMemoryTransactionRepository()).list_transactions() == ()
+    assert (
+        ListService(SQLiteTransactionRepository(connection)).list_transactions() == ()
+    )
 
 
-def test_list_exports_gives_the_register_in_order() -> None:
+def test_list_exports_gives_the_register_in_order(
+    connection: sqlite3.Connection,
+) -> None:
     """The service gives each export once, in the order of first ingestion."""
-    repository = InMemoryTransactionRepository()
+    repository = SQLiteTransactionRepository(connection)
     first = IngestedExport(
         sha256="b" * 64,
         name="october.csv",
@@ -80,14 +89,16 @@ def test_list_exports_gives_the_register_in_order() -> None:
     assert ListService(repository).list_exports() == (first, second)
 
 
-def test_list_exports_of_an_empty_repository_is_empty() -> None:
+def test_list_exports_of_an_empty_repository_is_empty(
+    connection: sqlite3.Connection,
+) -> None:
     """With nothing ingested, the service gives an empty tuple."""
-    assert ListService(InMemoryTransactionRepository()).list_exports() == ()
+    assert ListService(SQLiteTransactionRepository(connection)).list_exports() == ()
 
 
-def test_list_rows_gives_the_rows_of_one_export() -> None:
+def test_list_rows_gives_the_rows_of_one_export(connection: sqlite3.Connection) -> None:
     """The service gives the stored rows of the export with this hash."""
-    repository = InMemoryTransactionRepository()
+    repository = SQLiteTransactionRepository(connection)
     export = IngestedExport(
         sha256="a" * 64,
         name="october.csv",
