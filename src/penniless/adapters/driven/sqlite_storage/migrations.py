@@ -78,6 +78,29 @@ MIGRATIONS: tuple[str, ...] = (
     UPDATE exports
     SET source = 'Revolut CSV';
     """,
+    # A transaction is income, expense or a transfer. A transfer is a link
+    # between two transactions, and that link can change, so no table stores
+    # the kind. This view gives the kind of each transaction, and each report
+    # view reads the kind from it. Thus all reports use the same rule. There
+    # are no transfer links yet, so the view gives only income and expense.
+    # When the links exist, add the transfer rule to this view.
+    """
+    CREATE VIEW transaction_kinds AS
+    SELECT
+        id                                                      AS transaction_id,
+        CASE WHEN amount >= 0 THEN 'income' ELSE 'expense' END  AS kind
+    FROM transactions;
+    DROP VIEW monthly_totals;
+    CREATE VIEW monthly_totals AS
+    SELECT
+        t.account,
+        substr(t.started_on, 1, 7)                                AS month,
+        sum(CASE WHEN k.kind = 'income' THEN t.amount ELSE 0 END)  AS income,
+        sum(CASE WHEN k.kind = 'expense' THEN t.amount ELSE 0 END) AS expense
+    FROM transactions AS t
+    JOIN transaction_kinds AS k ON k.transaction_id = t.id
+    GROUP BY t.account, month;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

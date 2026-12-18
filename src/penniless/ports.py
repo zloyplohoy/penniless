@@ -175,6 +175,10 @@ class TransactionRepository(Protocol):
 class MonthlyTotals:
     """The income and the expense of one account in one month.
 
+    The kind of a transaction is not stored, because a transfer is a link
+    between two transactions, and that link can change. The storage
+    calculates the kind in one location, so all reports use the same rule.
+
     Attributes:
         account: The account.
         month: The first day of the month. The month of a transaction is the

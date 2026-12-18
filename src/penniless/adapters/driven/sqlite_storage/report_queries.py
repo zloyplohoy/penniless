@@ -12,8 +12,9 @@ from penniless.ports import MonthlyTotals
 class SQLiteReportQueries:
     """Read reports from the views of a caller-owned SQLite connection.
 
-    The views calculate each report from the transactions table. This class
-    only converts the rows of a view to the types of the core.
+    The views calculate each report from the transactions table and from the
+    kind of each transaction. This class only converts the rows of a view to
+    the types of the core.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -37,7 +38,7 @@ class SQLiteReportQueries:
         try:
             result = self._connection.execute(
                 """
-                SELECT account, month, money_in, money_out
+                SELECT account, month, income, expense
                 FROM monthly_totals
                 ORDER BY month, account
                 """
@@ -49,8 +50,8 @@ class SQLiteReportQueries:
             MonthlyTotals(
                 account=account,
                 month=date.fromisoformat(f"{month}-01"),
-                income=Decimal(money_in) * AMOUNT_QUANTUM,
-                expense=Decimal(money_out) * AMOUNT_QUANTUM,
+                income=Decimal(income) * AMOUNT_QUANTUM,
+                expense=Decimal(expense) * AMOUNT_QUANTUM,
             )
-            for account, month, money_in, money_out in result
+            for account, month, income, expense in result
         )
