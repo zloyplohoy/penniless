@@ -94,8 +94,9 @@ Open item is decided, remove it from Open.
   row fields that stay the same across exports of its source. If two rows of one export have the same key
   fields, the key also includes the occurrence number of the row among them (1st, 2nd, and so on). Thus an
   overlapping export gives the same keys again. Two transactions are the same transaction if they have the
-  same account and the same key. The core does not read the key or make it. When the key rules of a reader
-  change, a rebuild applies the new keys to all stored transactions.
+  same account and the same key. The core does not make the key or take it apart. It can compare keys as
+  whole text, for example to put transactions in a fixed order. When the key rules of a reader change, a
+  rebuild applies the new keys to all stored transactions.
 
 ### D15 — The kind of a transaction is derived, not stored  (2026-12-18)
 - **Why:** a transfer is a fact about two transactions on two own accounts, so one row cannot tell it.
