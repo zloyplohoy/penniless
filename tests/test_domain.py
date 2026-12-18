@@ -1,6 +1,7 @@
 """Tests for the core types."""
 
 import random
+import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,9 +12,11 @@ import pytest
 from penniless.domain import (
     ExportRow,
     IngestedExport,
+    Merchant,
     SourceRow,
     Transaction,
     TransferPair,
+    check_merchant_list,
     match_transfers,
     merchant_key,
 )
@@ -492,3 +495,99 @@ def test_merchant_key_keeps_a_place_after_the_merchant() -> None:
     are a place.
     """
     assert merchant_key("GROCER NORTHSIDE") != merchant_key("Grocer")
+
+
+def test_a_merchant_can_have_no_aliases() -> None:
+    """A merchant that the owner just added has no aliases."""
+    assert Merchant("Grocer").aliases == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        pytest.param("", "name must not be blank, got ''", id="empty"),
+        pytest.param(" \t", "name must not be blank, got ' \\t'", id="blank"),
+        pytest.param(
+            " Grocer",
+            "name must not start or end with white space, got ' Grocer'",
+            id="space-at-start",
+        ),
+        pytest.param(
+            "Grocer\n",
+            "name must not start or end with white space, got 'Grocer\\n'",
+            id="newline-at-end",
+        ),
+    ],
+)
+def test_merchant_rejects_a_bad_name(name: str, message: str) -> None:
+    """A name that is blank or not stripped raises ValueError."""
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        Merchant(name)
+
+
+@pytest.mark.parametrize(
+    ("alias", "message"),
+    [
+        pytest.param("", "alias must not be empty, got ''", id="empty"),
+        pytest.param(
+            "Grocer",
+            "alias must be a merchant key, got 'Grocer', whose merchant key is"
+            " 'grocer'",
+            id="not-casefolded",
+        ),
+        pytest.param(
+            "grocer 12",
+            "alias must be a merchant key, got 'grocer 12', whose merchant key is"
+            " 'grocer'",
+            id="store-number",
+        ),
+        pytest.param(
+            "***",
+            "alias must be a merchant key, got '***', whose merchant key is ''",
+            id="no-letters",
+        ),
+    ],
+)
+def test_merchant_rejects_an_alias_that_is_not_a_merchant_key(
+    alias: str, message: str
+) -> None:
+    """Each alias must match a whole merchant key, so a transaction can have it."""
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        Merchant("Grocer", frozenset({"grocer", alias}))
+
+
+def test_merchant_list_allows_different_names_and_aliases() -> None:
+    """Merchants with different names and different aliases are a valid list."""
+    check_merchant_list(
+        (
+            Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
+            Merchant("Bakery", frozenset({"bakery"})),
+            Merchant("Cafe"),
+        )
+    )
+
+
+def test_merchant_list_rejects_a_name_two_times() -> None:
+    """Two merchants with one name raise ValueError, also with other aliases."""
+    with pytest.raises(
+        ValueError,
+        match=r"^name must be different for each merchant, got 'Grocer' two times$",
+    ):
+        check_merchant_list(
+            (Merchant("Grocer", frozenset({"grocer"})), Merchant("Grocer"))
+        )
+
+
+def test_merchant_list_rejects_an_alias_of_two_merchants() -> None:
+    """A merchant key has at most one merchant. The message names both."""
+    with pytest.raises(
+        ValueError,
+        match=r"^alias must belong to one merchant, got 'grocer' in 'Grocer' and in"
+        r" 'Shop'$",
+    ):
+        check_merchant_list(
+            (
+                Merchant("Grocer", frozenset({"grocer"})),
+                Merchant("Shop", frozenset({"shop", "grocer"})),
+            )
+        )

@@ -243,6 +243,82 @@ def merchant_key(description: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class Merchant:
+    """A shop or a counterparty that the owner adds by name.
+
+    No transaction stores its merchant. A transaction is a transaction of the
+    merchant that has its merchant key as an alias. Thus a new alias applies
+    to the transactions that are stored already.
+
+    Attributes:
+        name: The name that the owner gives the merchant. It is not blank and
+            has no white space at its start or end.
+        aliases: The merchant keys that the owner gives the merchant. Each
+            alias is a whole merchant key, so it is not empty and
+            ``merchant_key(alias)`` gives the alias again. A merchant can have
+            no aliases.
+    """
+
+    name: str
+    aliases: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Check the fields. Reject a value that is not valid.
+
+        Raises:
+            ValueError: If the name is blank or has white space at its start or
+                end, or an alias is empty or is not a merchant key.
+        """
+        if self.name.strip() == "":
+            raise ValueError(f"name must not be blank, got {self.name!r}")
+        if self.name != self.name.strip():
+            raise ValueError(
+                f"name must not start or end with white space, got {self.name!r}"
+            )
+
+        for alias in sorted(self.aliases):
+            if alias == "":
+                raise ValueError(f"alias must not be empty, got {alias!r}")
+            if merchant_key(alias) != alias:
+                raise ValueError(
+                    f"alias must be a merchant key, got {alias!r},"
+                    f" whose merchant key is {merchant_key(alias)!r}"
+                )
+
+
+def check_merchant_list(merchants: Iterable[Merchant]) -> None:
+    """Check that the merchants can be stored together as the merchant list.
+
+    A merchant key has at most one merchant, so that each transaction has at
+    most one merchant. Storage and the import of a merchant list rely on this
+    check.
+
+    Args:
+        merchants: The merchants of the list, in any order.
+
+    Raises:
+        ValueError: If two merchants have the same name, or an alias belongs to
+            two merchants. The message names the alias and both merchants.
+    """
+    names: set[str] = set()
+    owners: dict[str, str] = {}
+    for merchant in merchants:
+        if merchant.name in names:
+            raise ValueError(
+                f"name must be different for each merchant, got {merchant.name!r}"
+                " two times"
+            )
+        names.add(merchant.name)
+        for alias in sorted(merchant.aliases):
+            owner = owners.setdefault(alias, merchant.name)
+            if owner != merchant.name:
+                raise ValueError(
+                    f"alias must belong to one merchant, got {alias!r} in"
+                    f" {owner!r} and in {merchant.name!r}"
+                )
+
+
+@dataclass(frozen=True, slots=True)
 class IngestedExport:
     """One export file that the app ingested.
 
