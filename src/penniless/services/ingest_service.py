@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import BinaryIO
 
-from penniless.domain import IngestedExport
+from penniless.domain import IngestedExport, match_transfers
 from penniless.ports import ExportReader, InvalidExportError, TransactionRepository
 
 _UNKNOWN_SOURCE = "Unknown source"
@@ -26,12 +26,16 @@ class IngestReport:
             already, with the same values.
         total: The sum of the amounts of all transactions in the export. It
             includes transactions that the ingest updated or skipped.
+        transfers: The number of stored transfer pairs after the ingest. It
+            counts the pairs in all stored transactions, not only in the
+            export.
     """
 
     inserted: int
     updated: int
     skipped: int
     total: Decimal
+    transfers: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,10 +46,12 @@ class RebuildReport:
         exports: The number of exports whose rows the rebuild converted.
         transactions: The number of stored transactions after the rebuild.
             Two exports that overlap give one transaction for the overlap.
+        transfers: The number of stored transfer pairs after the rebuild.
     """
 
     exports: int
     transactions: int
+    transfers: int
 
 
 class IngestService:
@@ -54,6 +60,14 @@ class IngestService:
     The service can also make all stored transactions again from the stored
     rows. Thus a fix in an export reader applies to exports that are already
     ingested.
+
+    After each ingest and rebuild, the service finds the transfer pairs in
+    all stored transactions, and replaces the stored transfer links with
+    them. A new export can give the other side of a transfer whose first side
+    is already stored, so the service examines all transactions, not only
+    the new ones. Each step gives the same result when it runs again. Thus if
+    the process stops after the transactions are stored and before the links
+    are stored, the next ingest or rebuild stores the correct links.
 
     The service uses only the ports. The composition root gives it the
     adapters, so the service does not know the format of a source or the
@@ -124,8 +138,11 @@ class IngestService:
                 Then the service does not change the error of the export
                 reader.
             StorageError: If the repository cannot store the export, its rows
-                and its transactions. Then it stores none of them. The service
-                does not change the error of the repository.
+                and its transactions. Then it stores none of them. Also if the
+                repository cannot read the transactions or store the transfer
+                links. Then the export and its transactions stay stored, and
+                the stored links do not change. The service does not change
+                the error of the repository.
             RuntimeError: If two or more export readers recognize the export.
                 This is a bug in an export reader.
         """
@@ -147,6 +164,7 @@ class IngestService:
             updated=counts.updated,
             skipped=counts.skipped,
             total=total,
+            transfers=self._store_transfers(),
         )
 
     def rebuild(self) -> RebuildReport:
@@ -166,9 +184,9 @@ class IngestService:
                 export. Also if the export reader cannot convert a stored
                 row. Then the service does not change the error of the export
                 reader.
-            StorageError: If the repository cannot read the rows or replace
-                the transactions. The service does not change the error of the
-                repository.
+            StorageError: If the repository cannot read the rows, replace
+                the transactions, or store the transfer links. The service
+                does not change the error of the repository.
         """
         exports = self._repository.list_exports()
         transactions = tuple(
@@ -179,7 +197,16 @@ class IngestService:
             )
         )
         counts = self._repository.replace_transactions(transactions)
-        return RebuildReport(exports=len(exports), transactions=counts.inserted)
+        return RebuildReport(
+            exports=len(exports),
+            transactions=counts.inserted,
+            transfers=self._store_transfers(),
+        )
+
+    def _store_transfers(self) -> int:
+        pairs = match_transfers(self._repository.list_all())
+        self._repository.replace_transfers(pairs)
+        return len(pairs)
 
     def _reader_for(self, content: bytes) -> ExportReader:
         readers = [

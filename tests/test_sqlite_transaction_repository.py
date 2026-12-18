@@ -18,7 +18,13 @@ from penniless.adapters.driven.sqlite_storage.report_queries import (
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+    TransferPair,
+)
 from penniless.ports import MonthlyTotals, StorageError, StoredCounts
 
 EXPORT = IngestedExport(
@@ -212,7 +218,9 @@ def test_a_database_from_before_identity_keys_loses_its_transactions(
         assert counts == StoredCounts(inserted=1, updated=0, skipped=1)
         assert repository.list_all() == (TRANSIT,)
         assert SQLiteReportQueries(connection).monthly_totals() == (
-            MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
+            MonthlyTotals(
+                "account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount, Decimal(0)
+            ),
         )
 
 
@@ -261,7 +269,9 @@ def test_a_database_from_before_sources_loses_its_transactions(
         (stored,) = repository.list_all()
         assert stored.source_row == SOURCE
         assert SQLiteReportQueries(connection).monthly_totals() == (
-            MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
+            MonthlyTotals(
+                "account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount, Decimal(0)
+            ),
         )
 
 
@@ -297,6 +307,28 @@ def test_an_export_from_before_export_sources_came_from_the_revolut_csv(
             (export.name, export.source) for export in repository.list_exports()
         ] == [("old.csv", "Revolut CSV")]
         assert repository.list_rows("b" * 64) == (ROW,)
+
+
+def test_a_delete_of_the_transactions_deletes_their_transfer_links(
+    tmp_path: Path,
+) -> None:
+    """replace_transactions deletes each row of the transfers table.
+
+    The table keeps no link to a transaction that is not stored, also when the
+    same transactions are stored again.
+    """
+    top_up = replace(TRANSIT, description="Top-up", amount=Decimal("5000.00"))
+    outgoing = replace(
+        top_up, account="account-b", identity_key="key-2", amount=Decimal("-5000.00")
+    )
+    with open_database(tmp_path / "penniless.sqlite") as connection:
+        repository = SQLiteTransactionRepository(connection)
+        repository.add_export(EXPORT, (ROW,), (outgoing, top_up))
+        repository.replace_transfers((TransferPair(outgoing, top_up),))
+
+        repository.replace_transactions((outgoing, top_up))
+
+        assert connection.execute("SELECT count(*) FROM transfers").fetchone() == (0,)
 
 
 @pytest.fixture
@@ -410,8 +442,22 @@ def test_replace_transactions_raises_storage_error_if_the_database_fails(
     assert isinstance(err.value.__cause__, sqlite3.ProgrammingError)
 
 
+def test_replace_transfers_raises_storage_error_if_the_database_fails(
+    tmp_path: Path,
+) -> None:
+    """replace_transfers on a closed connection raises StorageError.
+
+    The cause is the sqlite3 error from that closed connection.
+    """
+    with pytest.raises(StorageError, match="cannot replace the transfers") as err:
+        closed_repository(tmp_path).replace_transfers(())
+
+    assert isinstance(err.value.__cause__, sqlite3.ProgrammingError)
+
+
 LIST_ALL = SQLiteTransactionRepository.list_all
 LIST_EXPORTS = SQLiteTransactionRepository.list_exports
+LIST_TRANSFERS = SQLiteTransactionRepository.list_transfers
 
 
 def list_rows(repository: SQLiteTransactionRepository) -> object:
@@ -425,6 +471,7 @@ def list_rows(repository: SQLiteTransactionRepository) -> object:
         pytest.param(LIST_ALL, "cannot read the transactions", id="list_all"),
         pytest.param(LIST_EXPORTS, "cannot read the exports", id="list_exports"),
         pytest.param(list_rows, "cannot read the rows", id="list_rows"),
+        pytest.param(LIST_TRANSFERS, "cannot read the transfers", id="list_transfers"),
     ],
 )
 def test_a_read_raises_storage_error_if_the_database_fails(
@@ -477,8 +524,8 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
 
 @pytest.mark.parametrize(
     "read",
-    [LIST_ALL, LIST_EXPORTS, list_rows],
-    ids=["list_all", "list_exports", "list_rows"],
+    [LIST_ALL, LIST_EXPORTS, list_rows, LIST_TRANSFERS],
+    ids=["list_all", "list_exports", "list_rows", "list_transfers"],
 )
 def test_a_missing_table_is_not_a_storage_error(
     read: Callable[[SQLiteTransactionRepository], object],

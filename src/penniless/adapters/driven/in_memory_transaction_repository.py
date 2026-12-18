@@ -1,7 +1,16 @@
 """A transaction repository that keeps transactions in memory."""
 
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+    TransferPair,
+)
 from penniless.ports import StoredCounts
+
+type _Identity = tuple[str, str]
+"""The account and the identity key of a transaction."""
 
 
 class InMemoryTransactionRepository:
@@ -16,9 +25,12 @@ class InMemoryTransactionRepository:
         """Make an empty repository."""
         # A dict keeps the order of the first insert of each key. When a key
         # gets a new value, it keeps its position.
-        self._items: dict[tuple[str, str], Transaction] = {}
+        self._items: dict[_Identity, Transaction] = {}
         self._exports: list[IngestedExport] = []
         self._rows: dict[str, tuple[ExportRow, ...]] = {}
+        # Each link is the identity of the outgoing and the incoming
+        # transaction.
+        self._transfers: tuple[tuple[_Identity, _Identity], ...] = ()
 
     def add_export(
         self,
@@ -64,7 +76,9 @@ class InMemoryTransactionRepository:
         """Remove all stored transactions, and store these by their identity.
 
         The method checks the source row of each transaction before it removes
-        the stored transactions. Thus a bad source row changes nothing.
+        the stored transactions. Thus a bad source row changes nothing. The
+        method also removes all transfer links, because each link names a
+        removed transaction.
 
         Args:
             transactions: The transactions to store, in the order to store
@@ -80,12 +94,13 @@ class InMemoryTransactionRepository:
         """
         _check_source_rows(transactions, self._rows)
         self._items = {}
+        self._transfers = ()
         return self._store(transactions)
 
     def _store(self, transactions: tuple[Transaction, ...]) -> StoredCounts:
         inserted = updated = skipped = 0
         for transaction in transactions:
-            identity = (transaction.account, transaction.identity_key)
+            identity = _identity(transaction)
             stored = self._items.get(identity)
             if stored == transaction:
                 # A skip keeps the stored transaction with its source row.
@@ -107,6 +122,66 @@ class InMemoryTransactionRepository:
         """
         return tuple(self._items.values())
 
+    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
+        """Remove all transfer links, and keep a link for each pair.
+
+        The method checks all pairs before it removes the links. Thus a bad
+        pair changes nothing.
+
+        Args:
+            pairs: All transfer pairs to keep.
+
+        Raises:
+            ValueError: If a pair names a transaction that is not stored, the
+                two transactions of a pair are the same, or two pairs have the
+                same outgoing or the same incoming transaction.
+        """
+        links = tuple(
+            (_identity(pair.outgoing), _identity(pair.incoming)) for pair in pairs
+        )
+        for outgoing, incoming in links:
+            for identity in (outgoing, incoming):
+                if identity not in self._items:
+                    raise ValueError(
+                        f"pairs must name stored transactions, got {identity!r}"
+                    )
+            if outgoing == incoming:
+                raise ValueError(
+                    f"pairs must name two different transactions, got {outgoing!r}"
+                    " two times"
+                )
+        for side, identities in (
+            ("outgoing", [outgoing for outgoing, _ in links]),
+            ("incoming", [incoming for _, incoming in links]),
+        ):
+            if len(set(identities)) != len(identities):
+                raise ValueError(
+                    f"pairs must each have a different {side} transaction,"
+                    f" got {identities!r}"
+                )
+        self._transfers = links
+
+    def list_transfers(self) -> tuple[TransferPair, ...]:
+        """Return a pair with the stored transactions for each link.
+
+        Returns:
+            The pairs, sorted by the started-on date, then by the account and
+            the identity key of the outgoing transaction.
+        """
+        pairs = (
+            TransferPair(outgoing=self._items[outgoing], incoming=self._items[incoming])
+            for outgoing, incoming in self._transfers
+        )
+        return tuple(
+            sorted(
+                pairs,
+                key=lambda pair: (
+                    pair.outgoing.started_on,
+                    *_identity(pair.outgoing),
+                ),
+            )
+        )
+
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Return the stored exports.
 
@@ -127,6 +202,10 @@ class InMemoryTransactionRepository:
             unknown sha256.
         """
         return self._rows.get(sha256, ())
+
+
+def _identity(transaction: Transaction) -> _Identity:
+    return (transaction.account, transaction.identity_key)
 
 
 def _check_source_rows(

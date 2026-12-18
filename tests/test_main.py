@@ -14,7 +14,14 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from seb_credit_workbook import FIXTURE_ROWS, xlsx
+from seb_credit_workbook import (
+    CARD_1,
+    CARDHOLDER_1,
+    FIXTURE_ROWS,
+    data,
+    export_rows,
+    xlsx,
+)
 
 from penniless.main import main
 
@@ -99,7 +106,7 @@ def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
 
     assert exit_code == 0
     rebuild_output, *listed_after_rebuild = capsys.readouterr().out.splitlines(True)
-    assert rebuild_output == "rebuilt 5 transactions from 1 exports\n"
+    assert rebuild_output == "rebuilt 5 transactions from 1 exports, transfers 0\n"
     assert "".join(listed_after_rebuild) == listed_after_ingest
 
 
@@ -126,7 +133,7 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     rebuild_output, *_, listed_after_rebuild = capsys.readouterr().out.splitlines()
     assert exit_code == 0
     assert listed_after_ingest == "listed 7 transactions"
-    assert rebuild_output == "rebuilt 7 transactions from 2 exports"
+    assert rebuild_output == "rebuilt 7 transactions from 2 exports, transfers 0"
     assert listed_after_rebuild == listed_after_ingest
 
 
@@ -145,7 +152,7 @@ def test_report_monthly_reads_the_stored_transactions(
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert lines[0].split() == ["month", "account", "income", "expense"]
+    assert lines[0].split() == ["month", "account", "income", "expense", "transfer"]
     assert len(lines) > 1
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
 
@@ -158,7 +165,9 @@ def test_report_monthly_shows_the_account_of_each_source(
     The ingest command does not name the source. Main chooses the export
     reader for each export. A rebuild converts each export again with the
     export reader of its source, and the report stays the same. The SEB
-    credit export has a payment, a refund and purchases in October 2026.
+    credit export has a payment, a refund and purchases in October 2026. The
+    SEB debit account pays the card bill on the same day, so the payment is a
+    transfer and not income.
     """
     database_path = tmp_path / "penniless.sqlite"
     seb_credit_export = tmp_path / "transactions.xlsx"
@@ -186,10 +195,65 @@ def test_report_monthly_shows_the_account_of_each_source(
     assert exit_code == 0
     lines = [line.split() for line in report.splitlines()[1:]]
     assert {line[1] for line in lines} == {"revolut", "seb-debit", "seb-credit"}
-    assert [line for line in lines if line[1] == "seb-credit"] == [
-        ["2026-10", "seb-credit", "12024.80", "-6567.64"]
+    assert [line for line in lines if line[1] != "revolut"] == [
+        ["2026-10", "seb-credit", "24.80", "-6567.64", "12000.00"],
+        ["2026-10", "seb-debit", "53722.00", "-1729.00", "-12000.00"],
     ]
     assert capsys.readouterr().out == report
+
+
+def test_a_top_up_from_the_card_account_to_revolut_is_a_transfer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The SEB credit card pays 5000.00 to Revolut on the day of the top-up.
+
+    Before the card export is ingested, the top-up is Revolut income. The
+    ingest of the card export pairs the two sides. Then the report gives the
+    top-up in the transfer column, and the Revolut income and the card expense
+    do not include it. A rebuild gives the same pair and the same report.
+    """
+    database_path = tmp_path / "penniless.sqlite"
+    seb_credit_export = tmp_path / "top-up.xlsx"
+    seb_credit_export.write_bytes(
+        xlsx(
+            export_rows(
+                cards=[
+                    (
+                        CARD_1,
+                        CARDHOLDER_1,
+                        [data("2026-10-07", "2026-10-08", "REVOLUT**1111*", 5000)],
+                    )
+                ]
+            )
+        )
+    )
+
+    def run(*argv: str) -> str:
+        main(list(argv), database_path=database_path)
+        return capsys.readouterr().out
+
+    revolut_ingest = run("ingest", str(FIXTURE), "--account", "revolut")
+    report_before = run("report", "monthly")
+    card_ingest = run("ingest", str(seb_credit_export), "--account", "seb-credit")
+    report_after = run("report", "monthly")
+    rebuild = run("rebuild")
+    report_after_rebuild = run("report", "monthly")
+
+    assert revolut_ingest.endswith(", transfers 0\n")
+    assert report_before == (
+        "month    account   income  expense  transfer\n"
+        "2026-10  revolut  5000.00  -467.74      0.00\n"
+    )
+    assert card_ingest == (
+        "ingested: inserted 1 / updated 0 / skipped 0, total -5000.00, transfers 1\n"
+    )
+    assert report_after == (
+        "month    account     income  expense  transfer\n"
+        "2026-10  revolut       0.00  -467.74   5000.00\n"
+        "2026-10  seb-credit    0.00     0.00  -5000.00\n"
+    )
+    assert rebuild == "rebuilt 6 transactions from 2 exports, transfers 1\n"
+    assert report_after_rebuild == report_after
 
 
 def test_ingest_of_an_export_from_an_unknown_source_fails(

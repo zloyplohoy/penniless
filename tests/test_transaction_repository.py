@@ -21,7 +21,13 @@ from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+    TransferPair,
+)
 from penniless.ports import StoredCounts, TransactionRepository
 
 
@@ -525,3 +531,192 @@ def test_replace_transactions_with_a_source_that_is_not_a_stored_row_changes_not
     (kept,) = repository.list_all()
     assert kept == stored
     assert kept.source_row == stored.source_row
+
+
+# Transfer links
+
+
+def make_pair(
+    key: str,
+    started_on: date = date(2026, 10, 7),
+    payer: str = "account-a",
+    payee: str = "account-b",
+) -> TransferPair:
+    """Build a top-up of 5000.00 from the payer to the payee.
+
+    Tests give a key for the pair, and change the date and the accounts. The
+    source of both transactions is line 2 of the export with the sha256
+    "a" * 64.
+    """
+    outgoing = replace(
+        make_transaction(f"{key}-out"),
+        account=payer,
+        started_on=started_on,
+        description="REVOLUT**1111*",
+        amount=Decimal("-5000.00"),
+    )
+    incoming = replace(
+        outgoing,
+        account=payee,
+        description="Top-up by *1111",
+        amount=Decimal("5000.00"),
+        identity_key=f"{key}-in",
+    )
+    return TransferPair(outgoing=outgoing, incoming=incoming)
+
+
+def store_pairs(repository: TransactionRepository, *pairs: TransferPair) -> None:
+    """Store the transactions of the pairs, but no links."""
+    repository.add_export(
+        make_export(),
+        ROWS,
+        tuple(t for pair in pairs for t in (pair.outgoing, pair.incoming)),
+    )
+
+
+def test_a_new_repository_has_no_transfers(repository: TransactionRepository) -> None:
+    """Without links, the repository gives no pairs."""
+    store_pairs(repository, make_pair("top-up"))
+
+    assert repository.list_transfers() == ()
+
+
+def test_lists_the_stored_transfers(repository: TransactionRepository) -> None:
+    """The repository gives back each pair that it stored."""
+    pair = make_pair("top-up")
+    store_pairs(repository, pair)
+
+    repository.replace_transfers((pair,))
+
+    assert repository.list_transfers() == (pair,)
+
+
+def test_replace_transfers_removes_the_old_links(
+    repository: TransactionRepository,
+) -> None:
+    """After a replace, only the new pairs are stored."""
+    old = make_pair("old")
+    new = make_pair("new")
+    store_pairs(repository, old, new)
+    repository.replace_transfers((old,))
+
+    repository.replace_transfers((new,))
+
+    assert repository.list_transfers() == (new,)
+
+
+def test_replace_transfers_with_no_pairs_removes_all_links(
+    repository: TransactionRepository,
+) -> None:
+    """An empty replace removes the links and keeps the transactions."""
+    pair = make_pair("top-up")
+    store_pairs(repository, pair)
+    repository.replace_transfers((pair,))
+
+    repository.replace_transfers(())
+
+    assert repository.list_transfers() == ()
+    assert repository.list_all() == (pair.outgoing, pair.incoming)
+
+
+def test_lists_the_transfers_by_date_then_by_the_outgoing_transaction(
+    repository: TransactionRepository,
+) -> None:
+    """The order is the date, then the account and key of the outgoing side.
+
+    The order of the replace does not change the order of the list.
+    """
+    later = make_pair("a", started_on=date(2026, 10, 8))
+    from_b = make_pair("b", payer="account-b", payee="account-c")
+    from_a = make_pair("c")
+    store_pairs(repository, later, from_b, from_a)
+
+    repository.replace_transfers((later, from_b, from_a))
+
+    assert repository.list_transfers() == (from_a, from_b, later)
+
+
+def test_lists_each_transfer_with_the_stored_values(
+    repository: TransactionRepository,
+) -> None:
+    """An update of a linked transaction keeps the link.
+
+    The pair has the new values and the new source row of the transaction.
+    """
+    pair = make_pair("top-up")
+    store_pairs(repository, pair)
+    repository.replace_transfers((pair,))
+    renamed = replace(
+        pair.incoming, description="Top-up by *1111 SEB", source_row=source("b" * 64, 3)
+    )
+
+    repository.add_export(make_export("b" * 64), ROWS, (renamed,))
+
+    (stored,) = repository.list_transfers()
+    assert stored == replace(pair, incoming=renamed)
+    assert stored.incoming.source_row == source("b" * 64, 3)
+
+
+def test_replace_transactions_removes_the_transfers(
+    repository: TransactionRepository,
+) -> None:
+    """A link names a removed transaction, so the replace removes the link.
+
+    This is true also when the replace stores the same transactions again.
+    """
+    pair = make_pair("top-up")
+    store_pairs(repository, pair)
+    repository.replace_transfers((pair,))
+
+    repository.replace_transactions((pair.outgoing, pair.incoming))
+
+    assert repository.list_transfers() == ()
+    assert repository.list_all() == (pair.outgoing, pair.incoming)
+
+
+# A pair that the matching cannot make is a bug in the caller. The in-memory
+# adapter raises ValueError, and the SQLite adapter raises the IntegrityError
+# of a constraint. Neither one is a StorageError.
+BAD_PAIR_ERRORS = (ValueError, sqlite3.IntegrityError)
+
+STORED = make_pair("stored")
+"""A pair whose transactions each test stores, and whose link it stores."""
+
+
+@pytest.mark.parametrize(
+    "bad_pairs",
+    [
+        pytest.param(
+            (replace(STORED, incoming=make_pair("other").incoming),),
+            id="incoming-not-stored",
+        ),
+        pytest.param(
+            (replace(STORED, outgoing=make_pair("other").outgoing),),
+            id="outgoing-not-stored",
+        ),
+        pytest.param(
+            (replace(STORED, incoming=STORED.outgoing),),
+            id="same-transaction-on-both-sides",
+        ),
+        pytest.param(
+            (STORED, replace(STORED, incoming=make_pair("second").incoming)),
+            id="one-outgoing-in-two-pairs",
+        ),
+        pytest.param(
+            (STORED, replace(STORED, outgoing=make_pair("second").outgoing)),
+            id="one-incoming-in-two-pairs",
+        ),
+    ],
+)
+def test_replace_transfers_with_a_bad_pair_changes_nothing(
+    repository: TransactionRepository, bad_pairs: tuple[TransferPair, ...]
+) -> None:
+    """The replace raises, and the links from before stay."""
+    second = make_pair("second")
+    store_pairs(repository, STORED, second)
+    repository.replace_transfers((STORED,))
+
+    with pytest.raises(BAD_PAIR_ERRORS):
+        repository.replace_transfers(bad_pairs)
+
+    assert repository.list_transfers() == (STORED,)

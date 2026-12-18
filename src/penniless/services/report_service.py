@@ -19,7 +19,7 @@ class ReportService:
         self._queries = queries
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
-        """Return the income and the expense of each account in each month.
+        """Return the income, the expense and the transfers of each account and month.
 
         Returns:
             One item for each account and month that has a transaction,
