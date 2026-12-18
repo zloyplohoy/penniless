@@ -15,6 +15,7 @@ depends on something still Open, it is marked **(provisional)**.
 | **kind** | Income, expense or transfer. It is not stored: it comes from the transfer links and the sign of the amount. | type (Revolut `Type` is a column), class, direction |
 | **income** | A transaction that is not a transfer and has an amount of zero or more. A refund is income. | money in (for this meaning: money in also includes transfers), revenue, deposit |
 | **expense** | A transaction that is not a transfer and has an amount less than zero. | money out (for this meaning: money out also includes transfers), spending, withdrawal |
+| **transfer** | Money moved between two own accounts: a pair of transactions on different accounts, on the same started-on date, whose amounts add up to zero. A transfer is not income or expense. | internal transfer, movement, top-up (a top-up is one kind of transfer) |
 | **balance** | The money on an account after a transaction, as the bank reports it. Not part of `Transaction` today. | saldo, running total |
 | **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
 | **posted on** | The date the bank booked the transaction. It can be later than the started-on date. Not part of the core convention. | booking date (use only for the SEB debit column name), settled |
@@ -65,8 +66,6 @@ These names exist only inside export readers. They are listed so nobody mistakes
 
 ## Open terms
 
-These terms are not defined because the matching decision is not made yet:
+These terms are not defined yet:
 
-- **transfer**: money moved between two own accounts. It must not count as income or expense. The matching
-  rule is Open.
 - **category**: a label for a transaction, such as groceries or rent. Not designed yet.
