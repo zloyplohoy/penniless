@@ -200,7 +200,7 @@ def _accounts(list_service: ListService) -> int:
 
     for account in accounts:
         print(account)
-    print(f"listed {len(accounts)} accounts")
+    print(f"listed {_count(len(accounts), 'account')}")
     return 0
 
 
@@ -212,7 +212,8 @@ def _rebuild(ingest_service: IngestService) -> int:
         return 1
 
     print(
-        f"rebuilt {report.transactions} transactions from {report.exports} exports,"
+        f"rebuilt {_count(report.transactions, 'transaction')}"
+        f" from {_count(report.exports, 'export')},"
         f" transfers {report.transfers}"
     )
     return 0
@@ -230,7 +231,7 @@ def _list(list_service: ListService) -> int:
             f"{transaction.started_on}\t{transaction.account}\t"
             f"{transaction.amount}\t{transaction.description}"
         )
-    print(f"listed {len(transactions)} transactions")
+    print(f"listed {_count(len(transactions), 'transaction')}")
     return 0
 
 
@@ -401,7 +402,16 @@ def _import_merchants(path: Path, merchant_service: MerchantService) -> int:
 
 def _merchant_list_size(merchants: tuple[Merchant, ...]) -> str:
     aliases = sum(len(merchant.aliases) for merchant in merchants)
-    return f"{len(merchants)} merchants with {aliases} aliases"
+    return (
+        f"{_count(len(merchants), 'merchant')}"
+        f" with {_count(aliases, 'alias', 'aliases')}"
+    )
+
+
+def _count(number: int, noun: str, plural: str | None = None) -> str:
+    if number == 1:
+        return f"{number} {noun}"
+    return f"{number} {plural or noun + 's'}"
 
 
 def _report_monthly(report_service: ReportService) -> int:

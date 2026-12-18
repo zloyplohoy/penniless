@@ -248,17 +248,32 @@ def test_export_replaces_the_file_and_import_reads_it_back(
     succeed(["alias", "Grocer", "grocer northside"], connection, capsys)
 
     assert succeed(["export-merchants", str(backup)], connection, capsys) == (
-        f"exported 1 merchants with 2 aliases to {backup}\n"
+        f"exported 1 merchant with 2 aliases to {backup}\n"
     )
     assert backup.read_text().startswith("{\n")
     succeed(["delete-merchant", "Grocer"], connection, capsys)
     succeed(["add-merchant", "Shop"], connection, capsys)
 
     assert succeed(["import-merchants", str(backup)], connection, capsys) == (
-        f"imported {backup}: now 1 merchants with 2 aliases\n"
+        f"imported {backup}: now 1 merchant with 2 aliases\n"
     )
     assert succeed(["merchants"], connection, capsys) == (
         "merchant  aliases  transactions\nGrocer          2             0\n"
+    )
+
+
+def test_a_count_of_one_takes_the_singular_noun(
+    connection: sqlite3.Connection,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One merchant with one alias reads "1 merchant with 1 alias"."""
+    backup = tmp_path / "merchants.json"
+    succeed(["add-merchant", "Grocer"], connection, capsys)
+    succeed(["alias", "Grocer", "grocer"], connection, capsys)
+
+    assert succeed(["export-merchants", str(backup)], connection, capsys) == (
+        f"exported 1 merchant with 1 alias to {backup}\n"
     )
 
 
