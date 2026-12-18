@@ -41,6 +41,8 @@ XLSX_START = (
 
 def row(
     *,
+    type_: str = "Card Payment",
+    product: str = "Current",
     started: str = "2026-10-01 18:48:18",
     completed: str = "2026-10-02 13:50:16",
     description: str = "Pizza Place",
@@ -60,7 +62,7 @@ def row(
         balance = "4685.33" if is_completed else ""
     completed_date = completed if is_completed else ""
     return (
-        f"Card Payment,Current,{started},{completed_date},{description},"
+        f"{type_},{product},{started},{completed_date},{description},"
         f"{amount},{fee},{currency},{state},{balance}"
     )
 
@@ -637,3 +639,111 @@ def test_recognizes_a_header_that_rows_accepts(
 def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
     """Content without the Revolut header gives False and no error."""
     assert reader.recognizes(io.BytesIO(content)) is False
+
+
+# Pockets
+
+
+def pocket_move(product: str, amount: str, balance: str) -> str:
+    """Make one side of a move of 10.00 from Current to the Savings pocket."""
+    return row(
+        type_="Transfer",
+        product=product,
+        started="2026-10-01 14:18:13",
+        description="To pocket SEK Savings from SEK",
+        amount=amount,
+        balance=balance,
+    )
+
+
+def test_a_move_to_a_pocket_is_not_a_transaction(reader: ExportReader) -> None:
+    """The money stays in the account, so both sides of the move are skipped.
+
+    Each product has its own balance chain. The Savings rows come after the
+    Current rows, as in real exports.
+    """
+    rows = reader.rows(
+        export_of(
+            row(amount="-38.00", balance="1000.00"),
+            pocket_move("Current", "-10.00", "990.00"),
+            row(amount="-40.00", balance="950.00"),
+            pocket_move("Savings", "10.00", "10.00"),
+        )
+    )
+
+    transactions = reader.transactions(rows, EXPORT)
+
+    assert [t.amount for t in transactions] == [Decimal("-38.00"), Decimal("-40.00")]
+
+
+def test_a_pocket_row_that_is_not_a_move_is_a_transaction(
+    reader: ExportReader,
+) -> None:
+    """Interest on a pocket is money that the account gets."""
+    rows = reader.rows(
+        export_of(
+            row(
+                type_="Interest",
+                product="Savings",
+                description="Interest earned",
+                amount="0.12",
+                balance="10.12",
+            )
+        )
+    )
+
+    (transaction,) = reader.transactions(rows, EXPORT)
+
+    assert transaction.amount == Decimal("0.12")
+    assert transaction.account == ACCOUNT
+
+
+def test_a_transfer_without_an_opposite_row_on_a_pocket_is_a_transaction(
+    reader: ExportReader,
+) -> None:
+    """A transfer to a different person has no other side in the export.
+
+    The opposite row at the same second on the same product is not a move.
+    """
+    rows = reader.rows(
+        export_of(
+            pocket_move("Current", "-10.00", "990.00"),
+            pocket_move("Current", "10.00", "1000.00"),
+        )
+    )
+
+    transactions = reader.transactions(rows, EXPORT)
+
+    assert [t.amount for t in transactions] == [Decimal("-10.00"), Decimal("10.00")]
+
+
+def test_equal_moves_pair_one_to_one(reader: ExportReader) -> None:
+    """Two equal moves at one second and a third Current side: one row stays."""
+    rows = reader.rows(
+        export_of(
+            pocket_move("Current", "-10.00", "990.00"),
+            pocket_move("Current", "-10.00", "980.00"),
+            pocket_move("Current", "-10.00", "970.00"),
+            pocket_move("Savings", "10.00", "10.00"),
+            pocket_move("Savings", "10.00", "20.00"),
+        )
+    )
+
+    (transaction,) = reader.transactions(rows, EXPORT)
+
+    assert transaction.source_row == SourceRow(sha256=EXPORT.sha256, line=4)
+
+
+def test_rejects_a_broken_balance_chain_of_a_pocket(reader: ExportReader) -> None:
+    """The balance of a pocket row must follow the pocket row before it."""
+    rows = reader.rows(
+        export_of(
+            pocket_move("Savings", "10.00", "10.00"),
+            pocket_move("Savings", "10.00", "25.00"),
+        )
+    )
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        reader.transactions(rows, EXPORT)
+
+    assert_line_error(excinfo.value, 3, "Balance", "Savings")

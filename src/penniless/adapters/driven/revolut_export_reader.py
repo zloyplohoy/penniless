@@ -1,8 +1,9 @@
 """An export reader for the Revolut CSV."""
 
 import csv
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -30,6 +31,7 @@ _REQUIRED_COLUMNS = (
 _IDENTITY_SEPARATOR = "|"
 _TZINFO = ZoneInfo("Europe/Stockholm")
 _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+_TRANSFER_TYPE = "Transfer"
 
 
 class RevolutExportReader:
@@ -40,7 +42,15 @@ class RevolutExportReader:
     pending rows, because they moved no money or can still change. The core
     accepts only SEK, so a row in a different currency stops the conversion.
     The balance of each completed row must agree with the balance of the
-    completed row before it.
+    completed row before it on the same product.
+
+    The Product column tells the part of the account: Current, or a pocket
+    such as Savings. Each product has its own balance. A pocket is part of
+    the account, so a move between two products is not a transaction. The
+    export shows the move as two Transfer rows at the same second with
+    opposite amounts, one on each product. The reader skips both rows. A
+    different row of a pocket, for example interest, is a transaction of
+    the account.
 
     The identity key of a transaction is made from the values of Started
     Date, Type, Amount and Fee, then the occurrence number of the row among
@@ -185,11 +195,52 @@ def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
     return ExportRow(line=line, cells=dict(zip(header, cells, strict=True)))
 
 
+@dataclass(frozen=True, slots=True)
+class _CompletedRow:
+    line: int
+    product: str
+    type: str
+    started_at: datetime
+    amount_cell: Decimal
+    fee: Decimal
+    description: str
+
+    @property
+    def amount(self) -> Decimal:
+        return self.amount_cell - self.fee
+
+
 def _transactions(
     rows: tuple[ExportRow, ...], export: IngestedExport
 ) -> Iterator[Transaction]:
-    previous_balance: Decimal | None = None
+    completed = tuple(_completed_rows(rows))
+    moves = _pocket_moves(completed)
     occurrences: Counter[tuple[str, ...]] = Counter()
+    for row in completed:
+        if row.line in moves:
+            continue
+        identity = (
+            row.started_at.strftime(_STARTED_DATE_FORMAT),
+            row.type,
+            _identity_number(row.amount_cell),
+            _identity_number(row.fee),
+        )
+        occurrences[identity] += 1
+        yield Transaction(
+            account=export.account,
+            started_on=row.started_at.date(),
+            description=row.description,
+            amount=row.amount,
+            identity_key=_IDENTITY_SEPARATOR.join(
+                (*identity, str(occurrences[identity]))
+            ),
+            source_row=SourceRow(sha256=export.sha256, line=row.line),
+        )
+
+
+def _completed_rows(rows: tuple[ExportRow, ...]) -> Iterator[_CompletedRow]:
+    # Each product, such as Current or a Savings pocket, has its own balance.
+    previous_balances: dict[str, Decimal] = {}
     for export_row in rows:
         row = _Row(export_row)
 
@@ -199,37 +250,47 @@ def _transactions(
         if currency != "SEK":
             raise row.error(f"Currency must be SEK, got {currency!r}")
 
-        started_at = row.started_at()
-        amount_cell = row.decimal("Amount")
-        fee = row.decimal("Fee")
-        amount = amount_cell - fee
+        completed = _CompletedRow(
+            line=row.line,
+            product=row.cell("Product"),
+            type=row.cell("Type"),
+            started_at=row.started_at(),
+            amount_cell=row.decimal("Amount"),
+            fee=row.decimal("Fee"),
+            description=row.non_empty_cell("Description"),
+        )
         balance = row.decimal("Balance")
+        previous_balance = previous_balances.get(completed.product)
         if previous_balance is not None:
-            expected_balance = previous_balance + amount
+            expected_balance = previous_balance + completed.amount
             if balance != expected_balance:
                 raise row.error(
-                    f"Balance must be {expected_balance} (previous balance "
-                    f"plus Amount minus Fee), got {row.cell('Balance')!r}"
+                    f"Balance must be {expected_balance} (previous balance of the"
+                    f" product {completed.product!r} plus Amount minus Fee), got"
+                    f" {row.cell('Balance')!r}"
                 )
-        previous_balance = balance
+        previous_balances[completed.product] = balance
+        yield completed
 
-        identity = (
-            started_at.strftime(_STARTED_DATE_FORMAT),
-            row.cell("Type"),
-            _identity_number(amount_cell),
-            _identity_number(fee),
-        )
-        occurrences[identity] += 1
-        yield Transaction(
-            account=export.account,
-            started_on=started_at.date(),
-            description=row.non_empty_cell("Description"),
-            amount=amount,
-            identity_key=_IDENTITY_SEPARATOR.join(
-                (*identity, str(occurrences[identity]))
-            ),
-            source_row=SourceRow(sha256=export.sha256, line=export_row.line),
-        )
+
+def _pocket_moves(completed: tuple[_CompletedRow, ...]) -> frozenset[int]:
+    # A move between two products of one account shows as two Transfer rows:
+    # one on each product, at the same second, with opposite amounts. The
+    # money stays in the account, so neither row is a transaction. The rows
+    # are paired one to one, in file order.
+    unpaired: dict[tuple[datetime, Decimal], list[_CompletedRow]] = defaultdict(list)
+    moves: set[int] = set()
+    for row in completed:
+        if row.type != _TRANSFER_TYPE:
+            continue
+        candidates = unpaired[(row.started_at, -row.amount)]
+        partner = next((c for c in candidates if c.product != row.product), None)
+        if partner is None:
+            unpaired[(row.started_at, row.amount)].append(row)
+            continue
+        candidates.remove(partner)
+        moves.update((partner.line, row.line))
+    return frozenset(moves)
 
 
 def _identity_number(number: Decimal) -> str:
