@@ -158,6 +158,7 @@ def test_ingested_export_rejects_wrong_kinds(field: str, value: object) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
+        pytest.param("sha256", "", id="empty-sha256"),
         pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
         pytest.param("sha256", SHA256_OF_ABC + "0", id="sha256-too-long"),
         pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),

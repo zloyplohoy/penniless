@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from conftest import STORAGE_FAILURE, run_cli
+from cli_runner import STORAGE_FAILURE, run_cli
 
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 

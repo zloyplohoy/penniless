@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from conftest import NOW, STORAGE_FAILURE, run_cli
+from cli_runner import NOW, STORAGE_FAILURE, run_cli
 
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
