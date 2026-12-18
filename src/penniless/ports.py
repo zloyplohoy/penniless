@@ -222,7 +222,7 @@ class TransactionRepository(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class MonthlyTotals:
-    """The income and the expense of one account in one month.
+    """The income, the expense and the transfers of one account in one month.
 
     The kind of a transaction is not stored, because a transfer is a link
     between two transactions, and that link can change. The storage
@@ -236,12 +236,16 @@ class MonthlyTotals:
             more.
         expense: The sum of the amounts of the expense transactions. It is 0
             or less.
+        transfer: The sum of the amounts of the transfer transactions. A
+            transfer out of the account makes it smaller, and a transfer in to
+            the account makes it larger.
     """
 
     account: str
     month: date
     income: Decimal
     expense: Decimal
+    transfer: Decimal
 
 
 class ReportQueries(Protocol):
@@ -252,7 +256,7 @@ class ReportQueries(Protocol):
     """
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
-        """Return the income and the expense of each account in each month.
+        """Return the income, the expense and the transfers of each account and month.
 
         Returns:
             One item for each account and month that has a transaction,

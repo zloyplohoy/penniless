@@ -218,7 +218,9 @@ def test_a_database_from_before_identity_keys_loses_its_transactions(
         assert counts == StoredCounts(inserted=1, updated=0, skipped=1)
         assert repository.list_all() == (TRANSIT,)
         assert SQLiteReportQueries(connection).monthly_totals() == (
-            MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
+            MonthlyTotals(
+                "account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount, Decimal(0)
+            ),
         )
 
 
@@ -267,7 +269,9 @@ def test_a_database_from_before_sources_loses_its_transactions(
         (stored,) = repository.list_all()
         assert stored.source_row == SOURCE
         assert SQLiteReportQueries(connection).monthly_totals() == (
-            MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
+            MonthlyTotals(
+                "account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount, Decimal(0)
+            ),
         )
 
 

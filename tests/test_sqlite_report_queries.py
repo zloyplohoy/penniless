@@ -108,11 +108,19 @@ def test_monthly_totals_sums_income_and_expense_per_account_and_month(
     )
 
     assert SQLiteReportQueries(connection).monthly_totals() == (
-        MonthlyTotals("revolut", date(2026, 9, 1), Decimal("0.00"), Decimal("-38.00")),
         MonthlyTotals(
-            "revolut", date(2026, 10, 1), Decimal("25000.01"), Decimal("-80.50")
+            "revolut", date(2026, 9, 1), Decimal("0.00"), Decimal("-38.00"), Decimal(0)
         ),
-        MonthlyTotals("seb", date(2026, 10, 1), Decimal("0.00"), Decimal("-9000.00")),
+        MonthlyTotals(
+            "revolut",
+            date(2026, 10, 1),
+            Decimal("25000.01"),
+            Decimal("-80.50"),
+            Decimal(0),
+        ),
+        MonthlyTotals(
+            "seb", date(2026, 10, 1), Decimal("0.00"), Decimal("-9000.00"), Decimal(0)
+        ),
     )
 
 
@@ -133,7 +141,11 @@ def test_a_refund_on_a_card_account_is_income(
 
     assert SQLiteReportQueries(connection).monthly_totals() == (
         MonthlyTotals(
-            "seb-credit", date(2026, 10, 1), Decimal("800.00"), Decimal("-800.00")
+            "seb-credit",
+            date(2026, 10, 1),
+            Decimal("800.00"),
+            Decimal("-800.00"),
+            Decimal(0),
         ),
     )
 
@@ -193,10 +205,13 @@ def test_the_kind_view_gives_transfer_for_both_sides_of_a_link(
     ]
 
 
-def test_monthly_totals_leave_a_transfer_out_of_income_and_expense(
+def test_monthly_totals_give_a_transfer_apart_from_income_and_expense(
     connection: sqlite3.Connection,
 ) -> None:
-    """The top-up is not income on Revolut and not expense on the card account."""
+    """The top-up is not income on Revolut and not expense on the card account.
+
+    The transfer total of each account has the amount of its side.
+    """
     outgoing, incoming, *_ = store(
         connection,
         (
@@ -209,9 +224,19 @@ def test_monthly_totals_leave_a_transfer_out_of_income_and_expense(
     link(connection, outgoing, incoming)
 
     assert SQLiteReportQueries(connection).monthly_totals() == (
-        MonthlyTotals("revolut", date(2026, 10, 1), Decimal("0.00"), Decimal("-38.00")),
         MonthlyTotals(
-            "seb-credit", date(2026, 10, 1), Decimal("0.00"), Decimal("-67.23")
+            "revolut",
+            date(2026, 10, 1),
+            income=Decimal("0.00"),
+            expense=Decimal("-38.00"),
+            transfer=Decimal("5000.00"),
+        ),
+        MonthlyTotals(
+            "seb-credit",
+            date(2026, 10, 1),
+            income=Decimal("0.00"),
+            expense=Decimal("-67.23"),
+            transfer=Decimal("-5000.00"),
         ),
     )
 
@@ -263,7 +288,11 @@ def test_a_database_from_before_the_kinds_keeps_its_transactions(
         ] == ["Salary", "Rent"]
         assert SQLiteReportQueries(connection).monthly_totals() == (
             MonthlyTotals(
-                "seb", date(2026, 10, 1), Decimal("25000.00"), Decimal("-9000.00")
+                "seb",
+                date(2026, 10, 1),
+                Decimal("25000.00"),
+                Decimal("-9000.00"),
+                Decimal(0),
             ),
         )
 

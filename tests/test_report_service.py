@@ -33,8 +33,16 @@ class StubReportQueries:
 def test_monthly_totals_gives_the_items_of_the_port_unchanged() -> None:
     """The service gives the items of the port, in the same order."""
     items = (
-        MonthlyTotals("account-a", date(2026, 9, 1), Decimal("10.00"), Decimal(0)),
-        MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), Decimal("-5.00")),
+        MonthlyTotals(
+            "account-a", date(2026, 9, 1), Decimal("10.00"), Decimal(0), Decimal(0)
+        ),
+        MonthlyTotals(
+            "account-a",
+            date(2026, 10, 1),
+            Decimal(0),
+            Decimal("-5.00"),
+            Decimal("5.00"),
+        ),
     )
 
     assert ReportService(StubReportQueries(items)).monthly_totals() == items

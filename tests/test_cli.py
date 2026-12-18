@@ -554,9 +554,19 @@ def test_report_monthly_prints_an_aligned_table(
     report_queries = StubReportQueries(
         (
             MonthlyTotals(
-                "revolut-main", date(2026, 9, 1), Decimal("25000.00"), Decimal("-38.00")
+                "revolut-main",
+                date(2026, 9, 1),
+                Decimal("25000.00"),
+                Decimal("-38.00"),
+                Decimal("5000.00"),
             ),
-            MonthlyTotals("seb", date(2026, 10, 1), Decimal("0.00"), Decimal("-1.50")),
+            MonthlyTotals(
+                "seb",
+                date(2026, 10, 1),
+                Decimal("0.00"),
+                Decimal("-1.50"),
+                Decimal("-5000.00"),
+            ),
         )
     )
 
@@ -564,9 +574,9 @@ def test_report_monthly_prints_an_aligned_table(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "month    account         income  expense\n"
-        "2026-09  revolut-main  25000.00   -38.00\n"
-        "2026-10  seb               0.00    -1.50\n"
+        "month    account         income  expense  transfer\n"
+        "2026-09  revolut-main  25000.00   -38.00   5000.00\n"
+        "2026-10  seb               0.00    -1.50  -5000.00\n"
     )
 
 
@@ -577,7 +587,7 @@ def test_report_monthly_without_transactions_prints_only_the_header(
     exit_code = run(["report", "monthly"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "month  account  income  expense\n"
+    assert capsys.readouterr().out == "month  account  income  expense  transfer\n"
 
 
 def test_report_with_an_unknown_name_is_a_usage_error(

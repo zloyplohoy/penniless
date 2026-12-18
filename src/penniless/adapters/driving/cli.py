@@ -45,7 +45,8 @@ def _build_parser() -> argparse.ArgumentParser:
     report.add_argument(
         "report",
         choices=["monthly"],
-        help="monthly: the income and the expense of each account in each month.",
+        help="monthly: the income, the expense and the transfers of each account"
+        " in each month.",
     )
     return parser
 
@@ -151,10 +152,22 @@ def _report_monthly(report_service: ReportService) -> int:
         return 1
 
     rows = [
-        (f"{item.month:%Y-%m}", item.account, str(item.income), str(item.expense))
+        (
+            f"{item.month:%Y-%m}",
+            item.account,
+            str(item.income),
+            str(item.expense),
+            str(item.transfer),
+        )
         for item in monthly_totals
     ]
-    print(_table(("month", "account", "income", "expense"), rows, left_columns=2))
+    print(
+        _table(
+            ("month", "account", "income", "expense", "transfer"),
+            rows,
+            left_columns=2,
+        )
+    )
     return 0
 
 

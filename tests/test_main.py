@@ -145,7 +145,7 @@ def test_report_monthly_reads_the_stored_transactions(
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert lines[0].split() == ["month", "account", "income", "expense"]
+    assert lines[0].split() == ["month", "account", "income", "expense", "transfer"]
     assert len(lines) > 1
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
 
@@ -187,7 +187,7 @@ def test_report_monthly_shows_the_account_of_each_source(
     lines = [line.split() for line in report.splitlines()[1:]]
     assert {line[1] for line in lines} == {"revolut", "seb-debit", "seb-credit"}
     assert [line for line in lines if line[1] == "seb-credit"] == [
-        ["2026-10", "seb-credit", "12024.80", "-6567.64"]
+        ["2026-10", "seb-credit", "12024.80", "-6567.64", "0.00"]
     ]
     assert capsys.readouterr().out == report
 
