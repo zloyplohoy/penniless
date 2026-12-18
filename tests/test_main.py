@@ -120,7 +120,7 @@ def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
 
     assert exit_code == 0
     rebuild_output, *listed_after_rebuild = capsys.readouterr().out.splitlines(True)
-    assert rebuild_output == "rebuilt 5 transactions from 1 exports, transfers 0\n"
+    assert rebuild_output == "rebuilt 5 transactions from 1 export, transfers 0\n"
     assert "".join(listed_after_rebuild) == listed_after_ingest
 
 
@@ -416,7 +416,7 @@ def test_an_account_stays_registered_between_runs(
     main(["accounts"], database_path=database_path)
 
     assert (misspelled, ingested) == (1, 0)
-    assert capsys.readouterr().out == "revolut-main\nlisted 1 accounts\n"
+    assert capsys.readouterr().out == "revolut-main\nlisted 1 account\n"
 
 
 def test_main_makes_the_database_in_the_data_folder(
