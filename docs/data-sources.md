@@ -29,7 +29,7 @@ previous balance, the payment and the new period's transactions.
 | Column | Type | Notes |
 |---|---|---|
 | Type | text | seen: `Card Payment`, `Deposit` (others exist: `Transfer`, `Exchange`, `Topup`, …— not yet seen) |
-| Product | text | seen: `Current` (savings pockets would show differently) |
+| Product | text | `Current` or `Savings` (a pocket). Each product has its own `Balance` chain. A pocket move shows as two `Transfer` rows at the same second with opposite amounts, one on each product. The money stays in the account, so the reader skips both rows. Other pocket rows (for example interest) are transactions of the account. |
 | Started Date | `YYYY-MM-DD HH:MM:SS` | when the payment happened; no time zone given, but the time is Swedish local time (`Europe/Stockholm`; checked 2026-12-02), so the date part is the Swedish date |
 | Completed Date | `YYYY-MM-DD HH:MM:SS` | **empty for `REVERTED` rows** |
 | Description | text | merchant name, cleaned (`Foodora`, `Coop`); top-ups read `Top-up by *NNNN` (last 4 of the funding card) |
