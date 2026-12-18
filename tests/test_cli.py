@@ -458,10 +458,12 @@ def test_list_storage_error_prints_the_error_and_returns_1(
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two ingests of one file give one line: time, start of the hash, file name, rows.
+    """Two ingests of one file give one line in the table of exports.
 
-    The name is the file name without its folder. The fixture has 7 rows
-    after its header, and the second ingest does not store them again.
+    The line has the time, the start of the hash, the source, the file name
+    and the row count. The name is the file name without its folder. The
+    fixture has 7 rows after its header, and the second ingest does not store
+    them again.
     """
     sha256 = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
@@ -472,8 +474,10 @@ def test_exports_prints_each_ingested_file_once(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        name                rows\n"
-        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv     7\n"
+        "ingested at                sha256        source       name"
+        "                rows\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  Revolut CSV  revolut-export.csv"
+        "     7\n"
     )
 
 
@@ -484,7 +488,7 @@ def test_exports_without_ingests_prints_only_the_header(
     exit_code = run(["exports"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "ingested at  sha256  name  rows\n"
+    assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
 
 
 def test_exports_storage_error_prints_the_error_and_returns_1(

@@ -201,7 +201,7 @@ def test_ingest_of_an_export_from_an_unknown_source_fails(
         f"penniless: failed to load {export_path}: Unknown source: export must be"
         " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
     )
-    assert capsys.readouterr().out == "ingested at  sha256  name  rows\n"
+    assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
 
 
 def test_main_makes_the_database_in_the_data_folder(
