@@ -63,6 +63,8 @@ convention = "google"
 
 [tool.importlinter]
 root_package = "penniless"
+# Lets a contract name a module from outside the project, such as sqlite3.
+include_external_packages = true
 
 # Services and driven adapters are in the same layer and are independent:
 # a service uses a port, and a driven adapter implements it. Neither one
@@ -91,3 +93,12 @@ forbidden_modules = ["penniless.adapters.driven"]
 name = "Adapters do not import other adapters"
 type = "independence"
 modules = ["penniless.adapters.*.*"]
+
+# Only the storage adapter opens the database. Other code reaches storage
+# through a port.
+[[tool.importlinter.contracts]]
+name = "Only the storage adapter imports sqlite3"
+type = "forbidden"
+source_modules = ["penniless"]
+forbidden_modules = ["sqlite3"]
+ignore_imports = ["penniless.adapters.driven.sqlite_storage.** -> sqlite3"]

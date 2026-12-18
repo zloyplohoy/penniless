@@ -10,8 +10,7 @@ Open item is decided, remove it from Open.
 
 ### D3 — Hexagonal architecture (ports and adapters)  (2026-11-22)
 - **Why:** learning goal, and cheap swaps of parsers, storage, categorizer and UI.
-- **Means:** core (domain + services) depends only on interfaces (`typing.Protocol`); core never imports
-  adapters or UI; a single composition root is the only place that builds concrete adapters.
+- **Means:** core (domain + services) uses each adapter only through a port, which is a `typing.Protocol`.
 
 ### D4 — Structure grows on demand  (2026-11-22)
 - **Why:** empty packages teach nothing; a split made for a reason does.
@@ -59,7 +58,7 @@ Open item is decided, remove it from Open.
 - **Why:** a caller must not depend on the exceptions of an adapter's libraries. When an adapter is
   replaced, the errors that callers catch must stay the same.
 - **Means:** the core defines the error types that a port can raise, next to the port. An adapter
-  converts each expected failure into one of these types with `raise ... from err`. Driving adapters
+  converts each expected failure into one of these types. Driving adapters
   catch only these types. Other exceptions are bugs and are not caught.
 
 ### D11 — One money convention in the core  (2026-12-06)
@@ -75,15 +74,12 @@ Open item is decided, remove it from Open.
 - **Why:** the database holds real data that must survive when the schema changes. `CREATE TABLE IF NOT
   EXISTS` cannot change a table that exists. A migration tool such as Alembic needs SQLAlchemy, which is
   too large for one embedded database.
-- **Means:** the storage adapter has its own ordered list of SQL migrations.
-  - **Additive:** a new migration goes at the end of the list. A migration that a database has applied is
-    never edited, moved or removed. A new migration corrects an old one.
-  - **No rollbacks:** a migration has no "down" step, and the app cannot go back to an earlier schema
-    version. To undo a change, write a new migration.
+- **Means:** the storage adapter has its own ordered list of SQL migrations. A migration has no "down"
+  step, and the app cannot go back to an earlier schema version. To undo a change, write a new migration.
 
 ### D13 — SQLite for storage (2026-12-10)
 - **Why:** one local file and ordinary SQL are enough. An analytical engine does not earn a dependency for this app.
-- **Means:** one local database file under `data/`, which must be gitignored (it holds real financial data), accessed only from a storage adapter.
+- **Means:** one local database file under `data/`.
 
 ### D14 — The export reader gives each transaction its identity  (2026-12-18)
 - **Why:** no source gives a transaction ID. Only the rules of a source tell which of its fields stay the
