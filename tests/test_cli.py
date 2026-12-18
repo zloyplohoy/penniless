@@ -331,7 +331,11 @@ def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
     """An InvalidExportError becomes one line on stderr and the exit code 1."""
     repository.add_export(
         IngestedExport(
-            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+            sha256="a" * 64,
+            name="export.csv",
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Revolut CSV",
         ),
         (ExportRow(line=2, cells={"Amount": "-38.00"}),),
         (),
@@ -357,7 +361,11 @@ def test_list_prints_each_stored_transaction_and_the_count(
     """The list command prints one line for each transaction, then the count."""
     repository.add_export(
         IngestedExport(
-            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+            sha256="a" * 64,
+            name="export.csv",
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Revolut CSV",
         ),
         (ExportRow(line=2, cells={}), ExportRow(line=3, cells={})),
         (

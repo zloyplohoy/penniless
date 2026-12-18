@@ -42,6 +42,7 @@ def test_monthly_totals_sums_in_and_out_per_account_and_month(
         name="export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
+        source="Revolut CSV",
     )
     values = (
         ("seb", date(2026, 10, 31), "Rent", Decimal("-9000.00")),

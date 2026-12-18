@@ -24,6 +24,7 @@ EXPORT = IngestedExport(
     name="kontoutdrag 20261101-0900.csv",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
+    source="SEB debit CSV",
 )
 HEADER = "Booking date;Value date;Voucher number;Text;Amount;Balance"
 BOM = "﻿"

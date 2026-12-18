@@ -24,6 +24,7 @@ EXPORT = IngestedExport(
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
+    source="Revolut CSV",
 )
 HEADER = (
     "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,"

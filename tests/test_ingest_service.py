@@ -180,7 +180,11 @@ def test_gives_the_bytes_then_the_rows_and_the_export_to_the_reader(
         (
             (ROW,),
             IngestedExport(
-                sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW, account=ACCOUNT
+                sha256=SHA256_OF_ABC,
+                name=NAME,
+                ingested_at=NOW,
+                account=ACCOUNT,
+                source="Stub CSV",
             ),
         )
     ]
@@ -194,7 +198,11 @@ def test_registers_the_export_with_its_hash_name_time_and_account(
 
     assert repository.list_exports() == (
         IngestedExport(
-            sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW, account=ACCOUNT
+            sha256=SHA256_OF_ABC,
+            name=NAME,
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Stub CSV",
         ),
     )
 
@@ -352,7 +360,13 @@ def test_bad_export_stores_nothing(
 
 def make_export(sha256: str, account: str) -> IngestedExport:
     """Build one ingested export with the given sha256 and account."""
-    return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
+    return IngestedExport(
+        sha256=sha256,
+        name=NAME,
+        ingested_at=NOW,
+        account=account,
+        source="Stub CSV",
+    )
 
 
 def test_rebuild_converts_the_stored_rows_of_each_export_with_that_export(

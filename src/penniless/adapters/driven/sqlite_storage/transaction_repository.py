@@ -75,8 +75,8 @@ class SQLiteTransactionRepository:
             with database_transaction(self._connection):
                 inserted = self._connection.execute(
                     """
-                    INSERT INTO exports (sha256, name, ingested_at, account)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO exports (sha256, name, ingested_at, account, source)
+                    VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (sha256) DO NOTHING
                     RETURNING id
                     """,
@@ -85,6 +85,7 @@ class SQLiteTransactionRepository:
                         export.name,
                         export.ingested_at.astimezone(UTC).isoformat(),
                         export.account,
+                        export.source,
                     ),
                 ).fetchall()
                 # No id comes back when the export is stored already. Its rows
@@ -266,7 +267,7 @@ class SQLiteTransactionRepository:
         try:
             result = self._connection.execute(
                 """
-                SELECT sha256, name, ingested_at, account
+                SELECT sha256, name, ingested_at, account, source
                 FROM exports
                 ORDER BY id
                 """
@@ -280,8 +281,9 @@ class SQLiteTransactionRepository:
                 name=name,
                 ingested_at=datetime.fromisoformat(ingested_at),
                 account=account,
+                source=source,
             )
-            for sha256, name, ingested_at, account in result
+            for sha256, name, ingested_at, account, source in result
         )
 
     def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:

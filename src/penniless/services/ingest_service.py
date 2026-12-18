@@ -111,6 +111,7 @@ class IngestService:
             name=name,
             ingested_at=self._clock(),
             account=account,
+            source=self._reader.source,
         )
         transactions = self._reader.transactions(rows, ingested_export)
         total = sum((t.amount for t in transactions), start=Decimal(0))
