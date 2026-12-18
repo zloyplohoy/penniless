@@ -38,9 +38,6 @@ FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.csv"
 
 
-# Fixtures. They are the composition root of these tests.
-
-
 def with_account[R: TransactionRepository](repository: R) -> R:
     """Register ACCOUNT in the repository, and return the repository."""
     repository.add_account(ACCOUNT)
@@ -193,9 +190,6 @@ def test_no_command_is_a_usage_error(repository: TransactionRepository) -> None:
     assert excinfo.value.code == 2
 
 
-# Errors
-
-
 def test_bad_export_prints_the_error_and_returns_1(
     repository: TransactionRepository,
     tmp_path: Path,
@@ -321,9 +315,6 @@ def test_storage_error_prints_the_error_and_returns_1(
     )
 
 
-# The rebuild command
-
-
 def test_rebuild_prints_the_counts(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -368,9 +359,6 @@ def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
         "penniless: failed to rebuild the transactions:"
         " Revolut CSV, line 2: Type is missing\n"
     )
-
-
-# The list command
 
 
 def test_list_prints_each_stored_transaction_and_the_count(
@@ -465,9 +453,6 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     )
 
 
-# The exports command
-
-
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -557,9 +542,6 @@ def test_exports_rows_storage_error_prints_the_error_and_returns_1(
     )
 
 
-# The report command
-
-
 def test_report_monthly_prints_an_aligned_table(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -639,9 +621,6 @@ def test_report_storage_error_prints_the_error_and_returns_1(
         "penniless: failed to make the monthly report: "
         "cannot read the monthly totals: database is locked\n"
     )
-
-
-# The account commands
 
 
 def test_add_account_registers_the_account_one_time(

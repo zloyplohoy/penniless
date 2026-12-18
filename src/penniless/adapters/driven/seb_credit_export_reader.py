@@ -239,8 +239,6 @@ class SebCreditExportReader:
 def _sheet_rows(
     export: BinaryIO, max_row: int | None = None
 ) -> list[tuple[int, dict[str, object]]]:
-    # All calls to openpyxl are here, so this function alone converts its
-    # errors. The function gives the values of the first sheet, as read.
     try:
         workbook = load_workbook(export, read_only=True, data_only=True)
         try:
@@ -309,7 +307,6 @@ def _cell_text(value: object, line: int, column: str) -> str:
 
 
 class _Kind(Enum):
-    # The value of each kind is its name in error messages.
     TITLE = "the title row"
     OTHER_EVENTS = "the Totalt övriga händelser row"
     PURCHASE_SUM = "the Summa köp/uttag row"
@@ -334,14 +331,15 @@ _LABELS = {
     "Totalt belopp": _Kind.TOTAL,
     "Total sum": _Kind.TOTAL,
 }
-# A label row has one label and a value in G or not. The title has the time
-# of the export in G, and a total row has the total in G.
+_G_EMPTY = frozenset({False})
+_G_FILLED = frozenset({True})
+_G_EMPTY_OR_FILLED = _G_EMPTY | _G_FILLED
 _G_ALLOWED = {
-    _Kind.TITLE: {False, True},
-    _Kind.OTHER_EVENTS: {False},
-    _Kind.PURCHASES: {False},
-    _Kind.PURCHASE_SUM: {True},
-    _Kind.TOTAL: {True},
+    _Kind.TITLE: _G_EMPTY_OR_FILLED,
+    _Kind.OTHER_EVENTS: _G_EMPTY,
+    _Kind.PURCHASES: _G_EMPTY,
+    _Kind.PURCHASE_SUM: _G_FILLED,
+    _Kind.TOTAL: _G_FILLED,
 }
 
 
@@ -379,8 +377,6 @@ class _DataRow:
 
 
 class _Walk:
-    """Go through the rows in order, and check the kind of each row."""
-
     def __init__(self, rows: tuple[ExportRow, ...]) -> None:
         self._rows = rows
         self._kinds = [_kind(row.cells) for row in rows]
@@ -400,8 +396,6 @@ class _Walk:
         row = self._rows[self._next]
         found = self._kinds[self._next]
         if found is not kind:
-            # The message names only the columns, not the values. A row can
-            # have the name of a cardholder.
             raise _Row(row).error(
                 f"row must be {kind.value}, got {found.value} with cells in"
                 f" {', '.join(row.cells)}"

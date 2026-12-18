@@ -126,9 +126,6 @@ def reader() -> ExportReader:
     return SebCreditExportReader()
 
 
-# Conversion to the core convention
-
-
 def test_reads_the_fixture_export(reader: ExportReader) -> None:
     """Each data row gives one transaction, in the order of the sheet.
 
@@ -219,9 +216,6 @@ def test_an_export_in_english_gives_the_same_transactions(
     assert read(reader, english) == read(reader, export_of(FIXTURE_ROWS))
 
 
-# Identity keys
-
-
 def test_key_has_the_section_and_all_cells_of_the_data_row(
     reader: ExportReader,
 ) -> None:
@@ -306,9 +300,6 @@ def test_the_cardholder_is_not_in_a_key_or_a_description(
     )
 
 
-# Totals: the reader checks each total against the rows
-
-
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -363,9 +354,6 @@ def test_rejects_a_total_that_is_not_a_number(
         read(reader, changed_cell(line, 6, "abc"))
 
     assert_line_error(excinfo.value, line, field, "'abc'")
-
-
-# Layout: each row must be the row that the layout has at its place
 
 
 @pytest.mark.parametrize(
@@ -475,9 +463,6 @@ def test_rejects_rows_without_the_title(reader: ExportReader) -> None:
     assert_line_error(excinfo.value, 3, "row", "the title row")
 
 
-# Data rows: the message names the line and the field
-
-
 @pytest.mark.parametrize(
     ("column", "value", "field", "rule"),
     [
@@ -538,9 +523,6 @@ def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
         read(reader, changed_cell(13, 6, "abc"))
 
     assert excinfo.value.__cause__ is not None
-
-
-# Rows: the cells of the sheet, as text
 
 
 def test_rows_are_the_sheet_rows_that_are_not_blank(reader: ExportReader) -> None:
@@ -619,9 +601,6 @@ def test_does_not_close_the_stream(reader: ExportReader) -> None:
     assert not export.closed
 
 
-# Problems with the whole export: no line
-
-
 @pytest.mark.parametrize(
     ("export", "cause"),
     [
@@ -678,9 +657,6 @@ def test_rows_rejects_a_sheet_without_the_title_in_a1(
         reader.rows(export_of(rows))
 
     assert_line_error(excinfo.value, None, "cell A1", got)
-
-
-# Recognition of the source
 
 
 def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:

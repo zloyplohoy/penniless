@@ -52,7 +52,6 @@ def make_row(line: int, description: str = "Transit") -> ExportRow:
 
 
 ROWS = (make_row(2), make_row(3, "Coffee"), make_row(4, "Rent"))
-"""Rows on lines 2 to 4. Tests that are not about rows give them to each export."""
 
 
 def make_export(sha256: str = "a" * 64) -> IngestedExport:
@@ -64,9 +63,6 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
         account="account-a",
         source="Revolut CSV",
     )
-
-
-# Adapter fixtures. The return type makes ty check that each adapter fits the port.
 
 
 @pytest.fixture
@@ -86,9 +82,6 @@ def sqlite_repository(tmp_path: Path) -> Iterator[TransactionRepository]:
 def repository(request: pytest.FixtureRequest) -> TransactionRepository:
     """Build a new, empty repository for each adapter in params."""
     return request.getfixturevalue(request.param)
-
-
-# The contract
 
 
 def test_new_repository_is_empty(repository: TransactionRepository) -> None:
@@ -184,9 +177,6 @@ def test_an_export_without_transactions_is_registered(
     assert counts == StoredCounts(inserted=0, updated=0, skipped=0)
     assert repository.list_all() == (t,)
     assert repository.list_exports() == (make_export("a" * 64), empty)
-
-
-# Identity: the same account and the same identity key
 
 
 def test_inserts_new_transactions_and_counts_them(
@@ -406,9 +396,6 @@ def test_replace_transactions_keeps_the_exports_and_their_rows(
     assert repository.list_rows(export.sha256) == (make_row(2),)
 
 
-# Source: the row that gave the stored values of a transaction
-
-
 def source(sha256: str, line: int) -> SourceRow:
     """Build a source row. Tests give the export and the line."""
     return SourceRow(sha256=sha256, line=line)
@@ -485,9 +472,6 @@ def test_replace_transactions_keeps_the_source_of_the_stored_values(
     ]
 
 
-# A source that is not a stored row is a bug in the caller. The in-memory
-# adapter raises ValueError, and the SQLite adapter raises the IntegrityError
-# of its NOT NULL constraint. Neither one is a StorageError.
 BAD_SOURCE_ERRORS = (ValueError, sqlite3.IntegrityError)
 
 
@@ -545,9 +529,6 @@ def test_replace_transactions_with_a_source_that_is_not_a_stored_row_changes_not
     (kept,) = repository.list_all()
     assert kept == stored
     assert kept.source_row == stored.source_row
-
-
-# Transfer links
 
 
 def make_pair(
@@ -688,13 +669,9 @@ def test_replace_transactions_removes_the_transfers(
     assert repository.list_all() == (pair.outgoing, pair.incoming)
 
 
-# A pair that the matching cannot make is a bug in the caller. The in-memory
-# adapter raises ValueError, and the SQLite adapter raises the IntegrityError
-# of a constraint. Neither one is a StorageError.
 BAD_PAIR_ERRORS = (ValueError, sqlite3.IntegrityError)
 
 STORED = make_pair("stored")
-"""A pair whose transactions each test stores, and whose link it stores."""
 
 
 @pytest.mark.parametrize(

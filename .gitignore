@@ -1,10 +1,6 @@
-# Real financial data
 data/
-# Throwaway experiments
 sandbox/
-# Personal study notes
 docs/study/
-# Claude Code worktrees
 .claude/worktrees/
 
 ########################################################################################################################

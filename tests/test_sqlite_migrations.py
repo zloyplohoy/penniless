@@ -4,8 +4,6 @@ import hashlib
 
 from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
 
-# The SHA-256 of each migration, oldest first. A real database can have
-# applied each of them.
 APPLIED_MIGRATION_HASHES = (
     "97d9f35200dd445b9f2742a58f8fe3f2227af73581eab36d5bae68649f4361e1",
     "7a8201aac392a5126bb29d39d9b6c7f3efa0f0badb8c57dcec7362cf2d8eb471",

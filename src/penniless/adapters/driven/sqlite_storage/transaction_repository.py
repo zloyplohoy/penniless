@@ -35,10 +35,6 @@ _STORED_TRANSACTIONS = """
         JOIN exports ON exports.id = export_rows.export_id
     )
 """
-"""A common table expression: the values of each transaction and its source row.
-
-The columns after id are in the order that _transaction reads.
-"""
 
 
 class SQLiteTransactionRepository:
@@ -97,7 +93,7 @@ class SQLiteTransactionRepository:
         """
         try:
             with database_transaction(self._connection):
-                inserted = self._connection.execute(
+                new_export_ids = self._connection.execute(
                     """
                     INSERT INTO exports (sha256, name, ingested_at, account, source)
                     VALUES (?, ?, ?, ?, ?)
@@ -112,10 +108,8 @@ class SQLiteTransactionRepository:
                         export.source,
                     ),
                 ).fetchall()
-                # No id comes back when the export is stored already. Its rows
-                # are stored with it, so they are not inserted again.
-                if inserted:
-                    ((export_id,),) = inserted
+                if new_export_ids:
+                    ((export_id,),) = new_export_ids
                     self._connection.executemany(
                         """
                         INSERT INTO export_rows (export_id, line, cells)
@@ -175,9 +169,6 @@ class SQLiteTransactionRepository:
         changes_before = self._connection.total_changes
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
-        #
-        # A source row that is not stored makes export_row_id NULL. Then the
-        # NOT NULL constraint rejects the transaction, also before a skip.
         self._connection.executemany(
             """
             INSERT INTO transactions
@@ -210,8 +201,6 @@ class SQLiteTransactionRepository:
                 for transaction in transactions
             ],
         )
-        # An insert and an update each change one row. A skip changes no row,
-        # because the WHERE of the update is false. Only an insert adds a row.
         changed = self._connection.total_changes - changes_before
         inserted = self._count_transactions() - count_before
         return StoredCounts(
@@ -274,8 +263,6 @@ class SQLiteTransactionRepository:
         try:
             with database_transaction(self._connection):
                 self._connection.execute("DELETE FROM transfers")
-                # A transaction that is not stored makes the id NULL. Then the
-                # NOT NULL constraint rejects the link.
                 self._connection.executemany(
                     """
                     INSERT INTO transfers (outgoing_id, incoming_id)

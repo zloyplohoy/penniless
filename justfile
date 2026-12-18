@@ -16,24 +16,17 @@ test:
 coverage:
     uv run coverage report
 
-# The pattern finds a "#" comment that contains one of these:
-#   noqa                          ruff and flake8, also "ruff: noqa"
-#   fmt: off/on/skip              the formatter
-#   isort: off/on/skip            import sorting
-#   type: ignore                  all type checkers
-#   ty: ignore                    ty
-#   pyright: ignore               pyright
-#   mypy: ignore-errors           mypy
-#   pylint: disable               pylint
-#   pragma: no cover/no branch    coverage
-# Spaces after the colon are optional.
+lint_suppression := 'noqa'
+format_suppression := '(fmt|isort): *(off|on|skip)'
+type_check_suppression := '(type|ty|pyright|mypy): *ignore'
+pylint_suppression := 'pylint: *disable'
+coverage_suppression := 'pragma: *no *(cover|branch)'
+suppression_comment := '#.*(' + lint_suppression + '|' + format_suppression + '|' + type_check_suppression + '|' + pylint_suppression + '|' + coverage_suppression + ')'
 
-# Fail if a Python file has a comment that turns off a check
 [private]
 no-suppressions:
-    ! git grep --untracked -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'
+    ! git grep --untracked -n -E '{{suppression_comment}}' -- '*.py'
 
-# Fail if git can track a file in data/, which holds real financial data
 [private]
 data-is-ignored:
     @git check-ignore -q data/statement.csv || (echo "data/ must be in .gitignore: it holds real financial data" && exit 1)

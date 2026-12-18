@@ -146,8 +146,8 @@ def match_transfers(transactions: Iterable[Transaction]) -> tuple[TransferPair, 
 
     pairs: list[TransferPair] = []
     for group, outgoing in outgoing_by_group.items():
-        outgoing_by_account = _by_account(outgoing)
-        incoming_by_account = _by_account(incoming_by_group[group])
+        outgoing_by_account = _by_account_in_key_order(outgoing)
+        incoming_by_account = _by_account_in_key_order(incoming_by_group[group])
         for payer, payer_outgoing in outgoing_by_account.items():
             payees = incoming_by_account.keys() - {payer}
             if len(payees) != 1:
@@ -174,8 +174,9 @@ def match_transfers(transactions: Iterable[Transaction]) -> tuple[TransferPair, 
     )
 
 
-def _by_account(transactions: list[Transaction]) -> dict[str, list[Transaction]]:
-    """Put the transactions in lists by account, each in identity key order."""
+def _by_account_in_key_order(
+    transactions: list[Transaction],
+) -> dict[str, list[Transaction]]:
     by_account: defaultdict[str, list[Transaction]] = defaultdict(list)
     for transaction in sorted(transactions, key=lambda t: t.identity_key):
         by_account[transaction.account].append(transaction)

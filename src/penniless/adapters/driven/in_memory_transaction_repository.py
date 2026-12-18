@@ -1,5 +1,7 @@
 """A transaction repository that keeps transactions in memory."""
 
+from typing import NamedTuple
+
 from penniless.domain import (
     ExportRow,
     IngestedExport,
@@ -9,8 +11,15 @@ from penniless.domain import (
 )
 from penniless.ports import StoredCounts
 
-type _Identity = tuple[str, str]
-"""The account and the identity key of a transaction."""
+
+class _Identity(NamedTuple):
+    account: str
+    identity_key: str
+
+
+class _Link(NamedTuple):
+    outgoing: _Identity
+    incoming: _Identity
 
 
 class InMemoryTransactionRepository:
@@ -23,14 +32,10 @@ class InMemoryTransactionRepository:
 
     def __init__(self) -> None:
         """Make an empty repository."""
-        # A dict keeps the order of the first insert of each key. When a key
-        # gets a new value, it keeps its position.
         self._items: dict[_Identity, Transaction] = {}
         self._exports: list[IngestedExport] = []
         self._rows: dict[str, tuple[ExportRow, ...]] = {}
-        # Each link is the identity of the outgoing and the incoming
-        # transaction.
-        self._transfers: tuple[tuple[_Identity, _Identity], ...] = ()
+        self._transfers: tuple[_Link, ...] = ()
         self._accounts: set[str] = set()
 
     def add_export(
@@ -104,7 +109,6 @@ class InMemoryTransactionRepository:
             identity = _identity(transaction)
             stored = self._items.get(identity)
             if stored == transaction:
-                # A skip keeps the stored transaction with its source row.
                 skipped += 1
                 continue
             if stored is None:
@@ -138,7 +142,7 @@ class InMemoryTransactionRepository:
                 same outgoing or the same incoming transaction.
         """
         links = tuple(
-            (_identity(pair.outgoing), _identity(pair.incoming)) for pair in pairs
+            _Link(_identity(pair.outgoing), _identity(pair.incoming)) for pair in pairs
         )
         for outgoing, incoming in links:
             for identity in (outgoing, incoming):
@@ -228,7 +232,7 @@ class InMemoryTransactionRepository:
 
 
 def _identity(transaction: Transaction) -> _Identity:
-    return (transaction.account, transaction.identity_key)
+    return _Identity(transaction.account, transaction.identity_key)
 
 
 def _check_source_rows(

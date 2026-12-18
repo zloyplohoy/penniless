@@ -133,10 +133,6 @@ class StubExportReader:
         )
 
 
-# Fixtures. They are the composition root of these tests. The IngestService
-# constructor declares the ports, so ty checks that the stub fits ExportReader.
-
-
 @pytest.fixture
 def reader() -> StubExportReader:
     """Build a stub export reader that gives no transactions."""
@@ -419,9 +415,6 @@ def test_bad_export_stores_nothing(
     assert repository.list_exports() == ()
 
 
-# The choice of the export reader
-
-
 REVOLUT = "Revolut CSV"
 SEB_DEBIT = "SEB debit CSV"
 
@@ -493,9 +486,6 @@ def test_two_readers_with_the_same_source_are_rejected(
 
     with pytest.raises(ValueError, match="Revolut CSV"):
         IngestService(readers, repository, lambda: NOW)
-
-
-# Rebuild
 
 
 def make_export(sha256: str, account: str, source: str = "Stub CSV") -> IngestedExport:
@@ -657,9 +647,6 @@ def test_rebuild_storage_error_reaches_the_caller_unchanged(
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()
-
-
-# Transfers
 
 
 def make_top_up() -> TransferPair:

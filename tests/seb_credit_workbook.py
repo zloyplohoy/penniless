@@ -81,7 +81,6 @@ def label(text: str, total: float | str = "", *, column: int = 0) -> SheetRow:
 
 
 def _belopp_sum(rows: Sequence[SheetRow]) -> float:
-    # A data row has a date in A and a number in G. A note row has text in A.
     total = 0.0
     for row in rows:
         belopp = row[6]
@@ -192,8 +191,3 @@ FIXTURE_ROWS = export_rows(
         ),
     ],
 )
-"""A Swedish export with a payment and a fee, and two card sections.
-
-The first card has a refund, a purchase in EUR with a note row, and two
-equal rows. The second card has a Belopp with a float error.
-"""

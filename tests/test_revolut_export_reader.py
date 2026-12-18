@@ -36,7 +36,6 @@ XLSX_START = (
     b"PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00b\xee\x9dh^\x01\x00\x00"
     b"\x90\x04\x00\x00\x13\x00\x08\x02[Content_Types].xml \xa2"
 )
-"""The first bytes of an XLSX file, which is a ZIP archive."""
 
 
 def row(
@@ -98,9 +97,6 @@ def read(reader: ExportReader, export: BinaryIO) -> tuple[Transaction, ...]:
 def reader() -> ExportReader:
     """Build the adapter. The return type makes ty check that it fits the port."""
     return RevolutExportReader()
-
-
-# Conversion to the core convention
 
 
 def test_reads_completed_row(reader: ExportReader) -> None:
@@ -227,9 +223,6 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("4532.26")
 
 
-# Identity keys
-
-
 def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
     """Read the export and give the identity key of each transaction."""
     return [t.identity_key for t in read(reader, export)]
@@ -320,9 +313,6 @@ def test_an_overlapping_export_gives_the_same_keys(reader: ExportReader) -> None
     assert overlapping[1] not in first
 
 
-# Rows: the text of the export, split into cells
-
-
 def test_rows_of_the_fixture_are_its_lines_after_the_header(
     reader: ExportReader,
 ) -> None:
@@ -387,9 +377,6 @@ def test_rows_rejects_a_column_two_times(reader: ExportReader) -> None:
     assert "Fee" in excinfo.value.problem
 
 
-# Rules for row states and currency
-
-
 @pytest.mark.parametrize("state", ["REVERTED", "PENDING"])
 def test_skips_rows_that_are_not_completed(reader: ExportReader, state: str) -> None:
     """A reverted row moved no money. A pending row can still change."""
@@ -417,9 +404,6 @@ def test_rejects_other_currency(reader: ExportReader) -> None:
         read(reader, export_of(row(currency="EUR")))
 
     assert_line_error(excinfo.value, 2, "Currency", "'EUR'")
-
-
-# Problems with the whole export: no line
 
 
 @pytest.mark.parametrize(
@@ -460,9 +444,6 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
 
     assert excinfo.value.line is None
     assert "UTF-8" in excinfo.value.problem
-
-
-# Problems with one row: the message names the line and the field
 
 
 @pytest.mark.parametrize(
@@ -574,9 +555,6 @@ def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
     assert excinfo.value.__cause__ is not None
 
 
-# Balance chain: balance = previous balance + Amount - Fee, for completed rows
-
-
 def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
     """The message names the row that does not agree, and both balances."""
     export = export_of(
@@ -589,9 +567,6 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 
     assert_line_error(excinfo.value, 3, "Balance", "4647.33")
     assert "4600.00" in excinfo.value.problem
-
-
-# Recognition of the source
 
 
 def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
@@ -639,9 +614,6 @@ def test_recognizes_a_header_that_rows_accepts(
 def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
     """Content without the Revolut header gives False and no error."""
     assert reader.recognizes(io.BytesIO(content)) is False
-
-
-# Pockets
 
 
 def pocket_move(product: str, amount: str, balance: str) -> str:
