@@ -10,7 +10,12 @@ from decimal import Decimal
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+)
 from penniless.services.list_service import ListService
 
 

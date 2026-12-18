@@ -1,13 +1,21 @@
 """The command line. It is a driving adapter: it calls the services of the core."""
 
 import argparse
+import io
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from penniless.ports import InvalidExportError, StorageError
+from penniless.domain import Merchant
+from penniless.ports import (
+    InvalidExportError,
+    InvalidMerchantListError,
+    StorageError,
+    UnknownMerchantError,
+)
 from penniless.services.ingest_service import IngestService, UnknownAccountError
 from penniless.services.list_service import ListService
+from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
 
 
@@ -48,6 +56,45 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print the ingested exports, their sources and their row counts"
         " as a table.",
     )
+    add_merchant = commands.add_parser("add-merchant", help="Add a merchant.")
+    add_merchant.add_argument("name", help="The name of the merchant.")
+    delete_merchant = commands.add_parser(
+        "delete-merchant", help="Delete a merchant and its aliases."
+    )
+    delete_merchant.add_argument("name", help="The name of the merchant.")
+    alias = commands.add_parser(
+        "alias",
+        help="Give the merchant key of a text to a merchant. A key of a different"
+        " merchant moves.",
+    )
+    alias.add_argument("name", help="The name of the merchant.")
+    alias.add_argument("text", help="A description or a merchant key.")
+    unalias = commands.add_parser(
+        "unalias", help="Take the merchant key of a text from its merchant."
+    )
+    unalias.add_argument("text", help="A description or a merchant key.")
+    commands.add_parser(
+        "merchants",
+        help="Print each merchant, its number of aliases and its number of"
+        " transactions as a table.",
+    )
+    commands.add_parser(
+        "merchant-keys",
+        help="Print each merchant key of the stored transactions, its merchant and"
+        " its number of transactions as a table.",
+    )
+    export_merchants = commands.add_parser(
+        "export-merchants",
+        help="Write the merchants and their aliases to a backup file.",
+    )
+    export_merchants.add_argument(
+        "file", type=Path, help="The path of the file. An existing file is replaced."
+    )
+    import_merchants = commands.add_parser(
+        "import-merchants",
+        help="Replace all merchants and aliases with those of a backup file.",
+    )
+    import_merchants.add_argument("file", type=Path, help="The path of the file.")
 
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
@@ -69,6 +116,7 @@ def run(
     ingest_service: IngestService,
     list_service: ListService,
     report_service: ReportService,
+    merchant_service: MerchantService,
 ) -> int:
     """Run one command of the command line and return its exit code.
 
@@ -81,6 +129,8 @@ def run(
         list_service: The service that the list, exports and accounts
             commands use.
         report_service: The service that the report command uses.
+        merchant_service: The service that the merchant and alias commands
+            use.
 
     Returns:
         The exit code. 0 tells that the command was successful.
@@ -102,6 +152,22 @@ def run(
         return _list(list_service)
     if args.command == "exports":
         return _exports(list_service)
+    if args.command == "add-merchant":
+        return _add_merchant(args.name, merchant_service)
+    if args.command == "delete-merchant":
+        return _delete_merchant(args.name, merchant_service)
+    if args.command == "alias":
+        return _alias(args.name, args.text, merchant_service)
+    if args.command == "unalias":
+        return _unalias(args.text, merchant_service)
+    if args.command == "merchants":
+        return _merchants(merchant_service)
+    if args.command == "merchant-keys":
+        return _merchant_keys(merchant_service)
+    if args.command == "export-merchants":
+        return _export_merchants(args.file, merchant_service)
+    if args.command == "import-merchants":
+        return _import_merchants(args.file, merchant_service)
     if args.command == "report":
         return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
@@ -190,6 +256,152 @@ def _exports(list_service: ListService) -> int:
         )
     )
     return 0
+
+
+def _add_merchant(name: str, merchant_service: MerchantService) -> int:
+    try:
+        added = merchant_service.add_merchant(name)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+    except StorageError as err:
+        _print_error(f"failed to add the merchant: {err}")
+        return 1
+
+    print(
+        f"added the merchant {name!r}"
+        if added
+        else f"the merchant {name!r} exists already"
+    )
+    return 0
+
+
+def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
+    try:
+        deleted = merchant_service.delete_merchant(name)
+    except StorageError as err:
+        _print_error(f"failed to delete the merchant: {err}")
+        return 1
+
+    if not deleted:
+        _print_error(
+            f"failed to delete the merchant: no merchant has the name {name!r}"
+        )
+        return 1
+    print(f"deleted the merchant {name!r} and its aliases")
+    return 0
+
+
+def _alias(name: str, text: str, merchant_service: MerchantService) -> int:
+    try:
+        added = merchant_service.add_alias(name, text)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+    except UnknownMerchantError as err:
+        _print_error(
+            f"failed to add the alias: {err}. To add the merchant, use:"
+            " penniless add-merchant NAME"
+        )
+        return 1
+    except StorageError as err:
+        _print_error(f"failed to add the alias: {err}")
+        return 1
+
+    moved = "" if added.moved_from is None else f", moved from {added.moved_from!r}"
+    print(f"gave the merchant key {added.merchant_key!r} to {name!r}{moved}")
+    return 0
+
+
+def _unalias(text: str, merchant_service: MerchantService) -> int:
+    try:
+        removed = merchant_service.remove_alias(text)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+    except StorageError as err:
+        _print_error(f"failed to remove the alias: {err}")
+        return 1
+
+    if not removed.removed:
+        _print_error(
+            "failed to remove the alias: no merchant has the merchant key"
+            f" {removed.merchant_key!r}"
+        )
+        return 1
+    print(f"removed the alias {removed.merchant_key!r}")
+    return 0
+
+
+def _merchants(merchant_service: MerchantService) -> int:
+    try:
+        merchants = merchant_service.list_merchants()
+    except StorageError as err:
+        _print_error(f"failed to list the merchants: {err}")
+        return 1
+
+    rows = [
+        (item.merchant, str(item.aliases), str(item.transactions)) for item in merchants
+    ]
+    print(_table(("merchant", "aliases", "transactions"), rows, left_columns=1))
+    return 0
+
+
+def _merchant_keys(merchant_service: MerchantService) -> int:
+    try:
+        merchant_keys = merchant_service.list_merchant_keys()
+    except StorageError as err:
+        _print_error(f"failed to list the merchant keys: {err}")
+        return 1
+
+    rows = [
+        (item.merchant_key, item.merchant or "", str(item.transactions))
+        for item in merchant_keys
+    ]
+    print(_table(("merchant key", "merchant", "transactions"), rows, left_columns=2))
+    return 0
+
+
+def _export_merchants(path: Path, merchant_service: MerchantService) -> int:
+    # The file is written only after the service gives the whole list, so a
+    # storage failure does not empty an earlier backup.
+    content = io.BytesIO()
+    try:
+        merchants = merchant_service.export_merchants(content)
+    except StorageError as err:
+        _print_error(f"failed to export the merchants: {err}")
+        return 1
+    try:
+        path.write_bytes(content.getvalue())
+    except OSError as err:
+        _print_error(f"cannot write {path}: {err.strerror}")
+        return 2
+
+    print(f"exported {_merchant_list_size(merchants)} to {path}")
+    return 0
+
+
+def _import_merchants(path: Path, merchant_service: MerchantService) -> int:
+    try:
+        merchant_file = path.open("rb")
+    except OSError as err:
+        _print_error(f"cannot open {path}: {err.strerror}")
+        return 2
+
+    try:
+        with merchant_file:
+            merchants = merchant_service.import_merchants(merchant_file)
+    except (InvalidMerchantListError, StorageError) as err:
+        _print_error(f"failed to import {path}: {err}")
+        return 1
+
+    print(f"imported {path}: now {_merchant_list_size(merchants)}")
+    return 0
+
+
+def _merchant_list_size(merchants: tuple[Merchant, ...]) -> str:
+    aliases = sum(len(merchant.aliases) for merchant in merchants)
+    return f"{len(merchants)} merchants with {aliases} aliases"
 
 
 def _report_monthly(report_service: ReportService) -> int:

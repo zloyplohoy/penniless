@@ -16,6 +16,7 @@ from penniless.domain import (
     SourceRow,
     Transaction,
     TransferPair,
+    merchant_key,
 )
 from penniless.ports import StoredCounts
 
@@ -43,7 +44,9 @@ class SQLiteTransactionRepository:
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
     transaction amount. export_row_id holds the id of the row in export_rows
-    that is the source row of the transaction. ingested_at holds ISO 8601 text in
+    that is the source row of the transaction. merchant_key holds the merchant
+    key of the description, written with each insert and update, so the
+    merchant views can join the aliases on it. ingested_at holds ISO 8601 text in
     UTC. cells holds a JSON object of the cells of one row, in column order.
     transfers holds the ids of the outgoing and the incoming transaction of
     each transfer link.
@@ -172,9 +175,9 @@ class SQLiteTransactionRepository:
         self._connection.executemany(
             """
             INSERT INTO transactions
-                (account, identity_key, started_on, description, amount,
-                 export_row_id)
-            VALUES (?, ?, ?, ?, ?, (
+                (account, identity_key, started_on, description, merchant_key,
+                 amount, export_row_id)
+            VALUES (?, ?, ?, ?, ?, ?, (
                 SELECT export_rows.id
                 FROM export_rows
                 JOIN exports ON exports.id = export_rows.export_id
@@ -183,6 +186,7 @@ class SQLiteTransactionRepository:
             ON CONFLICT (account, identity_key) DO UPDATE
             SET started_on    = excluded.started_on,
                 description   = excluded.description,
+                merchant_key  = excluded.merchant_key,
                 amount        = excluded.amount,
                 export_row_id = excluded.export_row_id
             WHERE (started_on, description, amount)
@@ -194,6 +198,7 @@ class SQLiteTransactionRepository:
                     transaction.identity_key,
                     transaction.started_on.isoformat(),
                     transaction.description,
+                    merchant_key(transaction.description),
                     int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
                     transaction.source_row.sha256,
                     transaction.source_row.line,

@@ -1,6 +1,7 @@
 """Core types. Transactions use one money convention."""
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -181,6 +182,142 @@ def _by_account_in_key_order(
     for transaction in sorted(transactions, key=lambda t: t.identity_key):
         by_account[transaction.account].append(transaction)
     return by_account
+
+
+_PROCESSOR_CODE = re.compile(r"[a-z]{0,3}")
+_NOT_LETTER_OR_DIGIT = re.compile(r"[^a-z0-9]+")
+
+
+def merchant_key(description: str) -> str:
+    """Make the merchant key of a description.
+
+    Sources spell the description of one merchant in different ways. The
+    merchant key is one text for these spellings, so that the transactions of
+    one merchant can be counted and categorized together. The same rule
+    applies to the descriptions of all sources. The storage makes the key
+    again each time it stores a transaction, so a rebuild applies a change of
+    this rule to all stored transactions.
+
+    The steps, in order:
+
+    1. Casefold, and remove accents and other marks from letters. Sources
+       differ in case and in Swedish letters: "Åre Café" and "ARE CAFE" get
+       the same key.
+    2. If the description contains "*", keep only one side of the first "*".
+       Payment processors put a code of 1 to 3 letters before the "*", such as
+       "NYX*" or "Q*". Then the merchant is after the "*", so the text after
+       it is kept. This also applies when nothing is before the "*". In other
+       descriptions, the text after the "*" is a trip, a city or a card
+       number, so the text before it is kept: "TAXI *TRIP" gets "taxi".
+    3. Replace each run of characters other than a to z and 0 to 9 with one
+       space, and split the text into words. Thus "shop.example" and
+       "SHOP EXAMPLE" get the same key.
+    4. While more than one word is left, remove the last word if it contains
+       a digit. Sources add store numbers and order codes at the end:
+       "BAKERY 238" and "Bakery" get the same key. A description of only one
+       word, such as a phone number, keeps that word.
+
+    A wrong merge is worse than a missed merge, because it puts the
+    transactions of two merchants under one category. Thus the rule does not
+    remove a store name or a place after the merchant: "GROCER NORTHSIDE" and
+    "Grocer" get different keys. A general rule cannot tell such a word from
+    a part of the name of the merchant.
+
+    Args:
+        description: The description of a transaction.
+
+    Returns:
+        The words of the merchant key, separated by one space. A description
+        without letters or digits gives an empty text.
+    """
+    text = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", description.casefold())
+        if not unicodedata.combining(character)
+    )
+    before, star, after = text.partition("*")
+    if star:
+        text = after if _PROCESSOR_CODE.fullmatch(before.strip()) else before
+    words = _NOT_LETTER_OR_DIGIT.sub(" ", text).split()
+    while len(words) > 1 and any(character.isdigit() for character in words[-1]):
+        words.pop()
+    return " ".join(words)
+
+
+@dataclass(frozen=True, slots=True)
+class Merchant:
+    """A shop or a counterparty that the owner adds by name.
+
+    No transaction stores its merchant. A transaction is a transaction of the
+    merchant that has its merchant key as an alias. Thus a new alias applies
+    to the transactions that are stored already.
+
+    Attributes:
+        name: The name that the owner gives the merchant. It is not blank and
+            has no white space at its start or end.
+        aliases: The merchant keys that the owner gives the merchant. Each
+            alias is a whole merchant key, so it is not empty and
+            ``merchant_key(alias)`` gives the alias again. A merchant can have
+            no aliases.
+    """
+
+    name: str
+    aliases: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Check the fields. Reject a value that is not valid.
+
+        Raises:
+            ValueError: If the name is blank or has white space at its start or
+                end, or an alias is empty or is not a merchant key.
+        """
+        if self.name.strip() == "":
+            raise ValueError(f"name must not be blank, got {self.name!r}")
+        if self.name != self.name.strip():
+            raise ValueError(
+                f"name must not start or end with white space, got {self.name!r}"
+            )
+
+        for alias in sorted(self.aliases):
+            if alias == "":
+                raise ValueError(f"alias must not be empty, got {alias!r}")
+            if merchant_key(alias) != alias:
+                raise ValueError(
+                    f"alias must be a merchant key, got {alias!r},"
+                    f" whose merchant key is {merchant_key(alias)!r}"
+                )
+
+
+def check_merchant_list(merchants: Iterable[Merchant]) -> None:
+    """Check that the merchants can be stored together as the merchant list.
+
+    A merchant key has at most one merchant, so that each transaction has at
+    most one merchant. Storage and the import of a merchant list rely on this
+    check.
+
+    Args:
+        merchants: The merchants of the list, in any order.
+
+    Raises:
+        ValueError: If two merchants have the same name, or an alias belongs to
+            two merchants. The message names the alias and both merchants.
+    """
+    names: set[str] = set()
+    owners: dict[str, str] = {}
+    for merchant in merchants:
+        if merchant.name in names:
+            raise ValueError(
+                f"name must be different for each merchant, got {merchant.name!r}"
+                " two times"
+            )
+        names.add(merchant.name)
+        for alias in sorted(merchant.aliases):
+            owner = owners.setdefault(alias, merchant.name)
+            if owner != merchant.name:
+                raise ValueError(
+                    f"alias must belong to one merchant, got {alias!r} in"
+                    f" {owner!r} and in {merchant.name!r}"
+                )
 
 
 @dataclass(frozen=True, slots=True)

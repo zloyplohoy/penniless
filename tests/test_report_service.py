@@ -6,7 +6,7 @@ The tests use a stub for the ReportQueries port.
 from datetime import date
 from decimal import Decimal
 
-from penniless.ports import MonthlyTotals
+from penniless.ports import MerchantCount, MerchantKeyCount, MonthlyTotals
 from penniless.services.report_service import ReportService
 
 
@@ -28,6 +28,22 @@ class StubReportQueries:
             The items that the test supplied.
         """
         return self._monthly_totals
+
+    def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:
+        """Return no merchant keys. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
+
+    def merchant_counts(self) -> tuple[MerchantCount, ...]:
+        """Return no merchants. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
 
 
 def test_monthly_totals_gives_the_items_of_the_port_unchanged() -> None:
