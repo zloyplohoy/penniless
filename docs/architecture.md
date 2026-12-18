@@ -106,6 +106,19 @@ Open item is decided, remove it from Open.
   less than zero. Thus a refund is income until categories net it against the purchase. One SQL view gives the
   kind of each transaction, and the gold views read the kind from that view.
 
+### D16 — A transfer pairs exactly opposite amounts on the same day  (2026-12-18)
+- **Why:** in the owner's exports, both sides of each transfer between own accounts (card bills and Revolut
+  top-ups) have the same started-on date and exactly opposite amounts. A wider date window found no more
+  pairs, and from 5 days it paired an unrelated incoming Swish with a restaurant purchase. A wrong pair hides
+  a real income or expense, so a missed pair is the safer error.
+- **Means:** two transactions are a transfer pair if they are on different accounts, have the same started-on
+  date, and their amounts add up to exactly zero. Each transaction is in at most one pair. For one date and
+  amount, the transactions that pay out from one account are paired one to one, in a fixed order, with the
+  transactions that pay in to one other account. Thus identical transfers on one day all get pairs, and a
+  rebuild gives the same pairs. Extra transactions on one side stay unmatched. If the money can come from,
+  or go to, more than one other account, no pair is made. Matching does not read descriptions and does not
+  convert currencies.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
