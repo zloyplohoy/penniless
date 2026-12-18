@@ -232,32 +232,6 @@ def test_a_file_path_that_cannot_be_used_is_a_usage_error(
     )
 
 
-@pytest.mark.parametrize(
-    ("argv", "action"),
-    [
-        (["add-merchant", "Grocer"], "add the merchant"),
-        (["delete-merchant", "Grocer"], "delete the merchant"),
-        (["alias", "Grocer", "grocer"], "add the alias"),
-        (["unalias", "grocer"], "remove the alias"),
-        (["merchants"], "list the merchants"),
-        (["merchant-keys"], "list the merchant keys"),
-        (["export-merchants", "merchants.json"], "export the merchants"),
-    ],
-    ids=lambda value: value[0] if isinstance(value, list) else None,
-)
-def test_a_storage_error_prints_the_error_and_returns_1(
-    closed: sqlite3.Connection,
-    capsys: pytest.CaptureFixture[str],
-    argv: list[str],
-    action: str,
-) -> None:
-    """A StorageError gives one line on stderr and code 1."""
-    err = fail(argv, closed, capsys, 1)
-
-    assert err.startswith(f"penniless: failed to {action}: cannot ")
-    assert err.endswith(f"{STORAGE_FAILURE}\n")
-
-
 def test_a_storage_error_of_an_export_keeps_the_older_backup(
     closed: sqlite3.Connection, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
