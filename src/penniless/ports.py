@@ -681,3 +681,54 @@ class InvalidExportError(Exception):
         self.source = source
         self.problem = problem
         self.line = line
+
+
+class MerchantListFormat(Protocol):
+    """Write the merchant list to a file, and read it back.
+
+    The owner keeps the file as a backup of the merchants and their aliases.
+    The core uses only this port. An adapter supplies one file format.
+    """
+
+    def write(self, merchants: tuple[Merchant, ...], stream: BinaryIO) -> None:
+        """Write the merchant list to the stream.
+
+        The same list gives the same bytes, also in a different order, so two
+        backups can be compared line by line.
+
+        Args:
+            merchants: The merchant list, valid for ``check_merchant_list``.
+            stream: A binary stream to write to. The caller owns the stream.
+                The method does not close it.
+        """
+        ...
+
+    def read(self, stream: BinaryIO) -> tuple[Merchant, ...]:
+        """Read a merchant list that ``write`` wrote.
+
+        Args:
+            stream: A binary stream at the start of the file. The caller owns
+                the stream. The method reads it to the end and does not close
+                it.
+
+        Returns:
+            The merchants of the file. The list passes
+            ``check_merchant_list``.
+
+        Raises:
+            InvalidMerchantListError: If the file is not a merchant list of
+                this format, for example the wrong encoding, a different
+                format or version, or a merchant that is not valid. Also if the
+                list fails ``check_merchant_list``.
+        """
+        ...
+
+
+class InvalidMerchantListError(Exception):
+    """Tell that a file is not a valid merchant list, and what is wrong.
+
+    The core defines this error, and a ``MerchantListFormat`` raises only this
+    error for a bad file. An adapter converts the errors of its libraries and
+    of the domain checks to this error with ``raise ... from err``. ``str(error)``
+    tells the problem.
+    """
