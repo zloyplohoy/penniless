@@ -1,6 +1,8 @@
 """Core types. Transactions use one money convention."""
 
 import re
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -83,6 +85,100 @@ class Transaction:
             raise TypeError(
                 f"started_on must be a date, got {type(self.started_on).__name__}"
             )
+
+
+@dataclass(frozen=True, slots=True)
+class TransferPair:
+    """Two transactions that move the same money between two own accounts.
+
+    Attributes:
+        outgoing: The transaction that takes the money out of one account.
+            Its amount is less than zero.
+        incoming: The transaction that puts the money in to a different
+            account on the same started-on date. Its amount is the outgoing
+            amount with the opposite sign.
+    """
+
+    outgoing: Transaction
+    incoming: Transaction
+
+
+def match_transfers(transactions: Iterable[Transaction]) -> tuple[TransferPair, ...]:
+    """Find the transfers between own accounts in the transactions.
+
+    Matching is a pure function of the core. It does not use storage and does
+    no input or output. Thus tests can examine the rule alone, and the same
+    transactions always give the same pairs.
+
+    An outgoing transaction and an incoming transaction are candidates for a
+    pair if they are on different accounts, have the same started-on date,
+    and their amounts add up to exactly zero. A zero amount moves no money,
+    so it is never in a pair. For one date and amount, the outgoing
+    transactions of account A are paired with the incoming transactions of
+    account B only if B is the only other account with an incoming
+    candidate, and A is the only other account with an outgoing candidate.
+    The two sides are paired one to one, each in the order of the identity
+    key, so the order of the input does not change the pairs. Extra
+    transactions on one side stay unmatched. Each transaction is in at most
+    one pair.
+
+    Args:
+        transactions: The transactions to examine, in any order.
+
+    Returns:
+        The pairs, sorted by the started-on date, then by the account and the
+        identity key of the outgoing transaction.
+    """
+    outgoing_by_group: defaultdict[tuple[date, Decimal], list[Transaction]] = (
+        defaultdict(list)
+    )
+    incoming_by_group: defaultdict[tuple[date, Decimal], list[Transaction]] = (
+        defaultdict(list)
+    )
+    for transaction in transactions:
+        if transaction.amount < 0:
+            group = (transaction.started_on, -transaction.amount)
+            outgoing_by_group[group].append(transaction)
+        elif transaction.amount > 0:
+            group = (transaction.started_on, transaction.amount)
+            incoming_by_group[group].append(transaction)
+
+    pairs: list[TransferPair] = []
+    for group, outgoing in outgoing_by_group.items():
+        outgoing_by_account = _by_account(outgoing)
+        incoming_by_account = _by_account(incoming_by_group[group])
+        for payer, payer_outgoing in outgoing_by_account.items():
+            payees = incoming_by_account.keys() - {payer}
+            if len(payees) != 1:
+                continue
+            (payee,) = payees
+            if outgoing_by_account.keys() - {payee} != {payer}:
+                continue
+            pairs.extend(
+                TransferPair(outgoing=sent, incoming=received)
+                for sent, received in zip(
+                    payer_outgoing, incoming_by_account[payee], strict=False
+                )
+            )
+
+    return tuple(
+        sorted(
+            pairs,
+            key=lambda pair: (
+                pair.outgoing.started_on,
+                pair.outgoing.account,
+                pair.outgoing.identity_key,
+            ),
+        )
+    )
+
+
+def _by_account(transactions: list[Transaction]) -> dict[str, list[Transaction]]:
+    """Put the transactions in lists by account, each in identity key order."""
+    by_account: defaultdict[str, list[Transaction]] = defaultdict(list)
+    for transaction in sorted(transactions, key=lambda t: t.identity_key):
+        by_account[transaction.account].append(transaction)
+    return by_account
 
 
 @dataclass(frozen=True, slots=True)

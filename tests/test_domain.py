@@ -1,12 +1,21 @@
 """Tests for the core types."""
 
+import random
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import permutations
 
 import pytest
 
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+    TransferPair,
+    match_transfers,
+)
 
 
 def make_transaction() -> Transaction:
@@ -271,3 +280,185 @@ def test_source_row_rejects_bad_values(field: str, value: object) -> None:
     """
     with pytest.raises(ValueError, match=field):
         replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
+
+
+# Transfer matching
+
+DAY = date(2026, 11, 3)
+
+
+def make_movement(
+    account: str, amount: str, key: str = "1", started_on: date = DAY
+) -> Transaction:
+    """Build a transaction on an account, with an amount and an identity key."""
+    return Transaction(
+        account=account,
+        started_on=started_on,
+        description="",
+        amount=Decimal(amount),
+        identity_key=key,
+        source_row=SourceRow(sha256="a" * 64, line=2),
+    )
+
+
+def test_pairs_a_card_bill_with_its_payment() -> None:
+    """Money out of one account and the same money in to a card account is a pair."""
+    payment = make_movement("seb-debit", "-4321.50")
+    bill = make_movement("seb-credit", "4321.50")
+
+    assert match_transfers([payment, bill]) == (
+        TransferPair(outgoing=payment, incoming=bill),
+    )
+
+
+def test_no_pair_one_day_apart() -> None:
+    """The two sides of a transfer must have the same started-on date."""
+    outgoing = make_movement("a", "-500.00")
+    incoming = make_movement("b", "500.00", started_on=DAY + timedelta(days=1))
+
+    assert match_transfers([outgoing, incoming]) == ()
+
+
+def test_no_pair_when_amounts_differ_by_one_ore() -> None:
+    """The amounts must add up to exactly zero."""
+    outgoing = make_movement("a", "-500.00")
+    incoming = make_movement("b", "500.01")
+
+    assert match_transfers([outgoing, incoming]) == ()
+
+
+def test_no_pair_on_the_same_account() -> None:
+    """A refund of a purchase on the same account is not a transfer."""
+    outgoing = make_movement("a", "-500.00", key="1")
+    incoming = make_movement("a", "500.00", key="2")
+
+    assert match_transfers([outgoing, incoming]) == ()
+
+
+def test_zero_amounts_never_pair() -> None:
+    """A zero amount moves no money."""
+    zero_a = make_movement("a", "0.00")
+    zero_b = make_movement("b", "0.00")
+
+    assert match_transfers([zero_a, zero_b]) == ()
+
+
+def test_two_identical_top_ups_on_one_day_give_two_pairs() -> None:
+    """Identical transfers pair one to one, in the order of the identity key."""
+    out_1 = make_movement("seb-debit", "-200.00", key="1")
+    out_2 = make_movement("seb-debit", "-200.00", key="2")
+    in_1 = make_movement("revolut", "200.00", key="1")
+    in_2 = make_movement("revolut", "200.00", key="2")
+
+    assert match_transfers([out_2, in_1, out_1, in_2]) == (
+        TransferPair(outgoing=out_1, incoming=in_1),
+        TransferPair(outgoing=out_2, incoming=in_2),
+    )
+
+
+def test_extra_outgoing_stays_unmatched() -> None:
+    """Three outgoing against two incoming give two pairs.
+
+    The outgoing transaction with the last identity key has no pair.
+    """
+    out_1 = make_movement("a", "-200.00", key="1")
+    out_2 = make_movement("a", "-200.00", key="2")
+    out_3 = make_movement("a", "-200.00", key="3")
+    in_1 = make_movement("b", "200.00", key="1")
+    in_2 = make_movement("b", "200.00", key="2")
+
+    assert match_transfers([out_3, out_2, out_1, in_2, in_1]) == (
+        TransferPair(outgoing=out_1, incoming=in_1),
+        TransferPair(outgoing=out_2, incoming=in_2),
+    )
+
+
+def test_no_pair_when_the_money_can_go_to_two_accounts() -> None:
+    """Outgoing on A with incoming on both B and C gives no pair."""
+    outgoing = make_movement("a", "-500.00")
+    incoming_b = make_movement("b", "500.00")
+    incoming_c = make_movement("c", "500.00")
+
+    assert match_transfers([outgoing, incoming_b, incoming_c]) == ()
+
+
+def test_no_pair_when_the_money_can_come_from_two_accounts() -> None:
+    """Outgoing on both A and C with incoming on B gives no pair."""
+    outgoing_a = make_movement("a", "-500.00")
+    outgoing_c = make_movement("c", "-500.00")
+    incoming = make_movement("b", "500.00")
+
+    assert match_transfers([outgoing_a, outgoing_c, incoming]) == ()
+
+
+def test_incoming_on_the_same_account_does_not_block_a_pair() -> None:
+    """Only incoming transactions on other accounts are candidates."""
+    outgoing = make_movement("a", "-500.00", key="1")
+    refund = make_movement("a", "500.00", key="2")
+    incoming = make_movement("b", "500.00")
+
+    assert match_transfers([outgoing, refund, incoming]) == (
+        TransferPair(outgoing=outgoing, incoming=incoming),
+    )
+
+
+def test_pairs_do_not_depend_on_the_input_order() -> None:
+    """Each order of the same transactions gives the same pairs."""
+    transactions = [
+        make_movement("a", "-200.00", key="1"),
+        make_movement("a", "-200.00", key="2"),
+        make_movement("b", "200.00", key="1"),
+        make_movement("b", "200.00", key="2"),
+        make_movement("b", "200.00", key="3"),
+    ]
+    expected = match_transfers(transactions)
+
+    assert len(expected) == 2
+    for order in permutations(transactions):
+        assert match_transfers(order) == expected
+
+
+def test_pairs_are_sorted_by_date_then_outgoing_account() -> None:
+    """Pairs come by started-on date, then by the account of the outgoing side."""
+    later = DAY + timedelta(days=1)
+    a_later = make_movement("a", "-100.00", started_on=later)
+    b_later = make_movement("b", "100.00", started_on=later)
+    c_first = make_movement("c", "-300.00")
+    d_first = make_movement("d", "300.00")
+    a_first = make_movement("a", "-200.00")
+    b_first = make_movement("b", "200.00")
+
+    assert match_transfers([a_later, b_later, c_first, d_first, b_first, a_first]) == (
+        TransferPair(outgoing=a_first, incoming=b_first),
+        TransferPair(outgoing=c_first, incoming=d_first),
+        TransferPair(outgoing=a_later, incoming=b_later),
+    )
+
+
+def test_each_pair_follows_the_rule_and_uses_a_transaction_once() -> None:
+    """In random inputs, each pair is valid and no transaction is in two pairs."""
+    pair_count = 0
+    for seed in range(50):
+        rng = random.Random(seed)
+        transactions = [
+            make_movement(
+                account=rng.choice("abc"),
+                amount=rng.choice(["-200.00", "-100.00", "0.00", "100.00", "200.00"]),
+                key=str(number),
+                started_on=DAY + timedelta(days=rng.randrange(2)),
+            )
+            for number in range(12)
+        ]
+
+        pairs = match_transfers(transactions)
+
+        used = [t for pair in pairs for t in (pair.outgoing, pair.incoming)]
+        assert len(used) == len(set(used))
+        for pair in pairs:
+            assert pair.outgoing.account != pair.incoming.account
+            assert pair.outgoing.started_on == pair.incoming.started_on
+            assert pair.outgoing.amount < 0
+            assert pair.outgoing.amount + pair.incoming.amount == 0
+        pair_count += len(pairs)
+
+    assert pair_count > 0
