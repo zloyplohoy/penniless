@@ -17,11 +17,21 @@ import pytest
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
+from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
+from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.merchant_repository import (
+    SQLiteMerchantRepository,
+)
+from penniless.adapters.driven.sqlite_storage.report_queries import (
+    SQLiteReportQueries,
+)
 from penniless.adapters.driving import cli
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import (
+    MerchantCount,
+    MerchantKeyCount,
     MonthlyTotals,
     ReportQueries,
     StorageError,
@@ -30,6 +40,7 @@ from penniless.ports import (
 )
 from penniless.services.ingest_service import IngestService
 from penniless.services.list_service import ListService
+from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
 
 ACCOUNT = "revolut-main"
@@ -69,21 +80,49 @@ class StubReportQueries:
         """
         return self._monthly_totals
 
+    def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:
+        """Return no merchant keys. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
+
+    def merchant_counts(self) -> tuple[MerchantCount, ...]:
+        """Return no merchants. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
+
 
 def run(
     argv: list[str],
     repository: TransactionRepository,
     report_queries: ReportQueries | None = None,
 ) -> int:
-    """Build the services on the adapters and run the command line once."""
-    return cli.run(
-        argv,
-        ingest_service=IngestService(
-            (RevolutExportReader(), SebDebitExportReader()), repository, lambda: NOW
-        ),
-        list_service=ListService(repository),
-        report_service=ReportService(report_queries or StubReportQueries()),
-    )
+    """Build the services on the adapters and run the command line once.
+
+    The merchant commands have their own tests, so the merchant service gets
+    a new database in memory.
+    """
+    with open_database(Path(":memory:")) as connection:
+        return cli.run(
+            argv,
+            ingest_service=IngestService(
+                (RevolutExportReader(), SebDebitExportReader()),
+                repository,
+                lambda: NOW,
+            ),
+            list_service=ListService(repository),
+            report_service=ReportService(report_queries or StubReportQueries()),
+            merchant_service=MerchantService(
+                SQLiteMerchantRepository(connection),
+                SQLiteReportQueries(connection),
+                JsonMerchantList(),
+            ),
+        )
 
 
 def test_ingest_prints_count_and_total(
@@ -453,68 +492,6 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     )
 
 
-def test_merchants_prints_each_merchant_key_and_its_count(
-    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Spellings of one merchant give one line. Keys align left, counts right."""
-    descriptions = ("Transit 12", "TRANSIT", "Salary", "transit")
-    repository.add_export(
-        IngestedExport(
-            sha256="a" * 64,
-            name="export.csv",
-            ingested_at=NOW,
-            account=ACCOUNT,
-            source="Revolut CSV",
-        ),
-        tuple(ExportRow(line=line, cells={}) for line in range(2, 6)),
-        tuple(
-            Transaction(
-                account=ACCOUNT,
-                started_on=date(2026, 10, 1),
-                description=description,
-                amount=Decimal("-38.00"),
-                identity_key=f"key-{line}",
-                source_row=SourceRow(sha256="a" * 64, line=line),
-            )
-            for line, description in enumerate(descriptions, start=2)
-        ),
-    )
-
-    exit_code = run(["merchants"], repository)
-
-    assert exit_code == 0
-    assert capsys.readouterr().out == (
-        "merchant key  transactions\n"
-        "transit                  3\n"
-        "salary                   1\n"
-    )
-
-
-def test_merchants_without_transactions_prints_only_the_header(
-    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With nothing stored, the table has only its header line."""
-    exit_code = run(["merchants"], repository)
-
-    assert exit_code == 0
-    assert capsys.readouterr().out == "merchant key  transactions\n"
-
-
-def test_merchants_storage_error_prints_the_error_and_returns_1(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A StorageError from the merchants command gives one line on stderr, code 1."""
-    exit_code = run(["merchants"], UnreadableRepository())
-
-    captured = capsys.readouterr()
-    assert exit_code == 1
-    assert captured.out == ""
-    assert captured.err == (
-        "penniless: failed to list the merchants: "
-        "cannot read the transactions: database is locked\n"
-    )
-
-
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -658,8 +635,8 @@ def test_report_with_an_unknown_name_is_a_usage_error(
     assert "monthly" in capsys.readouterr().err
 
 
-class UnreadableReportQueries:
-    """Raise a StorageError, as a locked database can cause."""
+class UnreadableReportQueries(StubReportQueries):
+    """Raise a StorageError from the monthly totals, as a locked database can cause."""
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
         """Raise a StorageError.

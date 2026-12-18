@@ -8,10 +8,14 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
 from penniless.adapters.driven.sqlite_storage.database import open_database
+from penniless.adapters.driven.sqlite_storage.merchant_repository import (
+    SQLiteMerchantRepository,
+)
 from penniless.adapters.driven.sqlite_storage.report_queries import (
     SQLiteReportQueries,
 )
@@ -21,6 +25,7 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
 from penniless.adapters.driving import cli
 from penniless.services.ingest_service import IngestService
 from penniless.services.list_service import ListService
+from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
 
 DATABASE_PATH = Path("data") / "penniless.sqlite"
@@ -60,11 +65,16 @@ def main(
         )
         ingest_service = IngestService(export_readers, transaction_repository, _now)
         list_service = ListService(transaction_repository)
-        report_service = ReportService(SQLiteReportQueries(connection))
+        report_queries = SQLiteReportQueries(connection)
+        report_service = ReportService(report_queries)
+        merchant_service = MerchantService(
+            SQLiteMerchantRepository(connection), report_queries, JsonMerchantList()
+        )
 
         return cli.run(
             argv,
             ingest_service=ingest_service,
             list_service=list_service,
             report_service=report_service,
+            merchant_service=merchant_service,
         )

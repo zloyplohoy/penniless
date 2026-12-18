@@ -125,9 +125,31 @@ MIGRATIONS: tuple[str, ...] = (
     UNION
     SELECT account FROM transactions;
     """,
+    """
+    CREATE TABLE merchants
+    (
+        id   INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE merchant_aliases
+    (
+        merchant_key TEXT PRIMARY KEY,
+        merchant_id  INTEGER NOT NULL REFERENCES merchants (id) ON DELETE CASCADE
+    );
+    ALTER TABLE transactions ADD COLUMN merchant_key TEXT NOT NULL DEFAULT '';
+    UPDATE transactions
+    SET merchant_key = merchant_key(description);
+    CREATE VIEW transaction_merchants AS
+    SELECT
+        t.id          AS transaction_id,
+        a.merchant_id AS merchant_id
+    FROM transactions AS t
+    LEFT JOIN merchant_aliases AS a ON a.merchant_key = t.merchant_key;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
 Put a new script after the last script. After a database has run a script,
-leave that script as it is.
+leave that script as it is. A script can call the SQL function merchant_key,
+which open_database registers on the connection.
 """

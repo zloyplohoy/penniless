@@ -116,6 +116,19 @@ Open item is decided, remove it from Open.
   or go to, more than one other account, no pair is made. Matching does not read descriptions and does not
   convert currencies.
 
+### D17 — The merchant of a transaction comes from aliases that the owner keeps  (2026-12-18)
+- **Why:** sources spell one merchant in many ways (`COOP KALLEBACK`, `Coop`). A general rule cannot merge
+  all of them without wrong merges, so the owner decides which spellings belong to which merchant. A rebuild
+  replaces every stored transaction, and a reload can change a description (Revolut rewrites them). A merchant
+  stored on a transaction would go stale each time the aliases, a description or the key rule changed, and a
+  new alias would not reach older transactions.
+- **Means:** the core makes a merchant key from each description with one rule for all sources. Export readers
+  do not clean descriptions. The owner keeps merchants and their aliases, each alias a merchant key, as owner
+  data that a rebuild does not touch. A merchant key has at most one merchant, and an alias matches the whole
+  key only. No transaction stores its merchant: one SQL view gives the merchant of each transaction from its
+  merchant key and the aliases, so a change to the aliases applies to old and new transactions alike. A key
+  without an alias has no merchant.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin

@@ -102,11 +102,13 @@ decided at the step that first needs them.
     whose statements are not available stay income.
 
 ### 6. Categorization
-27. Merchant key normalization. **Check:** variants map to one key; `merchants` lists keys with
+27. Merchant key normalization. **Check:** variants map to one key; `merchant-keys` lists keys with
     counts.
-28. Category + mapping storage behind a port (YAML vs table gets decided here). **Check:** a mapping can be
-    added from the CLI.
-29. Categorizer port + rules adapter. **Check:** unit tests pass.
+28. Merchants and their aliases, kept by the owner apart from the data that a rebuild replaces, with export
+    and import of the merchant list as a backup. **Check:** two keys aliased to one merchant show as one
+    merchant with the sum of their counts; export, delete all merchants, import gives the same list.
+29. A category for each merchant, from the CLI, behind a port; categorizer port + rules adapter.
+    **Check:** unit tests pass.
 30. Re-categorize without re-ingesting. **Check:** after a rule is added, `recategorize` changes
     the results.
 31. Gold: spend per category per month, excluding transfers. **Check:** the table prints.
@@ -119,7 +121,8 @@ FastAPI with an upload page and a table page over the same services.
 
 - Test fixtures are synthetic; real statements never get committed.
 - The UI is left out of the MVP; a CLI is the first adapter that drives the app.
-- Category and mapping storage leans toward a SQLite table, to be decided at step 28.
+- Merchants, aliases and categories are SQLite tables of owner data, backed up with export and
+  import (the owner chose merchants over plain key rules on 2026-12-18).
 
 ## Left to the builder
 

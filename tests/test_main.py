@@ -3,13 +3,15 @@
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored transactions and exports stay
 in the database file between runs, that rebuild makes them again from the
-stored rows, that the report and the merchants command read them, that main
-chooses the export reader for each export, and that main reads the arguments
-of the process when the caller gives none.
+stored rows, that the report and the merchant commands read them, that the
+merchants stay through a rebuild and a backup file, that main chooses the
+export reader for each export, and that main reads the arguments of the
+process when the caller gives none.
 """
 
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -171,10 +173,10 @@ def test_report_monthly_reads_the_stored_transactions(
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
 
 
-def test_merchants_reads_the_stored_transactions(
+def test_merchant_keys_reads_the_stored_transactions(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """After an ingest, the merchants command counts the stored transactions."""
+    """After an ingest, the merchant-keys command counts the stored transactions."""
     database_path = tmp_path / "penniless.sqlite"
     add_accounts(database_path, "revolut-main")
     main(
@@ -183,13 +185,90 @@ def test_merchants_reads_the_stored_transactions(
     )
     capsys.readouterr()
 
-    exit_code = main(["merchants"], database_path=database_path)
+    exit_code = main(["merchant-keys"], database_path=database_path)
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert lines[0].split() == ["merchant", "key", "transactions"]
+    assert lines[0].split() == ["merchant", "key", "merchant", "transactions"]
     assert lines[1].split() == ["transit", "2"]
     assert sum(int(line.split()[-1]) for line in lines[1:]) == 5
+
+
+@pytest.fixture
+def run_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> Callable[..., str]:
+    """Give a function that runs one successful command and returns its stdout.
+
+    The database has the registered account revolut-main and the fixture
+    export, ingested before any merchant exists.
+    """
+    database_path = tmp_path / "penniless.sqlite"
+
+    def run_command(*argv: str) -> str:
+        capsys.readouterr()
+        assert main(list(argv), database_path=database_path) == 0
+        return capsys.readouterr().out
+
+    run_command("add-account", "revolut-main")
+    run_command("ingest", str(FIXTURE), "--account", "revolut-main")
+    return run_command
+
+
+def test_two_keys_aliased_to_one_merchant_and_a_backup_round_trip(
+    tmp_path: Path, run_commands: Callable[..., str]
+) -> None:
+    """The check of the roadmap step, through the real adapters.
+
+    Two keys aliased to one merchant show as one merchant with the sum of
+    their counts. The aliases apply to the transactions that were ingested
+    before them. Export, delete all merchants, import gives the same list and
+    the same file.
+    """
+    run_commands("add-merchant", "Errands")
+    run_commands("add-merchant", "Unused")
+    assert run_commands("alias", "Errands", "TRANSIT 42") == (
+        "gave the merchant key 'transit' to 'Errands'\n"
+    )
+    run_commands("alias", "Errands", "Pizza Place")
+    merchants = run_commands("merchants")
+    assert merchants == (
+        "merchant  aliases  transactions\n"
+        "Errands         2             3\n"
+        "Unused          0             0\n"
+    )
+
+    backup = tmp_path / "merchants.json"
+    assert run_commands("export-merchants", str(backup)) == (
+        f"exported 2 merchants with 2 aliases to {backup}\n"
+    )
+    run_commands("delete-merchant", "Errands")
+    run_commands("delete-merchant", "Unused")
+    assert run_commands("merchants") == "merchant  aliases  transactions\n"
+
+    assert run_commands("import-merchants", str(backup)) == (
+        f"imported {backup}: now 2 merchants with 2 aliases\n"
+    )
+    assert run_commands("merchants") == merchants
+    second_backup = tmp_path / "merchants-again.json"
+    run_commands("export-merchants", str(second_backup))
+    assert second_backup.read_bytes() == backup.read_bytes()
+
+
+def test_a_rebuild_keeps_the_merchants_and_their_aliases(
+    run_commands: Callable[..., str],
+) -> None:
+    """The merchants are owner data. A rebuild replaces only the transactions."""
+    run_commands("add-merchant", "Errands")
+    run_commands("alias", "Errands", "Transit")
+    merchants = run_commands("merchants")
+    merchant_keys = run_commands("merchant-keys")
+
+    run_commands("rebuild")
+
+    assert run_commands("merchants") == merchants
+    assert run_commands("merchant-keys") == merchant_keys
+    assert merchant_keys.splitlines()[1].split() == ["transit", "Errands", "2"]
 
 
 def test_report_monthly_shows_the_account_of_each_source(

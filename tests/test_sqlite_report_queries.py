@@ -5,8 +5,9 @@ report from the view on the same connection.
 """
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +15,9 @@ from pathlib import Path
 import pytest
 
 from penniless.adapters.driven.sqlite_storage.database import migrate, open_database
+from penniless.adapters.driven.sqlite_storage.merchant_repository import (
+    SQLiteMerchantRepository,
+)
 from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
 from penniless.adapters.driven.sqlite_storage.report_queries import (
     SQLiteReportQueries,
@@ -24,11 +28,17 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
 from penniless.domain import (
     ExportRow,
     IngestedExport,
+    Merchant,
     SourceRow,
     Transaction,
     TransferPair,
 )
-from penniless.ports import MonthlyTotals, StorageError
+from penniless.ports import (
+    MerchantCount,
+    MerchantKeyCount,
+    MonthlyTotals,
+    StorageError,
+)
 
 
 @pytest.fixture
@@ -356,24 +366,200 @@ def test_monthly_totals_of_an_empty_database_is_empty(
     assert SQLiteReportQueries(connection).monthly_totals() == ()
 
 
-def test_monthly_totals_raises_storage_error_if_the_database_fails(
+def on_one_day(*descriptions: str) -> tuple[tuple[str, date, str, Decimal], ...]:
+    """Give the values of one expense on one account for each description."""
+    return tuple(
+        ("revolut", date(2026, 10, 1), description, Decimal("-10.00"))
+        for description in descriptions
+    )
+
+
+def test_merchant_key_counts_count_the_transactions_of_each_key(
+    connection: sqlite3.Connection,
+) -> None:
+    """Spellings of one key count together, the largest count first.
+
+    Keys with the same count are sorted by the key. A key gives the merchant
+    that has it as an alias, or None.
+    """
+    store(
+        connection,
+        on_one_day("Cafe", "Zoo", "BAKERY 12", "CAFÉ", "Arcade 5", "Bakery", "arcade"),
+    )
+    merchants = SQLiteMerchantRepository(connection)
+    merchants.add_merchant("Bakery")
+    merchants.add_alias("bakery", "Bakery")
+
+    assert SQLiteReportQueries(connection).merchant_key_counts() == (
+        MerchantKeyCount("arcade", None, 2),
+        MerchantKeyCount("bakery", "Bakery", 2),
+        MerchantKeyCount("cafe", None, 2),
+        MerchantKeyCount("zoo", None, 1),
+    )
+
+
+def test_merchant_counts_sum_the_counts_of_the_aliases(
+    connection: sqlite3.Connection,
+) -> None:
+    """Two keys aliased to one merchant give one merchant with the sum.
+
+    A merchant without transactions is in the list with a count of 0. The
+    largest count comes first, then the names in order.
+    """
+    store(
+        connection,
+        on_one_day("GROCER 12", "Grocer", "Grocer Northside", "Cafe", "Zoo"),
+    )
+    merchants = SQLiteMerchantRepository(connection)
+    merchants.replace_merchants(
+        (
+            Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
+            Merchant("Cafe", frozenset({"cafe"})),
+            Merchant("Bakery", frozenset({"bakery"})),
+            Merchant("Arcade"),
+        )
+    )
+
+    assert SQLiteReportQueries(connection).merchant_counts() == (
+        MerchantCount("Grocer", aliases=2, transactions=3),
+        MerchantCount("Cafe", aliases=1, transactions=1),
+        MerchantCount("Arcade", aliases=0, transactions=0),
+        MerchantCount("Bakery", aliases=1, transactions=0),
+    )
+
+
+def test_an_alias_applies_to_the_transactions_stored_before_it(
+    connection: sqlite3.Connection,
+) -> None:
+    """The merchant of a transaction comes from the aliases when it is read.
+
+    Thus an alias given after the ingest counts the old transactions, and a
+    removed alias stops counting them.
+    """
+    store(connection, on_one_day("Grocer", "GROCER 7"))
+    queries = SQLiteReportQueries(connection)
+    merchants = SQLiteMerchantRepository(connection)
+    merchants.add_merchant("Grocer")
+    assert queries.merchant_counts() == (MerchantCount("Grocer", 0, 0),)
+
+    merchants.add_alias("grocer", "Grocer")
+    assert queries.merchant_counts() == (MerchantCount("Grocer", 1, 2),)
+
+    merchants.remove_alias("grocer")
+    assert queries.merchant_counts() == (MerchantCount("Grocer", 0, 0),)
+
+
+def test_merchant_counts_include_transfers(connection: sqlite3.Connection) -> None:
+    """A transaction in a transfer link still counts for its merchant."""
+    outgoing, incoming = store(connection, TOP_UP)
+    link(connection, outgoing, incoming)
+    merchants = SQLiteMerchantRepository(connection)
+    merchants.add_merchant("Revolut")
+    merchants.add_alias("revolut", "Revolut")
+    merchants.add_alias("top up by", "Revolut")
+
+    assert SQLiteReportQueries(connection).merchant_counts() == (
+        MerchantCount("Revolut", aliases=2, transactions=2),
+    )
+
+
+def test_a_new_description_gives_the_transaction_a_new_merchant_key(
+    connection: sqlite3.Connection,
+) -> None:
+    """A reload that changes a description changes the merchant key too."""
+    (transaction,) = store(connection, on_one_day("Grocer"))
+
+    SQLiteTransactionRepository(connection).add_export(
+        EXPORT, (), (replace(transaction, description="Bakery 4"),)
+    )
+
+    assert SQLiteReportQueries(connection).merchant_key_counts() == (
+        MerchantKeyCount("bakery", None, 1),
+    )
+
+
+def test_a_database_from_before_the_merchants_gets_the_merchant_keys(
     tmp_path: Path,
 ) -> None:
-    """monthly_totals on a closed connection raises StorageError."""
+    """The script that adds merchants gives each stored transaction its key."""
+    path = tmp_path / "penniless.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        migrate(connection, MIGRATIONS[:11])
+        connection.execute(
+            """
+            INSERT INTO exports (sha256, name, ingested_at, account, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                EXPORT.sha256,
+                EXPORT.name,
+                "2026-12-17T10:00:00+00:00",
+                "revolut",
+                "Revolut CSV",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO export_rows (export_id, line, cells) VALUES (1, 2, '{}')"
+        )
+        connection.execute(
+            """
+            INSERT INTO transactions
+                (account, started_on, description, amount, identity_key,
+                 export_row_id)
+            VALUES
+                ('revolut', '2026-10-01', 'GROCER 12', -1000, 'key-2', 1),
+                ('revolut', '2026-10-02', 'Q*Grocer', -1000, 'key-3', 1),
+                ('revolut', '2026-10-03', 'Åre Café', -1000, 'key-4', 1)
+            """
+        )
+
+    with open_database(path) as connection:
+        assert SQLiteReportQueries(connection).merchant_key_counts() == (
+            MerchantKeyCount("grocer", None, 2),
+            MerchantKeyCount("are cafe", None, 1),
+        )
+        assert SQLiteMerchantRepository(connection).list_merchants() == ()
+
+
+def test_the_merchant_counts_of_an_empty_database_are_empty(
+    connection: sqlite3.Connection,
+) -> None:
+    """Without transactions and merchants, both counts are empty."""
+    queries = SQLiteReportQueries(connection)
+
+    assert queries.merchant_key_counts() == ()
+    assert queries.merchant_counts() == ()
+
+
+QUERIES: dict[str, Callable[[SQLiteReportQueries], object]] = {
+    "read the monthly totals": lambda q: q.monthly_totals(),
+    "read the merchant keys": lambda q: q.merchant_key_counts(),
+    "read the merchants": lambda q: q.merchant_counts(),
+}
+
+
+@pytest.mark.parametrize(("action", "query"), QUERIES.items(), ids=list(QUERIES))
+def test_a_closed_database_raises_storage_error(
+    tmp_path: Path, action: str, query: Callable[[SQLiteReportQueries], object]
+) -> None:
+    """Each query on a closed connection raises StorageError from the sqlite3 error."""
     with open_database(tmp_path / "penniless.sqlite") as connection:
         queries = SQLiteReportQueries(connection)
 
-    with pytest.raises(StorageError, match="cannot read the monthly totals") as excinfo:
-        queries.monthly_totals()
+    with pytest.raises(StorageError, match=f"^cannot {action}: ") as excinfo:
+        query(queries)
 
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
 
 
-def test_a_missing_view_is_not_a_storage_error() -> None:
-    """monthly_totals without the view raises sqlite3.OperationalError."""
+@pytest.mark.parametrize("query", QUERIES.values(), ids=list(QUERIES))
+def test_a_missing_view_is_not_a_storage_error(
+    query: Callable[[SQLiteReportQueries], object],
+) -> None:
+    """Each query without its view or table raises sqlite3.OperationalError."""
     connection = sqlite3.connect(":memory:", isolation_level=None)
     try:
         with pytest.raises(sqlite3.OperationalError, match="no such table"):
-            SQLiteReportQueries(connection).monthly_totals()
+            query(SQLiteReportQueries(connection))
     finally:
         connection.close()
