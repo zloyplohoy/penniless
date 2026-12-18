@@ -19,7 +19,7 @@ from penniless.adapters.driven.sqlite_storage.report_queries import (
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import MonthlyTotals, StorageError
 
 
@@ -43,28 +43,21 @@ def test_monthly_totals_sums_in_and_out_per_account_and_month(
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
     )
+    values = (
+        ("seb", date(2026, 10, 31), "Rent", Decimal("-9000.00")),
+        ("revolut", date(2026, 10, 1), "Salary", Decimal("25000.00")),
+        ("revolut", date(2026, 10, 2), "Transit", Decimal("-38.00")),
+        ("revolut", date(2026, 10, 3), "Coffee", Decimal("-42.50")),
+        ("revolut", date(2026, 10, 4), "Refund", Decimal("0.01")),
+        ("revolut", date(2026, 9, 30), "Transit", Decimal("-38.00")),
+    )
+    lines = range(2, 2 + len(values))
     SQLiteTransactionRepository(connection).add_export(
         export,
-        (),
-        (
-            Transaction(
-                "seb", date(2026, 10, 31), "Rent", Decimal("-9000.00"), "key-1"
-            ),
-            Transaction(
-                "revolut", date(2026, 10, 1), "Salary", Decimal("25000.00"), "key-2"
-            ),
-            Transaction(
-                "revolut", date(2026, 10, 2), "Transit", Decimal("-38.00"), "key-3"
-            ),
-            Transaction(
-                "revolut", date(2026, 10, 3), "Coffee", Decimal("-42.50"), "key-4"
-            ),
-            Transaction(
-                "revolut", date(2026, 10, 4), "Refund", Decimal("0.01"), "key-5"
-            ),
-            Transaction(
-                "revolut", date(2026, 9, 30), "Transit", Decimal("-38.00"), "key-6"
-            ),
+        tuple(ExportRow(line=line, cells={}) for line in lines),
+        tuple(
+            Transaction(*value, f"key-{line}", SourceRow(export.sha256, line))
+            for value, line in zip(values, lines, strict=True)
         ),
     )
 

@@ -15,7 +15,7 @@ import pytest
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import (
     InvalidExportError,
     StorageError,
@@ -32,13 +32,17 @@ ROW = ExportRow(line=2, cells={"Description": "Pizza Place", "Amount": "-237.00"
 
 
 def make_transaction(identity_key: str = "key-1") -> Transaction:
-    """Build one valid transaction. Tests give a key and change single fields."""
+    """Build one valid transaction. Tests give a key and change single fields.
+
+    The source is ROW of an export with the sha256 "a" * 64.
+    """
     return Transaction(
         account=ACCOUNT,
         started_on=date(2026, 10, 1),
         description="Pizza Place",
         amount=Decimal("-237.00"),
         identity_key=identity_key,
+        source_row=SourceRow(sha256="a" * 64, line=ROW.line),
     )
 
 
@@ -47,17 +51,19 @@ class StubExportReader:
 
     This class implements the `ExportReader` port. A test sets `given_rows`,
     `given_transactions` or an error before it calls the service. The stub
-    records the bytes of the export, but does not parse them.
+    records the bytes of the export, but does not parse them. As the port
+    tells, the source row of each transaction it gives has the sha256 of the
+    export that it gets. The line of the source stays as the test set it.
     """
 
     def __init__(self) -> None:
-        """Make a stub that gives no rows and no transactions."""
-        self.given_rows: tuple[ExportRow, ...] = ()
+        """Make a stub that gives ROW and no transactions."""
+        self.given_rows: tuple[ExportRow, ...] = (ROW,)
         self.given_transactions: tuple[Transaction, ...] = ()
         self.rows_error: InvalidExportError | None = None
         self.transactions_error: InvalidExportError | None = None
         self.received_exports: list[bytes] = []
-        self.received_rows: list[tuple[tuple[ExportRow, ...], str]] = []
+        self.received_rows: list[tuple[tuple[ExportRow, ...], IngestedExport]] = []
 
     def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
         """Record the bytes. Then raise the rows error, if set, or give the rows.
@@ -77,24 +83,28 @@ class StubExportReader:
         return self.given_rows
 
     def transactions(
-        self, rows: tuple[ExportRow, ...], account: str
+        self, rows: tuple[ExportRow, ...], export: IngestedExport
     ) -> tuple[Transaction, ...]:
         """Record the call. Then raise the error, if set, or give the transactions.
 
         Args:
             rows: The rows. The stub only records them.
-            account: The account. The stub only records it.
+            export: The export of the rows. The stub only records it.
 
         Returns:
-            The transactions that the test set.
+            The transactions that the test set, each with a source in the
+            export.
 
         Raises:
             InvalidExportError: If the test set a transactions error.
         """
-        self.received_rows.append((rows, account))
+        self.received_rows.append((rows, export))
         if self.transactions_error is not None:
             raise self.transactions_error
-        return self.given_transactions
+        return tuple(
+            replace(t, source_row=replace(t.source_row, sha256=export.sha256))
+            for t in self.given_transactions
+        )
 
 
 # Fixtures. They are the composition root of these tests. The IngestService
@@ -140,19 +150,27 @@ def test_stores_the_transactions_and_reports_how_many(
     assert (report.inserted, report.updated, report.skipped) == (2, 0, 0)
 
 
-def test_gives_the_bytes_then_the_rows_and_the_account_to_the_reader(
+def test_gives_the_bytes_then_the_rows_and_the_export_to_the_reader(
     service: IngestService, reader: StubExportReader
 ) -> None:
     """The export reader splits all bytes of the export into rows, once.
 
-    Then it converts those rows, with the account, once.
+    Then it converts those rows, with the export that the service registers,
+    once. The export has the hash of the bytes and the account.
     """
     reader.given_rows = (ROW,)
 
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
     assert reader.received_exports == [b"abc"]
-    assert reader.received_rows == [((ROW,), ACCOUNT)]
+    assert reader.received_rows == [
+        (
+            (ROW,),
+            IngestedExport(
+                sha256=SHA256_OF_ABC, name=NAME, ingested_at=NOW, account=ACCOUNT
+            ),
+        )
+    ]
 
 
 def test_registers_the_export_with_its_hash_name_time_and_account(
@@ -178,6 +196,21 @@ def test_stores_the_rows_of_the_export(
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
     assert repository.list_rows(SHA256_OF_ABC) == (ROW, other)
+
+
+def test_stores_each_transaction_with_its_source_row(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The source of each stored transaction is a row of the ingested export.
+
+    The export is identified by the SHA-256 hash of its bytes.
+    """
+    reader.given_transactions = (make_transaction(),)
+
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    (stored,) = repository.list_all()
+    assert stored.source_row == SourceRow(sha256=SHA256_OF_ABC, line=ROW.line)
 
 
 def test_registers_an_export_without_transactions(
@@ -309,20 +342,22 @@ def make_export(sha256: str, account: str) -> IngestedExport:
     return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
 
 
-def test_rebuild_converts_the_stored_rows_of_each_export_with_its_account(
+def test_rebuild_converts_the_stored_rows_of_each_export_with_that_export(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """Each export gives its own stored rows and account to the export reader.
+    """Each export gives its own stored rows and itself to the export reader.
 
     The exports come in the order of the register.
     """
     other = ExportRow(line=2, cells={"Description": "Coffee", "Amount": "-35.00"})
-    repository.add_export(make_export("a" * 64, "revolut-a"), (ROW,), ())
-    repository.add_export(make_export("b" * 64, "revolut-b"), (other,), ())
+    first = make_export("a" * 64, "revolut-a")
+    second = make_export("b" * 64, "revolut-b")
+    repository.add_export(first, (ROW,), ())
+    repository.add_export(second, (other,), ())
 
     service.rebuild()
 
-    assert reader.received_rows == [((ROW,), "revolut-a"), ((other,), "revolut-b")]
+    assert reader.received_rows == [((ROW,), first), ((other,), second)]
 
 
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
@@ -346,16 +381,30 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     assert len(repository.list_exports()) == 2
 
 
-def test_rebuild_without_exports_empties_the_transactions(
-    service: IngestService, repository: TransactionRepository
+def test_rebuild_removes_a_transaction_that_no_row_gives_again(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
-    """Transactions that no export gives do not stay after a rebuild."""
-    repository.replace_transactions((make_transaction(),))
+    """A stored transaction that the export reader no longer gives is removed."""
+    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (make_transaction(),))
+    reader.given_transactions = ()
 
     report = service.rebuild()
 
     assert repository.list_all() == ()
-    assert (report.exports, report.transactions) == (0, 0)
+    assert (report.exports, report.transactions) == (1, 0)
+
+
+def test_rebuild_stores_each_transaction_with_its_source_row(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The source of a rebuilt transaction is a stored row of its export."""
+    repository.add_export(make_export("b" * 64, ACCOUNT), (ROW,), ())
+    reader.given_transactions = (make_transaction(),)
+
+    service.rebuild()
+
+    (rebuilt,) = repository.list_all()
+    assert rebuilt.source_row == SourceRow(sha256="b" * 64, line=ROW.line)
 
 
 def test_rebuild_with_a_bad_row_raises_and_changes_nothing(

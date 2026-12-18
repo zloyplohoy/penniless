@@ -18,7 +18,7 @@ from penniless.adapters.driven.sqlite_storage.report_queries import (
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import MonthlyTotals, StorageError, StoredCounts
 
 EXPORT = IngestedExport(
@@ -28,8 +28,9 @@ EXPORT = IngestedExport(
     account="account-a",
 )
 ROW = ExportRow(line=2, cells={"Description": "Café", "Amount": "-38.00"})
+SOURCE = SourceRow(sha256=EXPORT.sha256, line=ROW.line)
 TRANSIT = Transaction(
-    "account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"), "key-1"
+    "account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"), "key-1", SOURCE
 )
 
 
@@ -37,15 +38,19 @@ def test_transactions_survive_reopening_the_database(tmp_path: Path) -> None:
     """A second open of the same file returns the transactions from the first.
 
     The amount values on disk are integer step counts. The identity key is
-    stored as it is.
+    stored as it is. Each transaction keeps its source row.
     """
     path = tmp_path / "penniless.sqlite"
+    rows = (ROW, replace(ROW, line=3), replace(ROW, line=4))
     stored = (
+        TRANSIT,
         Transaction(
-            "account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"), "key-1"
-        ),
-        Transaction(
-            "account-a", date(2026, 10, 2), "Salary", Decimal("25000.00"), "key-2"
+            "account-a",
+            date(2026, 10, 2),
+            "Salary",
+            Decimal("25000.00"),
+            "key-2",
+            replace(SOURCE, line=3),
         ),
         Transaction(
             "account-a",
@@ -53,14 +58,18 @@ def test_transactions_survive_reopening_the_database(tmp_path: Path) -> None:
             "Limit",
             Decimal("-9999999999999999.99"),
             "key-3",
+            replace(SOURCE, line=4),
         ),
     )
     with open_database(path) as connection:
-        SQLiteTransactionRepository(connection).add_export(EXPORT, (), stored)
+        SQLiteTransactionRepository(connection).add_export(EXPORT, rows, stored)
 
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
         assert repository.list_all() == stored
+        assert [t.source_row for t in repository.list_all()] == [
+            t.source_row for t in stored
+        ]
         assert connection.execute(
             """
             SELECT started_on, amount, identity_key
@@ -203,6 +212,55 @@ def test_a_database_from_before_identity_keys_loses_its_transactions(
         )
 
 
+def test_a_database_from_before_sources_loses_its_transactions(
+    tmp_path: Path,
+) -> None:
+    """A database made before source rows cannot tell the row of a transaction.
+
+    The migration removes the transactions and keeps the exports and their
+    rows. Then an add stores each transaction with its source row, and the
+    monthly report reads them.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        migrate(connection, MIGRATIONS[:6])
+        connection.execute(
+            """
+            INSERT INTO exports (sha256, name, ingested_at, account)
+            VALUES (?, ?, ?, ?)
+            """,
+            (EXPORT.sha256, EXPORT.name, "2026-12-17T10:00:00+00:00", "account-a"),
+        )
+        connection.execute(
+            """
+            INSERT INTO export_rows (export_id, line, cells)
+            VALUES (1, 2, '{"Description": "Café", "Amount": "-38.00"}')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO transactions
+                (account, started_on, description, amount, identity_key)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("account-a", "2026-10-01", "Transit", -3800, "key-1"),
+        )
+
+    with open_database(path) as connection:
+        repository = SQLiteTransactionRepository(connection)
+        assert repository.list_all() == ()
+        assert repository.list_exports() == (EXPORT,)
+        assert repository.list_rows(EXPORT.sha256) == (ROW,)
+
+        repository.add_export(EXPORT, (ROW,), (TRANSIT,))
+
+        (stored,) = repository.list_all()
+        assert stored.source_row == SOURCE
+        assert SQLiteReportQueries(connection).monthly_totals() == (
+            MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
+        )
+
+
 @pytest.fixture
 def strict_repository(tmp_path: Path) -> Iterator[SQLiteTransactionRepository]:
     """Yield a repository that allows one transaction per description.
@@ -221,9 +279,7 @@ def test_a_failed_insert_stores_neither_the_export_nor_the_transactions(
     strict_repository: SQLiteTransactionRepository,
 ) -> None:
     """A duplicate description drops the export and both of its transactions."""
-    first = Transaction(
-        "account-a", date(2026, 10, 1), "Transit", Decimal("-38.00"), "key-1"
-    )
+    first = TRANSIT
     duplicate = replace(first, amount=Decimal("-5.00"), identity_key="key-2")
 
     with pytest.raises(sqlite3.IntegrityError):
@@ -256,9 +312,9 @@ def test_the_connection_works_after_a_failed_add(
     salary = replace(transit, description="Salary", identity_key="key-2")
     other_transit = replace(transit, identity_key="key-3")
     with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.add_export(EXPORT, (), (transit, other_transit))
+        strict_repository.add_export(EXPORT, (ROW,), (transit, other_transit))
 
-    strict_repository.add_export(EXPORT, (), (salary,))
+    strict_repository.add_export(EXPORT, (ROW,), (salary,))
 
     assert strict_repository.list_all() == (salary,)
     assert strict_repository.list_exports() == (EXPORT,)
@@ -271,7 +327,7 @@ def test_a_failed_replace_keeps_the_old_transactions(
     transit = TRANSIT
     salary = replace(transit, description="Salary", identity_key="key-2")
     other_salary = replace(salary, identity_key="key-3")
-    strict_repository.add_export(EXPORT, (), (transit,))
+    strict_repository.add_export(EXPORT, (ROW,), (transit,))
 
     with pytest.raises(sqlite3.IntegrityError):
         strict_repository.replace_transactions((salary, other_salary))
@@ -369,14 +425,14 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
             with pytest.raises(
                 StorageError, match="cannot store the export"
             ) as excinfo:
-                repository.add_export(EXPORT, (), (transit,))
+                repository.add_export(EXPORT, (ROW,), (transit,))
             cause = excinfo.value.__cause__
         finally:
             other.close()
 
         assert isinstance(cause, sqlite3.OperationalError)
         assert str(cause) == "database is locked"
-        repository.add_export(EXPORT, (), (transit,))
+        repository.add_export(EXPORT, (ROW,), (transit,))
         assert repository.list_all() == (transit,)
         assert repository.list_exports() == (EXPORT,)
 

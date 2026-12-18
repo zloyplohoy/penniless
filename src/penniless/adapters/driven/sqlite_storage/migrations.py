@@ -59,6 +59,15 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE UNIQUE INDEX transactions_identity
         ON transactions (account, identity_key);
     """,
+    # Only an export reader can tell the row that gave a transaction, so this
+    # script cannot link a stored transaction to its row. It removes all
+    # transactions. The rebuild command makes them again from the stored rows,
+    # and links each one to the row that gave it.
+    """
+    DELETE FROM transactions;
+    ALTER TABLE transactions
+        ADD COLUMN export_row_id INTEGER NOT NULL REFERENCES export_rows (id);
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

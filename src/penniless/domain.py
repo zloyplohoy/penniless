@@ -1,7 +1,7 @@
 """Core types. Transactions use one money convention."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -31,6 +31,9 @@ class Transaction:
             that stay the same across exports of its source. Two transactions
             with the same account and the same identity key are the same
             transaction. The core does not read the key.
+        source_row: The row of an ingested export that gave the transaction.
+            Two transactions with the same values in all other fields are
+            equal, also if they came from different rows or exports.
     """
 
     account: str
@@ -38,6 +41,7 @@ class Transaction:
     description: str
     amount: Decimal
     identity_key: str
+    source_row: SourceRow = field(compare=False)
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
@@ -112,13 +116,7 @@ class IngestedExport:
                 the name or the account is blank, or ingested_at has no time
                 zone.
         """
-        if not isinstance(self.sha256, str):
-            raise TypeError(f"sha256 must be a str, got {type(self.sha256).__name__}")
-        if not _SHA256_PATTERN.fullmatch(self.sha256):
-            raise ValueError(
-                f"sha256 must be 64 lowercase hexadecimal characters,"
-                f" got {self.sha256!r}"
-            )
+        _check_sha256(self.sha256)
 
         if not isinstance(self.name, str):
             raise TypeError(f"name must be a str, got {type(self.name).__name__}")
@@ -165,10 +163,7 @@ class ExportRow:
                 name or a cell text is not a str.
             ValueError: If line is less than 1.
         """
-        if type(self.line) is not int:
-            raise TypeError(f"line must be an int, got {type(self.line).__name__}")
-        if self.line < 1:
-            raise ValueError(f"line must be 1 or more, got {self.line!r}")
+        _check_line(self.line)
 
         if not isinstance(self.cells, dict):
             raise TypeError(f"cells must be a dict, got {type(self.cells).__name__}")
@@ -179,3 +174,44 @@ class ExportRow:
                 )
             if not isinstance(text, str):
                 raise TypeError(f"cells text must be a str, got {type(text).__name__}")
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRow:
+    """The row of an ingested export that gave a transaction.
+
+    Attributes:
+        sha256: The SHA-256 hash of the export, as in ``IngestedExport``.
+        line: The line of the row in the export, as in ``ExportRow``. The
+            header is line 1.
+    """
+
+    sha256: str
+    line: int
+
+    def __post_init__(self) -> None:
+        """Check the fields. Reject a value that is not valid.
+
+        Raises:
+            TypeError: If sha256 is not a str, or line is not an int.
+            ValueError: If sha256 is not 64 lowercase hexadecimal characters,
+                or line is less than 1.
+        """
+        _check_sha256(self.sha256)
+        _check_line(self.line)
+
+
+def _check_sha256(sha256: object) -> None:
+    if not isinstance(sha256, str):
+        raise TypeError(f"sha256 must be a str, got {type(sha256).__name__}")
+    if not _SHA256_PATTERN.fullmatch(sha256):
+        raise ValueError(
+            f"sha256 must be 64 lowercase hexadecimal characters, got {sha256!r}"
+        )
+
+
+def _check_line(line: object) -> None:
+    if type(line) is not int:
+        raise TypeError(f"line must be an int, got {type(line).__name__}")
+    if line < 1:
+        raise ValueError(f"line must be 1 or more, got {line!r}")
