@@ -309,6 +309,45 @@ def test_an_export_from_before_export_sources_came_from_the_revolut_csv(
         assert repository.list_rows("b" * 64) == (ROW,)
 
 
+def test_a_database_from_before_accounts_registers_each_stored_account(
+    tmp_path: Path,
+) -> None:
+    """The migration registers the account of each stored export and transaction.
+
+    The empty account of an export from before export accounts is not a name,
+    so the migration does not register it.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        migrate(connection, MIGRATIONS[:9])
+        connection.executemany(
+            """
+            INSERT INTO exports (sha256, name, ingested_at, account, source)
+            VALUES (?, ?, '2026-12-16T10:00:00+00:00', ?, 'Revolut CSV')
+            """,
+            [("a" * 64, "a.csv", "account-a"), ("b" * 64, "b.csv", "")],
+        )
+        connection.execute(
+            """
+            INSERT INTO export_rows (export_id, line, cells)
+            VALUES (2, 2, '{}')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO transactions
+                (account, started_on, description, amount, identity_key,
+                 export_row_id)
+            VALUES ('account-b', '2026-10-01', 'Transit', -3800, 'key-1', 1)
+            """
+        )
+
+    with open_database(path) as connection:
+        accounts = SQLiteTransactionRepository(connection).list_accounts()
+
+    assert accounts == ("account-a", "account-b")
+
+
 def test_a_delete_of_the_transactions_deletes_their_transfer_links(
     tmp_path: Path,
 ) -> None:
@@ -455,9 +494,28 @@ def test_replace_transfers_raises_storage_error_if_the_database_fails(
     assert isinstance(err.value.__cause__, sqlite3.ProgrammingError)
 
 
+def test_add_account_raises_storage_error_if_the_database_fails(
+    tmp_path: Path,
+) -> None:
+    """add_account on a closed connection raises StorageError.
+
+    The cause is the sqlite3 error from that closed connection.
+    """
+    with pytest.raises(StorageError, match="cannot register the account") as err:
+        closed_repository(tmp_path).add_account("account-a")
+
+    assert isinstance(err.value.__cause__, sqlite3.ProgrammingError)
+
+
 LIST_ALL = SQLiteTransactionRepository.list_all
 LIST_EXPORTS = SQLiteTransactionRepository.list_exports
 LIST_TRANSFERS = SQLiteTransactionRepository.list_transfers
+LIST_ACCOUNTS = SQLiteTransactionRepository.list_accounts
+
+
+def add_account(repository: SQLiteTransactionRepository) -> object:
+    """Register the account of EXPORT."""
+    return repository.add_account(EXPORT.account)
 
 
 def list_rows(repository: SQLiteTransactionRepository) -> object:
@@ -472,6 +530,7 @@ def list_rows(repository: SQLiteTransactionRepository) -> object:
         pytest.param(LIST_EXPORTS, "cannot read the exports", id="list_exports"),
         pytest.param(list_rows, "cannot read the rows", id="list_rows"),
         pytest.param(LIST_TRANSFERS, "cannot read the transfers", id="list_transfers"),
+        pytest.param(LIST_ACCOUNTS, "cannot read the accounts", id="list_accounts"),
     ],
 )
 def test_a_read_raises_storage_error_if_the_database_fails(
@@ -524,13 +583,20 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
 
 @pytest.mark.parametrize(
     "read",
-    [LIST_ALL, LIST_EXPORTS, list_rows, LIST_TRANSFERS],
-    ids=["list_all", "list_exports", "list_rows", "list_transfers"],
+    [LIST_ALL, LIST_EXPORTS, list_rows, LIST_TRANSFERS, LIST_ACCOUNTS, add_account],
+    ids=[
+        "list_all",
+        "list_exports",
+        "list_rows",
+        "list_transfers",
+        "list_accounts",
+        "add_account",
+    ],
 )
 def test_a_missing_table_is_not_a_storage_error(
     read: Callable[[SQLiteTransactionRepository], object],
 ) -> None:
-    """A read without its table raises sqlite3.OperationalError."""
+    """A call without its table raises sqlite3.OperationalError."""
     connection = sqlite3.connect(":memory:", isolation_level=None)
     try:
         repository = SQLiteTransactionRepository(connection)

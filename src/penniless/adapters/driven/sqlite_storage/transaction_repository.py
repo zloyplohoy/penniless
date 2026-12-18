@@ -336,6 +336,55 @@ class SQLiteTransactionRepository:
             for columns in result
         )
 
+    def add_account(self, account: str) -> bool:
+        """Insert the account into the accounts table, if it is not there.
+
+        Args:
+            account: The name of the account.
+
+        Returns:
+            True if the account is new, False if it was registered already.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        try:
+            inserted = self._connection.execute(
+                """
+                INSERT INTO accounts (name)
+                VALUES (?)
+                ON CONFLICT (name) DO NOTHING
+                RETURNING name
+                """,
+                (account,),
+            ).fetchall()
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "register the account")
+            raise
+        return bool(inserted)
+
+    def list_accounts(self) -> tuple[str, ...]:
+        """Return the names in the accounts table, sorted.
+
+        Returns:
+            The names of the registered accounts.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        try:
+            result = self._connection.execute(
+                """
+                SELECT name
+                FROM accounts
+                ORDER BY name
+                """
+            ).fetchall()
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "read the accounts")
+            raise
+        return tuple(name for (name,) in result)
+
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Build an IngestedExport for each row of the exports table, oldest first.
 

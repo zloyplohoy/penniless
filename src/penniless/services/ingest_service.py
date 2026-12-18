@@ -14,6 +14,26 @@ from penniless.ports import ExportReader, InvalidExportError, TransactionReposit
 _UNKNOWN_SOURCE = "Unknown source"
 
 
+class UnknownAccountError(Exception):
+    """Tell that an ingest names an account that is not registered.
+
+    Attributes:
+        account: The account that the ingest named.
+        registered: The names of the registered accounts, sorted.
+    """
+
+    def __init__(self, account: str, registered: tuple[str, ...]) -> None:
+        """Make the error for one account.
+
+        Args:
+            account: The account that the ingest named.
+            registered: The names of the registered accounts, sorted.
+        """
+        super().__init__(f"account must be a registered account, got {account!r}")
+        self.account = account
+        self.registered = registered
+
+
 @dataclass(frozen=True, slots=True)
 class IngestReport:
     """Tell what one ingest did.
@@ -106,6 +126,26 @@ class IngestService:
         self._repository = repository
         self._clock = clock
 
+    def add_account(self, account: str) -> bool:
+        """Register an account, so that exports of that account can be ingested.
+
+        Registering the same account again changes nothing.
+
+        Args:
+            account: The name of the account.
+
+        Returns:
+            True if the account is new, False if it was registered already.
+
+        Raises:
+            ValueError: If the account is blank.
+            StorageError: If the repository cannot register the account. The
+                service does not change the error of the repository.
+        """
+        if not account.strip():
+            raise ValueError(f"account must not be blank, got {account!r}")
+        return self._repository.add_account(account)
+
     def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
         """Read one export, and store the export, its rows and its transactions.
 
@@ -123,7 +163,7 @@ class IngestService:
                 end and does not close it.
             name: The name of the export file, without its folder.
             account: The account that all transactions of the export belong
-                to.
+                to. It must be registered.
 
         Returns:
             The report of this ingest. It counts only the transactions of this
@@ -132,6 +172,8 @@ class IngestService:
             export again inserts nothing.
 
         Raises:
+            UnknownAccountError: If the account is not registered. Then the
+                service reads nothing and stores nothing.
             InvalidExportError: If no export reader recognizes the export.
                 Then the source of the error is "Unknown source", and the
                 problem names the known sources. Also if the export is bad.
@@ -146,6 +188,9 @@ class IngestService:
             RuntimeError: If two or more export readers recognize the export.
                 This is a bug in an export reader.
         """
+        registered = self._repository.list_accounts()
+        if account not in registered:
+            raise UnknownAccountError(account, registered)
         content = export.read()
         reader = self._reader_for(content)
         rows = reader.rows(io.BytesIO(content))

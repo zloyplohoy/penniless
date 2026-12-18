@@ -31,6 +31,7 @@ class InMemoryTransactionRepository:
         # Each link is the identity of the outgoing and the incoming
         # transaction.
         self._transfers: tuple[tuple[_Identity, _Identity], ...] = ()
+        self._accounts: set[str] = set()
 
     def add_export(
         self,
@@ -181,6 +182,28 @@ class InMemoryTransactionRepository:
                 ),
             )
         )
+
+    def add_account(self, account: str) -> bool:
+        """Register an account.
+
+        Args:
+            account: The name of the account.
+
+        Returns:
+            True if the account is new, False if it was registered already.
+        """
+        if account in self._accounts:
+            return False
+        self._accounts.add(account)
+        return True
+
+    def list_accounts(self) -> tuple[str, ...]:
+        """Return the names of the registered accounts.
+
+        Returns:
+            The names, sorted.
+        """
+        return tuple(sorted(self._accounts))
 
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Return the stored exports.

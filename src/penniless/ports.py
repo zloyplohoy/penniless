@@ -206,6 +206,35 @@ class TransactionRepository(Protocol):
         """
         ...
 
+    def add_account(self, account: str) -> bool:
+        """Register an account, so that exports of that account can be ingested.
+
+        An account that is registered already stays as it is.
+
+        Args:
+            account: The name of the account. It is not blank.
+
+        Returns:
+            True if the account is new, False if it was registered already.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def list_accounts(self) -> tuple[str, ...]:
+        """Return the names of the registered accounts.
+
+        Returns:
+            The names, sorted.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Return the register of ingested exports.
 

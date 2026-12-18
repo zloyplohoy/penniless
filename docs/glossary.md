@@ -8,7 +8,7 @@ depends on something still Open, it is marked **(provisional)**.
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. | wallet, card (for the account), source |
+| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. An account must be registered (`add-account`) before an export of it can be ingested. | wallet, card (for the account), source |
 | **card** | A payment card of an account. One account can have several cards, for example one SEB credit card for each cardholder. A transaction belongs to the account, not to the card. | account (for the card) |
 | **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment, database transaction (a group of database changes) |
 | **amount** | The change to the balance of the account the transaction belongs to. Negative = money out, positive = money in. Fees are included. Exact decimal, never a float. Always in SEK. | value, sum, total (a total is a sum of amounts) |

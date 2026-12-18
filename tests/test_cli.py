@@ -41,10 +41,16 @@ OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.c
 # Fixtures. They are the composition root of these tests.
 
 
+def with_account[R: TransactionRepository](repository: R) -> R:
+    """Register ACCOUNT in the repository, and return the repository."""
+    repository.add_account(ACCOUNT)
+    return repository
+
+
 @pytest.fixture
 def repository() -> TransactionRepository:
-    """Build a new, empty in-memory repository."""
-    return InMemoryTransactionRepository()
+    """Build an in-memory repository that has only the registered ACCOUNT."""
+    return with_account(InMemoryTransactionRepository())
 
 
 class StubReportQueries:
@@ -265,7 +271,10 @@ def test_oserror_after_the_open_is_not_caught() -> None:
     that it cannot open.
     """
     with pytest.raises(OSError, match="disk full"):
-        run(["ingest", str(FIXTURE), "--account", ACCOUNT], FailingRepository())
+        run(
+            ["ingest", str(FIXTURE), "--account", ACCOUNT],
+            with_account(FailingRepository()),
+        )
 
 
 class StorageErrorRepository(InMemoryTransactionRepository):
@@ -299,7 +308,8 @@ def test_storage_error_prints_the_error_and_returns_1(
 ) -> None:
     """A StorageError becomes one line on stderr and the exit code 1."""
     exit_code = run(
-        ["ingest", str(FIXTURE), "--account", ACCOUNT], StorageErrorRepository()
+        ["ingest", str(FIXTURE), "--account", ACCOUNT],
+        with_account(StorageErrorRepository()),
     )
 
     captured = capsys.readouterr()
@@ -532,7 +542,7 @@ def test_exports_rows_storage_error_prints_the_error_and_returns_1(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A StorageError from the rows of an export prints no table, only the error."""
-    repository = UnreadableRowsRepository()
+    repository = with_account(UnreadableRowsRepository())
     run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
     capsys.readouterr()
 
@@ -629,3 +639,124 @@ def test_report_storage_error_prints_the_error_and_returns_1(
         "penniless: failed to make the monthly report: "
         "cannot read the monthly totals: database is locked\n"
     )
+
+
+# The account commands
+
+
+def test_add_account_registers_the_account_one_time(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The second add of the same account tells that it is registered already."""
+    exit_codes = [run(["add-account", "seb-debit"], repository) for _ in range(2)]
+
+    assert exit_codes == [0, 0]
+    assert capsys.readouterr().out == (
+        "registered the account 'seb-debit'\n"
+        "the account 'seb-debit' is registered already\n"
+    )
+    assert repository.list_accounts() == (ACCOUNT, "seb-debit")
+
+
+def test_add_account_with_a_blank_name_is_a_usage_error(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A blank name prints the rule of the service and returns 2."""
+    exit_code = run(["add-account", " "], repository)
+
+    assert exit_code == 2
+    assert capsys.readouterr().err == (
+        "penniless: account must not be blank, got ' '\n"
+    )
+    assert repository.list_accounts() == (ACCOUNT,)
+
+
+def test_accounts_prints_each_registered_account_and_the_count(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The accounts command prints one name on each line, sorted."""
+    run(["add-account", "seb-debit"], repository)
+    capsys.readouterr()
+
+    exit_code = run(["accounts"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (f"{ACCOUNT}\nseb-debit\nlisted 2 accounts\n")
+
+
+def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A misspelled account stores nothing, and the error tells how to fix it."""
+    exit_code = run(["ingest", str(FIXTURE), "--account", "revolut-mian"], repository)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err == (
+        f"penniless: failed to ingest {FIXTURE}: account must be a registered"
+        f" account, got 'revolut-mian'. Registered accounts: {ACCOUNT}. To add"
+        " one, use: penniless add-account NAME\n"
+    )
+    assert repository.list_exports() == ()
+
+
+def test_ingest_without_registered_accounts_tells_that_there_are_none(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The first ingest of a new database names no registered accounts."""
+    run(["ingest", str(FIXTURE), "--account", ACCOUNT], InMemoryTransactionRepository())
+
+    assert "Registered accounts: none." in capsys.readouterr().err
+
+
+class AccountStorageErrorRepository(InMemoryTransactionRepository):
+    """Raise a StorageError when it registers or reads accounts.
+
+    The class gets the other methods of the port from the in-memory
+    repository. Thus a new method in the port does not change this class.
+    """
+
+    def add_account(self, account: str) -> bool:
+        """Raise a StorageError.
+
+        Args:
+            account: The account. The stub does not store it.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot register the account: database is locked")
+
+    def list_accounts(self) -> tuple[str, ...]:
+        """Raise a StorageError.
+
+        Raises:
+            StorageError: Always.
+        """
+        raise StorageError("cannot read the accounts: database is locked")
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        pytest.param(
+            ["add-account", "seb-debit"],
+            "failed to register the account: cannot register the account",
+            id="add-account",
+        ),
+        pytest.param(
+            ["accounts"],
+            "failed to list the accounts: cannot read the accounts",
+            id="accounts",
+        ),
+    ],
+)
+def test_account_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    """A StorageError becomes one line on stderr and the exit code 1."""
+    exit_code = run(argv, AccountStorageErrorRepository())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == f"penniless: {message}: database is locked\n"
