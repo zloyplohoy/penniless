@@ -92,10 +92,24 @@ def repository(request: pytest.FixtureRequest) -> TransactionRepository:
 
 
 def test_new_repository_is_empty(repository: TransactionRepository) -> None:
-    """A new repository has no transactions, no exports and no rows."""
+    """A new repository has no transactions, no exports, no rows and no accounts."""
     assert repository.list_all() == ()
+    assert repository.list_accounts() == ()
     assert repository.list_exports() == ()
     assert repository.list_rows("a" * 64) == ()
+
+
+def test_lists_the_registered_accounts_sorted(
+    repository: TransactionRepository,
+) -> None:
+    """A new account is registered. An account that is registered stays one time."""
+    added = [
+        repository.add_account(account)
+        for account in ("seb-debit", "revolut", "seb-debit")
+    ]
+
+    assert added == [True, True, False]
+    assert repository.list_accounts() == ("revolut", "seb-debit")
 
 
 def test_lists_added_transactions_in_order(repository: TransactionRepository) -> None:

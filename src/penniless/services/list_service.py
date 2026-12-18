@@ -31,6 +31,18 @@ class ListService:
         """
         return self._repository.list_all()
 
+    def list_accounts(self) -> tuple[str, ...]:
+        """Return the names of the registered accounts, sorted.
+
+        Returns:
+            The names of the registered accounts.
+
+        Raises:
+            StorageError: If the repository cannot read the accounts. The
+                service does not change the error of the repository.
+        """
+        return self._repository.list_accounts()
+
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Return the register of ingested exports, in the order of first ingestion.
 

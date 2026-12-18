@@ -148,6 +148,20 @@ MIGRATIONS: tuple[str, ...] = (
     JOIN transaction_kinds AS k ON k.transaction_id = t.id
     GROUP BY t.account, month;
     """,
+    # An export can be ingested only for a registered account. Thus a
+    # misspelled account name cannot make a second account for the same
+    # money. This script registers each account that the stored exports and
+    # transactions use. The empty account of an old export is not a name.
+    """
+    CREATE TABLE accounts
+    (
+        name TEXT PRIMARY KEY
+    );
+    INSERT INTO accounts (name)
+    SELECT account FROM exports WHERE account <> ''
+    UNION
+    SELECT account FROM transactions;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

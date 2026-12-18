@@ -30,13 +30,22 @@ OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.c
 SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
 
 
+def add_accounts(database_path: Path, *accounts: str) -> None:
+    """Register the accounts, so that the test can ingest exports of them."""
+    for account in accounts:
+        assert main(["add-account", account], database_path=database_path) == 0
+
+
 def test_main_ingests_an_export(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Main reads the fixture through the real adapters and returns 0."""
+    database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
+
     exit_code = main(
         ["ingest", str(FIXTURE), "--account", "revolut-main"],
-        database_path=tmp_path / "penniless.sqlite",
+        database_path=database_path,
     )
 
     assert exit_code == 0
@@ -48,6 +57,7 @@ def test_transactions_stay_stored_between_runs(
 ) -> None:
     """A second run of main lists the transactions that the first run ingested."""
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
     main(
         ["ingest", str(FIXTURE), "--account", "revolut-main"],
         database_path=database_path,
@@ -70,6 +80,7 @@ def test_exports_lists_a_file_that_was_ingested_twice_once(
     Its row count is the line count of the file without the header, one time.
     """
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
     for _ in range(2):
         main(
             ["ingest", str(FIXTURE), "--account", "revolut-main"],
@@ -91,6 +102,7 @@ def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
 ) -> None:
     """Rebuild makes the deleted transactions again from the stored rows."""
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
     main(
         ["ingest", str(FIXTURE), "--account", "revolut-main"],
         database_path=database_path,
@@ -119,6 +131,7 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     rows of both exports and stores 7 transactions, the same as the ingests.
     """
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
     for export in (FIXTURE, OVERLAP_FIXTURE, FIXTURE):
         main(
             ["ingest", str(export), "--account", "revolut-main"],
@@ -142,6 +155,7 @@ def test_report_monthly_reads_the_stored_transactions(
 ) -> None:
     """After an ingest, the monthly report has a row for the ingested account."""
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
     main(
         ["ingest", str(FIXTURE), "--account", "revolut-main"],
         database_path=database_path,
@@ -170,6 +184,7 @@ def test_report_monthly_shows_the_account_of_each_source(
     transfer and not income.
     """
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut", "seb-debit", "seb-credit")
     seb_credit_export = tmp_path / "transactions.xlsx"
     seb_credit_export.write_bytes(xlsx(FIXTURE_ROWS))
     ingest_exit_codes = [
@@ -213,6 +228,7 @@ def test_a_top_up_from_the_card_account_to_revolut_is_a_transfer(
     do not include it. A rebuild gives the same pair and the same report.
     """
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut", "seb-credit")
     seb_credit_export = tmp_path / "top-up.xlsx"
     seb_credit_export.write_bytes(
         xlsx(
@@ -261,6 +277,7 @@ def test_ingest_of_an_export_from_an_unknown_source_fails(
 ) -> None:
     """No export reader recognizes the export. Main returns 1 and stores nothing."""
     database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "seb-credit")
     export_path = tmp_path / "statement.xlsx"
     export_path.write_bytes(b"PK\x03\x04\x14\x00\x06\x00\x08\x00\xee\x9d")
 
@@ -278,6 +295,28 @@ def test_ingest_of_an_export_from_an_unknown_source_fails(
         " none of them\n"
     )
     assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
+
+
+def test_an_account_stays_registered_between_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An account that one run registers lets a later run ingest its export."""
+    database_path = tmp_path / "penniless.sqlite"
+    misspelled = main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    add_accounts(database_path, "revolut-main")
+    ingested = main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    capsys.readouterr()
+
+    main(["accounts"], database_path=database_path)
+
+    assert (misspelled, ingested) == (1, 0)
+    assert capsys.readouterr().out == "revolut-main\nlisted 1 accounts\n"
 
 
 def test_main_makes_the_database_in_the_data_folder(

@@ -28,7 +28,7 @@ from penniless.ports import (
     StoredCounts,
     TransactionRepository,
 )
-from penniless.services.ingest_service import IngestService
+from penniless.services.ingest_service import IngestService, UnknownAccountError
 
 ACCOUNT = "revolut-a"
 NAME = "revolut-export.csv"
@@ -145,8 +145,14 @@ def reader() -> StubExportReader:
 
 @pytest.fixture
 def repository() -> TransactionRepository:
-    """Build a new, empty in-memory repository."""
-    return InMemoryTransactionRepository()
+    """Build an in-memory repository that has only the registered accounts.
+
+    The accounts are ACCOUNT and "seb-credit".
+    """
+    repository = InMemoryTransactionRepository()
+    repository.add_account(ACCOUNT)
+    repository.add_account("seb-credit")
+    return repository
 
 
 @pytest.fixture
@@ -328,6 +334,51 @@ def test_total_of_an_empty_export_is_a_decimal_zero(
 
     assert report.total == Decimal(0)
     assert type(report.total) is Decimal
+
+
+def test_ingest_of_an_account_that_is_not_registered_reads_and_stores_nothing(
+    service: IngestService,
+    reader: StubExportReader,
+    repository: TransactionRepository,
+) -> None:
+    """A misspelled account does not make a second account for the same money.
+
+    The error names the account and gives the registered accounts.
+    """
+    reader.given_transactions = (make_transaction(),)
+
+    with pytest.raises(UnknownAccountError) as excinfo:
+        service.ingest(io.BytesIO(b"abc"), NAME, "revolut-b")
+
+    assert str(excinfo.value) == (
+        "account must be a registered account, got 'revolut-b'"
+    )
+    assert excinfo.value.account == "revolut-b"
+    assert excinfo.value.registered == (ACCOUNT, "seb-credit")
+    assert reader.received_exports == []
+    assert repository.list_exports() == ()
+    assert repository.list_all() == ()
+
+
+def test_add_account_registers_the_account_one_time(
+    service: IngestService, repository: TransactionRepository
+) -> None:
+    """The service tells if the account is new. A second add changes nothing."""
+    added = [service.add_account("seb-debit") for _ in range(2)]
+
+    assert added == [True, False]
+    assert repository.list_accounts() == (ACCOUNT, "seb-credit", "seb-debit")
+
+
+@pytest.mark.parametrize("account", ["", "  "])
+def test_add_account_rejects_a_blank_account(
+    service: IngestService, repository: TransactionRepository, account: str
+) -> None:
+    """A blank name is not an account. The service registers nothing."""
+    with pytest.raises(ValueError, match=r"account must not be blank, got"):
+        service.add_account(account)
+
+    assert repository.list_accounts() == (ACCOUNT, "seb-credit")
 
 
 BAD_EXPORT_STEPS = pytest.mark.parametrize(
@@ -707,6 +758,7 @@ def test_after_a_failed_store_of_the_links_the_next_ingest_stores_them(
     An ingest of the same export again finds the pair and stores the link.
     """
     repository = ReplaceTransfersFailsOnceRepository()
+    repository.add_account(ACCOUNT)
     service = IngestService((reader,), repository, lambda: NOW)
     top_up = make_top_up()
     reader.given_transactions = (top_up.outgoing, top_up.incoming)

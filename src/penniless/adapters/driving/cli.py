@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from penniless.ports import InvalidExportError, StorageError
-from penniless.services.ingest_service import IngestService
+from penniless.services.ingest_service import IngestService, UnknownAccountError
 from penniless.services.list_service import ListService
 from penniless.services.report_service import ReportService
 
@@ -26,8 +26,16 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest.add_argument(
         "--account",
         required=True,
-        help="The account of the transactions in the export.",
+        help="The account of the transactions in the export. It must be"
+        " registered with add-account.",
     )
+
+    add_account = commands.add_parser(
+        "add-account",
+        help="Register an account, so that exports of that account can be ingested.",
+    )
+    add_account.add_argument("account", help="The name of the account.")
+    commands.add_parser("accounts", help="Print the registered accounts.")
 
     commands.add_parser(
         "rebuild",
@@ -68,8 +76,10 @@ def run(
 
     Args:
         argv: The arguments of the command line, without the program name.
-        ingest_service: The service that the ingest and rebuild commands use.
-        list_service: The service that the list and exports commands use.
+        ingest_service: The service that the ingest, rebuild and add-account
+            commands use.
+        list_service: The service that the list, exports and accounts
+            commands use.
         report_service: The service that the report command uses.
 
     Returns:
@@ -82,6 +92,10 @@ def run(
     """
     args = _build_parser().parse_args(argv)
 
+    if args.command == "add-account":
+        return _add_account(args.account, ingest_service)
+    if args.command == "accounts":
+        return _accounts(list_service)
     if args.command == "rebuild":
         return _rebuild(ingest_service)
     if args.command == "list":
@@ -91,6 +105,37 @@ def run(
     if args.command == "report":
         return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
+
+
+def _add_account(account: str, ingest_service: IngestService) -> int:
+    try:
+        added = ingest_service.add_account(account)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+    except StorageError as err:
+        _print_error(f"failed to register the account: {err}")
+        return 1
+
+    print(
+        f"registered the account {account!r}"
+        if added
+        else f"the account {account!r} is registered already"
+    )
+    return 0
+
+
+def _accounts(list_service: ListService) -> int:
+    try:
+        accounts = list_service.list_accounts()
+    except StorageError as err:
+        _print_error(f"failed to list the accounts: {err}")
+        return 1
+
+    for account in accounts:
+        print(account)
+    print(f"listed {len(accounts)} accounts")
+    return 0
 
 
 def _rebuild(ingest_service: IngestService) -> int:
@@ -198,6 +243,13 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
     try:
         with export_file:
             report = ingest_service.ingest(export_file, export_path.name, account_name)
+    except UnknownAccountError as err:
+        registered = ", ".join(err.registered) or "none"
+        _print_error(
+            f"failed to ingest {export_path}: {err}. Registered accounts:"
+            f" {registered}. To add one, use: penniless add-account NAME"
+        )
+        return 1
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")
         return 1
