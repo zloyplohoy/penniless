@@ -452,6 +452,9 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
         pytest.param("amount", "Amount", "abc", id="amount-text"),
         pytest.param("amount", "Amount", "NaN", id="amount-nan"),
         pytest.param("amount", "Amount", "Infinity", id="amount-infinity"),
+        pytest.param("amount", "Amount", "-237.001", id="amount-below-ore"),
+        pytest.param("amount", "Amount", "-1E+16", id="amount-over-limit"),
+        pytest.param("fee", "Fee", "0.005", id="fee-below-ore"),
         pytest.param("fee", "Fee", "abc", id="fee-text"),
         pytest.param("started", "Started Date", "2026-10-01", id="started-no-time"),
         pytest.param(
@@ -477,6 +480,16 @@ def test_rejects_bad_value(
         read(reader, export)
 
     assert_line_error(excinfo.value, 3, column, repr(value))
+
+
+def test_rejects_an_amount_minus_fee_over_the_limit(reader: ExportReader) -> None:
+    """Amount and Fee can each be below the limit while their difference is not."""
+    export = export_of(row(amount="-9000000000000000.00", fee="9000000000000000.00"))
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        read(reader, export)
+
+    assert_line_error(excinfo.value, 2, "Amount minus Fee")
 
 
 @pytest.mark.parametrize(

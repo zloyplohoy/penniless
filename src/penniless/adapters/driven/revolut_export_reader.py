@@ -11,7 +11,14 @@ from io import TextIOWrapper
 from typing import BinaryIO
 from zoneinfo import ZoneInfo
 
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    AMOUNT_LIMIT,
+    AMOUNT_QUANTUM,
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+)
 from penniless.ports import InvalidExportError
 
 _SOURCE = "Revolut CSV"
@@ -249,10 +256,15 @@ def _completed_rows(rows: tuple[ExportRow, ...]) -> Iterator[_CompletedRow]:
             product=row.cell("Product"),
             type=row.cell("Type"),
             started_at=row.started_at(),
-            amount_cell=row.decimal("Amount"),
-            fee=row.decimal("Fee"),
+            amount_cell=row.money("Amount"),
+            fee=row.money("Fee"),
             description=row.non_empty_cell("Description"),
         )
+        if not abs(completed.amount) < AMOUNT_LIMIT:
+            raise row.error(
+                f"Amount minus Fee must be less than {AMOUNT_LIMIT} in absolute"
+                f" value, got {completed.amount}"
+            )
         balance = row.decimal("Balance")
         previous_balance = previous_balances.get(completed.product)
         if previous_balance is not None:
@@ -333,6 +345,22 @@ class _Row:
         if not number.is_finite():
             raise self.error(f"{column} must be finite, got {cell_text!r}")
         return number
+
+    def money(self, column: str) -> Decimal:
+        cell_text = self.cell(column)
+        amount = self.decimal(column)
+        # The limit check comes first. Then quantize cannot fail, because
+        # the result has fewer digits than the decimal context allows.
+        if not abs(amount) < AMOUNT_LIMIT:
+            raise self.error(
+                f"{column} must be less than {AMOUNT_LIMIT} in absolute value,"
+                f" got {cell_text!r}"
+            )
+        if amount.quantize(AMOUNT_QUANTUM) != amount:
+            raise self.error(
+                f"{column} must be a multiple of {AMOUNT_QUANTUM}, got {cell_text!r}"
+            )
+        return amount
 
     def started_at(self) -> datetime:
         cell_text = self.non_empty_cell("Started Date")
