@@ -264,18 +264,20 @@ class ExportReader(Protocol):
         format.
 
         The method reads only as much of the export as it needs, for example
-        the header. The caller owns the stream. The method does not close it,
-        and it does not move back to the start. Thus the caller gives a new
-        stream to each export reader.
+        the header of a CSV file or the title of a sheet. The caller owns the
+        stream. The method does not close it, and it does not move back to
+        the start. Thus the caller gives a new stream to each export reader.
 
-        The method uses the same rule that ``rows`` uses for the header. Thus
-        if the method returns True, ``rows`` does not reject the header.
+        The method uses the same rule that ``rows`` uses for the start of the
+        export. Thus if the method returns True, ``rows`` does not reject the
+        start of the export.
 
         Args:
             export: The export as a binary stream, at its start.
 
         Returns:
-            True if the export has the header of this source. False for any
+            True if the start of the export has the format of this source,
+            for example its header or its title. False for any
             other content, for example an empty export, an export of a
             different source, text in a different encoding, or a binary
             file. The method does not raise for such content.
@@ -296,15 +298,22 @@ class ExportReader(Protocol):
 
         Returns:
             All rows of the export in the order of the file, also the rows
-            that give no transaction. The header is not a row. The read is all
-            or nothing: the tuple is complete before the method returns.
+            that give no transaction. The read is all or nothing: the tuple
+            is complete before the method returns.
+
+            The adapter decides which lines of the export are rows. It keeps
+            each line that ``transactions`` needs, because a rebuild has only
+            the stored rows. For example, a CSV reader uses the header for
+            the column names and does not keep it as a row. A reader of a
+            report with sections keeps the title, section and total lines as
+            rows, because they tell the section of each line below them.
 
         Raises:
-            InvalidExportError: If the export is bad: the encoding is wrong,
-                the export is not valid in the format of the source, the
-                header is missing or does not have the columns of the source,
-                or a row has too few or too many cells. Then the method
-                returns no rows.
+            InvalidExportError: If the export is bad, for example: the
+                encoding is wrong, the export is not valid in the format of
+                the source, the header is missing or does not have the
+                columns of the source, or a row has too few or too many
+                cells. Then the method returns no rows.
         """
         ...
 
@@ -361,9 +370,9 @@ class InvalidExportError(Exception):
             ``"Unknown source"`` if no export reader recognizes the export.
         problem: What is wrong, for example
             ``"header must be present, got an empty file"``.
-        line: The line in the export file where the problem is. The header is
-            line 1. ``None`` if the problem is in the whole export, for
-            example a wrong header or a wrong encoding.
+        line: The line in the export file where the problem is. The first
+            line of the file is line 1. ``None`` if the problem is in the
+            whole export, for example a wrong header or a wrong encoding.
     """
 
     def __init__(self, source: str, problem: str, line: int | None = None) -> None:

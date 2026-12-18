@@ -156,10 +156,12 @@ class ExportRow:
     read its cells. An export reader converts rows to transactions.
 
     Attributes:
-        line: The line in the export file where the row is. The header is
-            line 1.
-        cells: The text of each cell, by column name, in the order of the
-            columns in the export.
+        line: The line in the export file where the row is. The first line
+            of the file is line 1. In a sheet, a line is a sheet row.
+        cells: The text of each cell, by the name of its column, in the
+            order of the columns in the export. The source gives the column
+            names, for example the header of a CSV file or the column letters
+            of a sheet.
     """
 
     line: int
@@ -193,7 +195,7 @@ class SourceRow:
     Attributes:
         sha256: The SHA-256 hash of the export, as in ``IngestedExport``.
         line: The line of the row in the export, as in ``ExportRow``. The
-            header is line 1.
+            first line of the file is line 1.
     """
 
     sha256: str
