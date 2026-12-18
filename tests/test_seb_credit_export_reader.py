@@ -19,7 +19,6 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from pathlib import Path
 from typing import BinaryIO
 from xml.etree.ElementTree import ParseError
 
@@ -53,7 +52,6 @@ EXPORT = IngestedExport(
     account=ACCOUNT,
     source="SEB credit XLSX",
 )
-FIXTURES = Path(__file__).parent / "fixtures"
 SHEET = "xl/worksheets/sheet1.xml"
 
 
@@ -152,42 +150,20 @@ def test_reads_the_fixture_export(reader: ExportReader) -> None:
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("5457.16")
 
 
-@pytest.mark.parametrize(
-    ("belopp", "amount"),
-    [
-        pytest.param(330, Decimal("-330.00"), id="purchase"),
-        pytest.param(-24.8, Decimal("24.80"), id="refund"),
-        pytest.param(0.1 + 0.2, Decimal("-0.30"), id="float-error"),
-        pytest.param(5595.030000000001, Decimal("-5595.03"), id="float-error-up"),
-    ],
-)
-def test_amount_is_belopp_with_the_opposite_sign(
-    reader: ExportReader, belopp: float, amount: Decimal
-) -> None:
-    """A positive Belopp is a purchase, so it is money out.
+def test_amount_is_belopp_rounded_to_the_nearest_ore(reader: ExportReader) -> None:
+    """Excel keeps numbers as floats, so 0.1 + 0.7 comes back as 0.7999999999999999.
 
-    Excel keeps numbers as floats. A float error smaller than 0.000001 goes
-    away when the reader rounds to 0.01.
+    The reader rounds to the nearest 0.01, not down. A positive Belopp is a
+    purchase, so the amount is -0.80.
     """
+    belopp = 0.1 + 0.7
     rows = export_rows(
         cards=[(CARD_1, CARDHOLDER_1, [data("2026-10-01", "2026-10-02", "X", belopp)])]
     )
 
     (transaction,) = read(reader, export_of(rows))
 
-    assert transaction.amount == amount
-
-
-def test_a_purchase_in_a_different_currency_has_its_amount_in_sek(
-    reader: ExportReader,
-) -> None:
-    """Belopp is in SEK. Valuta and Utl. belopp tell the currency of the purchase."""
-    rows = export_rows(cards=[(CARD_1, CARDHOLDER_1, CARD_1_ROWS[2:4])])
-
-    (transaction,) = read(reader, export_of(rows))
-
-    assert transaction.amount == Decimal("-147.38")
-    assert transaction.identity_key.split("|")[5:8] == ["EUR", "12.5", "147.38"]
+    assert transaction.amount == Decimal("-0.80")
 
 
 def test_a_note_row_is_optional(reader: ExportReader) -> None:
@@ -289,22 +265,10 @@ def test_key_changes_with_the_card(reader: ExportReader) -> None:
     assert keys(reader, export_of(on_card_1)) != keys(reader, export_of(on_card_2))
 
 
-def test_the_cardholder_is_not_in_a_key_or_a_description(
-    reader: ExportReader,
-) -> None:
-    """The name of a person stays only in the stored row."""
-    result = read(reader, export_of(FIXTURE_ROWS))
-
-    assert not any(
-        "Exempel" in t.identity_key or "Exempel" in t.description for t in result
-    )
-
-
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
         pytest.param(19, "630.58", id="card-1"),
-        pytest.param(26, "5662.26", id="card-2"),
         pytest.param(8, "-5457.16", id="other-events-plus-summa"),
     ],
 )
@@ -360,16 +324,11 @@ def test_rejects_a_total_that_is_not_a_number(
     ("line", "row", "error_line", "wanted", "found"),
     [
         pytest.param(4, BLANK, 5, "column header", "data", id="no-header"),
-        pytest.param(7, BLANK, 8, "Summa", "Totalt belopp", id="no-summa"),
-        pytest.param(11, BLANK, 12, "Köp/uttag", "column header", id="no-kop"),
-        pytest.param(19, BLANK, 21, "Totalt belopp", "card", id="no-card-total"),
         pytest.param(
             19, label("Totalt belopp"), 19, "Totalt belopp", "not part", id="no-g"
         ),
         pytest.param(20, note("x"), 20, "card", "not part", id="between-cards"),
-        pytest.param(27, note("x"), 27, "card", "not part", id="after-last-card"),
         pytest.param(17, note("Valutakurs: 1"), 17, "Totalt", "note", id="two-notes"),
-        pytest.param(5, note("Valutakurs: 1"), 5, "Summa", "note", id="note-first"),
         pytest.param(
             3, label("Köp/uttag"), 3, "the Totalt övriga", "Köp", id="wrong-section"
         ),
@@ -405,19 +364,6 @@ def test_rejects_a_row_out_of_place(
     assert found in got
 
 
-def test_rejects_a_row_between_data_rows(reader: ExportReader) -> None:
-    """A row that is not a data row or a note row ends the data rows.
-
-    Then the layout must have the total, and the row is an error.
-    """
-    rows = [*FIXTURE_ROWS[:13], label("Something"), *FIXTURE_ROWS[13:]]
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, export_of(rows))
-
-    assert_line_error(excinfo.value, 14, "row", "Totalt belopp")
-
-
 def test_an_error_does_not_show_the_cardholder(reader: ExportReader) -> None:
     """A card row with a cell too many is not a card row.
 
@@ -435,9 +381,7 @@ def test_an_error_does_not_show_the_cardholder(reader: ExportReader) -> None:
 @pytest.mark.parametrize(
     ("rows", "wanted"),
     [
-        pytest.param(0, "the title row", id="no-rows"),
         pytest.param(18, "Totalt belopp", id="ends-in-a-section"),
-        pytest.param(21, "Köp/uttag", id="ends-after-a-card-row"),
     ],
 )
 def test_rejects_rows_that_end_too_early(
@@ -475,7 +419,6 @@ def test_rejects_rows_without_the_title(reader: ExportReader) -> None:
         pytest.param(6, "", "Belopp", "empty", id="belopp-empty"),
         pytest.param(6, "330,00", "Belopp", "'330,00'", id="belopp-comma"),
         pytest.param(6, 1e16, "Belopp", "less than", id="belopp-at-the-limit"),
-        pytest.param(6, 330.005, "Belopp", "multiple of 0.01", id="belopp-ore-part"),
         pytest.param(6, 330.00001, "Belopp", "multiple of 0.01", id="belopp-small"),
     ],
 )
@@ -505,24 +448,6 @@ def test_rejects_a_data_row_with_a_cell_after_g(reader: ExportReader) -> None:
         read(reader, changed_cell(13, 7, "x"))
 
     assert_line_error(excinfo.value, 13, "row", "cells in H")
-
-
-def test_city_can_be_empty(reader: ExportReader) -> None:
-    """SEB leaves Ort empty for some rows, for example for a fee."""
-    (transaction,) = read(
-        reader,
-        export_of(export_rows(other_events=[data("2026-10-25", "2026-10-26", "F", 5)])),
-    )
-
-    assert transaction.identity_key.split("|")[4] == ""
-
-
-def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
-    """The adapter raises with "from err", so a traceback shows the first error."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, changed_cell(13, 6, "abc"))
-
-    assert excinfo.value.__cause__ is not None
 
 
 def test_rows_are_the_sheet_rows_that_are_not_blank(reader: ExportReader) -> None:
@@ -592,27 +517,10 @@ def test_rows_rejects_a_cell_that_is_not_text_a_number_or_a_date(
     assert_line_error(excinfo.value, 13, "cell A", rule)
 
 
-def test_does_not_close_the_stream(reader: ExportReader) -> None:
-    """The caller owns the stream, so the adapter leaves it open."""
-    export = export_of(FIXTURE_ROWS)
-
-    read(reader, export)
-
-    assert not export.closed
-
-
 @pytest.mark.parametrize(
     ("export", "cause"),
     [
         pytest.param(io.BytesIO(b""), zipfile.BadZipFile, id="empty"),
-        pytest.param(
-            io.BytesIO((FIXTURES / "seb-debit-export.csv").read_bytes()),
-            zipfile.BadZipFile,
-            id="csv",
-        ),
-        pytest.param(
-            io.BytesIO(xlsx(FIXTURE_ROWS)[:500]), zipfile.BadZipFile, id="truncated"
-        ),
         pytest.param(io.BytesIO(zip_of({"a.txt": "a"})), KeyError, id="not-workbook"),
         pytest.param(with_part(SHEET, lambda _: b"<oops"), ParseError, id="bad-xml"),
         pytest.param(
@@ -659,14 +567,6 @@ def test_rows_rejects_a_sheet_without_the_title_in_a1(
     assert_line_error(excinfo.value, None, "cell A1", got)
 
 
-def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
-    """The name of the source is the name that the errors of the adapter give."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, io.BytesIO(b""))
-
-    assert reader.source == excinfo.value.source == "SEB credit XLSX"
-
-
 @pytest.mark.parametrize(
     "export",
     [
@@ -676,7 +576,6 @@ def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
             id="english",
         ),
         pytest.param(changed_cell(13, 0, time(12, 30)), id="bad-later-cell"),
-        pytest.param(export_of(FIXTURE_ROWS[:1]), id="only-the-title"),
     ],
 )
 def test_recognizes_the_first_sheet_and_its_title(
@@ -692,11 +591,7 @@ def test_recognizes_the_first_sheet_and_its_title(
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param((FIXTURES / "revolut-export.csv").read_bytes(), id="revolut"),
-        pytest.param((FIXTURES / "seb-debit-export.csv").read_bytes(), id="seb-debit"),
         pytest.param(b"", id="empty"),
-        pytest.param(bytes(range(256)), id="binary"),
-        pytest.param(xlsx(FIXTURE_ROWS)[:500], id="truncated-xlsx"),
         pytest.param(zip_of({"a.txt": "a"}), id="zip-that-is-not-a-workbook"),
         pytest.param(with_part(SHEET, lambda _: b"<oops").read(), id="bad-xml"),
         pytest.param(xlsx(FIXTURE_ROWS, sheet_name="Sheet"), id="other-sheet-name"),

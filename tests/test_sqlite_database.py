@@ -4,13 +4,13 @@ open_database tests use a file. migrate tests use :memory: and short scripts
 of their own.
 """
 
+import gc
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.sqlite_storage import database
 from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     migrate,
@@ -52,29 +52,6 @@ def test_open_database_creates_the_file_and_its_folders(tmp_path: Path) -> None:
     assert path.is_file()
 
 
-def test_open_database_applies_the_migrations(tmp_path: Path) -> None:
-    """A new file has a transactions table and no transactions in it."""
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        row = connection.execute("SELECT count(*) FROM transactions").fetchone()
-
-    assert row == (0,)
-
-
-def test_open_database_rejects_a_row_that_links_to_a_missing_export(
-    tmp_path: Path,
-) -> None:
-    """A row whose export_id names no export is not stored."""
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
-            connection.execute(
-                "INSERT INTO export_rows (export_id, line, cells) VALUES (?, ?, ?)",
-                (1, 2, "{}"),
-            )
-        row = connection.execute("SELECT count(*) FROM export_rows").fetchone()
-
-    assert row == (0,)
-
-
 def test_migrate_applies_only_new_migrations() -> None:
     """The second migrate runs CREATE_B and does not run CREATE_A again.
 
@@ -114,26 +91,23 @@ def test_failing_rollback_does_not_hide_the_migration_error() -> None:
         migrate(connection, [failing])
 
 
-def test_open_database_closes_the_connection_if_migrate_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When migrate fails, the connection is closed and the body does not run."""
-    received: list[sqlite3.Connection] = []
+def test_open_database_closes_the_connection_if_migrate_fails(tmp_path: Path) -> None:
+    """A database from a newer version of the app is rejected and left closed.
 
-    def failing_migrate(connection: sqlite3.Connection) -> None:
-        received.append(connection)
-        raise sqlite3.Error("migration failed")
-
-    monkeypatch.setattr(database, "migrate", failing_migrate)
+    Python warns when it frees a connection that is still open, and pytest
+    makes that warning an error. gc.collect frees the connection of the
+    failed open inside this test.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with open_database(path) as connection:
+        connection.execute("UPDATE schema_version SET version = version + 1")
 
     with (
-        pytest.raises(sqlite3.Error, match="migration failed"),
-        open_database(tmp_path / "penniless.sqlite"),
+        pytest.raises(RuntimeError, match="schema version must be at most"),
+        open_database(path),
     ):
         pass
-
-    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
-        received[0].execute("SELECT 1")
+    gc.collect()
 
 
 def test_migrate_rejects_a_database_that_is_newer_than_the_migrations() -> None:

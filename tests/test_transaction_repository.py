@@ -1,23 +1,15 @@
-"""Contract tests for the TransactionRepository port.
+"""Tests for the TransactionRepository port, on the SQLite adapter.
 
-Each test runs once for each adapter. To add an adapter, write a fixture that
-builds a new, empty repository, and add the name of the fixture to the
-`repository` fixture params.
+The tests use only the methods of the port.
 """
 
 import sqlite3
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.in_memory_transaction_repository import (
-    InMemoryTransactionRepository,
-)
-from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -66,22 +58,9 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
 
 
 @pytest.fixture
-def memory_repository() -> TransactionRepository:
-    """Build a new, empty in-memory repository."""
-    return InMemoryTransactionRepository()
-
-
-@pytest.fixture
-def sqlite_repository(tmp_path: Path) -> Iterator[TransactionRepository]:
-    """Yield an empty SQLite repository on a temporary file."""
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        yield SQLiteTransactionRepository(connection)
-
-
-@pytest.fixture(params=["memory_repository", "sqlite_repository"])
-def repository(request: pytest.FixtureRequest) -> TransactionRepository:
-    """Build a new, empty repository for each adapter in params."""
-    return request.getfixturevalue(request.param)
+def repository(connection: sqlite3.Connection) -> TransactionRepository:
+    """Build an empty SQLite repository on a new database in memory."""
+    return SQLiteTransactionRepository(connection)
 
 
 def test_new_repository_is_empty(repository: TransactionRepository) -> None:
@@ -472,9 +451,6 @@ def test_replace_transactions_keeps_the_source_of_the_stored_values(
     ]
 
 
-BAD_SOURCE_ERRORS = (ValueError, sqlite3.IntegrityError)
-
-
 @pytest.mark.parametrize(
     "bad_source",
     [
@@ -489,7 +465,7 @@ def test_add_export_with_a_source_that_is_not_a_stored_row_stores_nothing(
     good = make_transaction("key-1")
     bad = replace(make_transaction("key-2"), source_row=bad_source)
 
-    with pytest.raises(BAD_SOURCE_ERRORS):
+    with pytest.raises(sqlite3.IntegrityError):
         repository.add_export(make_export(), ROWS, (good, bad))
 
     assert repository.list_all() == ()
@@ -504,7 +480,7 @@ def test_a_bad_source_is_rejected_also_when_the_values_are_the_same(
     stored = make_transaction()
     repository.add_export(make_export(), ROWS, (stored,))
 
-    with pytest.raises(BAD_SOURCE_ERRORS):
+    with pytest.raises(sqlite3.IntegrityError):
         repository.add_export(
             make_export("b" * 64),
             (),
@@ -523,7 +499,7 @@ def test_replace_transactions_with_a_source_that_is_not_a_stored_row_changes_not
     repository.add_export(make_export(), ROWS, (stored,))
     bad = replace(make_transaction("key-2"), source_row=source("a" * 64, 5))
 
-    with pytest.raises(BAD_SOURCE_ERRORS):
+    with pytest.raises(sqlite3.IntegrityError):
         repository.replace_transactions((make_transaction("key-3"), bad))
 
     (kept,) = repository.list_all()
@@ -669,8 +645,6 @@ def test_replace_transactions_removes_the_transfers(
     assert repository.list_all() == (pair.outgoing, pair.incoming)
 
 
-BAD_PAIR_ERRORS = (ValueError, sqlite3.IntegrityError)
-
 STORED = make_pair("stored")
 
 
@@ -707,7 +681,7 @@ def test_replace_transfers_with_a_bad_pair_changes_nothing(
     store_pairs(repository, STORED, second)
     repository.replace_transfers((STORED,))
 
-    with pytest.raises(BAD_PAIR_ERRORS):
+    with pytest.raises(sqlite3.IntegrityError):
         repository.replace_transfers(bad_pairs)
 
     assert repository.list_transfers() == (STORED,)

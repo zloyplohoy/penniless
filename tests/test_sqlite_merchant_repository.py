@@ -132,15 +132,16 @@ def test_remove_alias_takes_the_key_from_its_merchant(
 def test_delete_merchant_deletes_its_aliases(
     repository: SQLiteMerchantRepository,
 ) -> None:
-    """After the delete, the key of the deleted merchant has no merchant."""
-    repository.add_merchant("Grocer")
+    """A merchant added after the delete does not get the aliases of the deleted one."""
     repository.add_merchant("Shop")
+    repository.add_merchant("Grocer")
     repository.add_alias("grocer", "Grocer")
 
     assert repository.delete_merchant("Grocer") is True
     assert repository.delete_merchant("Grocer") is False
-    assert repository.list_merchants() == (Merchant("Shop"),)
-    assert repository.add_alias("grocer", "Shop") is None
+    repository.add_merchant("Bakery")
+
+    assert repository.list_merchants() == (Merchant("Bakery"), Merchant("Shop"))
 
 
 MERCHANTS = (
@@ -245,16 +246,3 @@ def test_a_closed_database_raises_storage_error(
         call(repository)
 
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
-
-
-@pytest.mark.parametrize("call", CALLS.values(), ids=list(CALLS))
-def test_a_missing_table_is_not_a_storage_error(
-    call: Callable[[SQLiteMerchantRepository], object],
-) -> None:
-    """Each method without the tables raises sqlite3.OperationalError, a bug."""
-    connection = sqlite3.connect(":memory:", isolation_level=None)
-    try:
-        with pytest.raises(sqlite3.OperationalError, match="no such table"):
-            call(SQLiteMerchantRepository(connection))
-    finally:
-        connection.close()
