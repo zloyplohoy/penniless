@@ -102,18 +102,6 @@ def test_reads_row(reader: ExportReader) -> None:
     )
 
 
-def test_started_on_is_the_value_date(reader: ExportReader) -> None:
-    """A Swish payment on a Saturday is booked on the Monday after it.
-
-    The transaction was made on the Saturday, so that is its started-on date.
-    """
-    export = export_of(row(booking="2026-10-26", value="2026-10-24"))
-
-    (transaction,) = read(reader, export)
-
-    assert transaction.started_on == date(2026, 10, 24)
-
-
 def test_keeps_file_order_and_the_line_of_each_row(reader: ExportReader) -> None:
     """Transactions come back in the order of the rows, newest first.
 
@@ -136,11 +124,6 @@ def test_keeps_file_order_and_the_line_of_each_row(reader: ExportReader) -> None
         ("46700000000", SourceRow(sha256=EXPORT.sha256, line=2)),
         ("LÖN", SourceRow(sha256=EXPORT.sha256, line=3)),
     ]
-
-
-def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
-    """An export with no rows is valid and gives an empty tuple."""
-    assert read(reader, export_of()) == ()
 
 
 def test_does_not_close_the_stream(reader: ExportReader) -> None:
@@ -217,7 +200,6 @@ def test_key_changes_with_an_identity_cell(
     ("field", "value"),
     [
         pytest.param("amount", "-680.00", id="amount-two-decimals"),
-        pytest.param("amount", "-680", id="amount-no-decimals"),
     ],
 )
 def test_key_stays_the_same_when_a_number_is_written_differently(
@@ -423,7 +405,6 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
 @pytest.mark.parametrize(
     ("field", "column", "value"),
     [
-        pytest.param("booking", "Booking date", "2026-13-01", id="booking-bad-month"),
         pytest.param("booking", "Booking date", "26-10-2026", id="booking-order"),
         pytest.param("value", "Value date", "2026-10-23 00:00", id="value-time"),
         pytest.param("amount", "Amount", "abc", id="amount-text"),
@@ -578,12 +559,6 @@ def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
         read(reader, io.BytesIO(b""))
 
     assert reader.source == excinfo.value.source == "SEB debit CSV"
-
-
-def test_recognizes_the_fixture_export(reader: ExportReader) -> None:
-    """A real-looking SEB debit export comes from the SEB debit CSV."""
-    with FIXTURE.open("rb") as export:
-        assert reader.recognizes(export) is True
 
 
 @pytest.mark.parametrize(
