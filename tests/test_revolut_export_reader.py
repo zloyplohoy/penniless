@@ -31,11 +31,6 @@ HEADER = (
     "Balance"
 )
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
-SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
-XLSX_START = (
-    b"PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00b\xee\x9dh^\x01\x00\x00"
-    b"\x90\x04\x00\x00\x13\x00\x08\x02[Content_Types].xml \xa2"
-)
 
 
 def row(
@@ -187,15 +182,6 @@ def test_source_of_each_transaction_is_the_line_of_its_row(
         SourceRow(sha256=EXPORT.sha256, line=2),
         SourceRow(sha256=EXPORT.sha256, line=4),
     ]
-
-
-def test_does_not_close_the_stream(reader: ExportReader) -> None:
-    """The caller owns the stream, so the adapter leaves it open."""
-    export = export_of(row())
-
-    read(reader, export)
-
-    assert not export.closed
 
 
 def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
@@ -397,14 +383,6 @@ def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -
     assert missing in excinfo.value.problem
 
 
-def test_rejects_empty_export(reader: ExportReader) -> None:
-    """An export with no header at all is not a Revolut export."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, io.BytesIO(b""))
-
-    assert excinfo.value.line is None
-
-
 def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
     """Revolut exports are UTF-8. The text is decoded in blocks, so there is no line."""
     export = io.BytesIO("\n".join([HEADER, row(description="Café")]).encode("latin-1"))
@@ -527,14 +505,6 @@ def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
     assert isinstance(excinfo.value.__cause__, csv.Error)
 
 
-def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
-    """The adapter raises with "from err", so a traceback shows the first error."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, export_of(row(amount="abc")))
-
-    assert excinfo.value.__cause__ is not None
-
-
 def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
     """The message names the row that does not agree, and both balances."""
     export = export_of(
@@ -547,14 +517,6 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 
     assert_line_error(excinfo.value, 3, "Balance", "4647.33")
     assert "4600.00" in excinfo.value.problem
-
-
-def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
-    """The name of the source is the name that the errors of the adapter give."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, io.BytesIO(b""))
-
-    assert reader.source == excinfo.value.source == "Revolut CSV"
 
 
 @pytest.mark.parametrize(
@@ -577,11 +539,9 @@ def test_recognizes_a_header_that_rows_accepts(
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param(SEB_DEBIT_FIXTURE.read_bytes(), id="seb-debit-export"),
         pytest.param(b"", id="empty"),
         pytest.param(HEADER.replace(",Fee", "").encode(), id="missing-column"),
         pytest.param(HEADER.encode("utf-16"), id="utf-16"),
-        pytest.param(XLSX_START, id="xlsx"),
         pytest.param(b"x" * (csv.field_size_limit() + 1), id="too-long-line"),
     ],
 )

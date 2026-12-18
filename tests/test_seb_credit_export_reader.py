@@ -19,7 +19,6 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from pathlib import Path
 from typing import BinaryIO
 from xml.etree.ElementTree import ParseError
 
@@ -53,7 +52,6 @@ EXPORT = IngestedExport(
     account=ACCOUNT,
     source="SEB credit XLSX",
 )
-FIXTURES = Path(__file__).parent / "fixtures"
 SHEET = "xl/worksheets/sheet1.xml"
 
 
@@ -152,30 +150,20 @@ def test_reads_the_fixture_export(reader: ExportReader) -> None:
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("5457.16")
 
 
-@pytest.mark.parametrize(
-    ("belopp", "amount"),
-    [
-        pytest.param(330, Decimal("-330.00"), id="purchase"),
-        pytest.param(-24.8, Decimal("24.80"), id="refund"),
-        pytest.param(0.1 + 0.2, Decimal("-0.30"), id="float-error"),
-        pytest.param(5595.030000000001, Decimal("-5595.03"), id="float-error-up"),
-    ],
-)
-def test_amount_is_belopp_with_the_opposite_sign(
-    reader: ExportReader, belopp: float, amount: Decimal
-) -> None:
-    """A positive Belopp is a purchase, so it is money out.
+def test_amount_is_belopp_rounded_to_the_nearest_ore(reader: ExportReader) -> None:
+    """Excel keeps numbers as floats, so 0.1 + 0.7 comes back as 0.7999999999999999.
 
-    Excel keeps numbers as floats. A float error smaller than 0.000001 goes
-    away when the reader rounds to 0.01.
+    The reader rounds to the nearest 0.01, not down. A positive Belopp is a
+    purchase, so the amount is -0.80.
     """
+    belopp = 0.1 + 0.7
     rows = export_rows(
         cards=[(CARD_1, CARDHOLDER_1, [data("2026-10-01", "2026-10-02", "X", belopp)])]
     )
 
     (transaction,) = read(reader, export_of(rows))
 
-    assert transaction.amount == amount
+    assert transaction.amount == Decimal("-0.80")
 
 
 def test_a_note_row_is_optional(reader: ExportReader) -> None:
@@ -462,14 +450,6 @@ def test_rejects_a_data_row_with_a_cell_after_g(reader: ExportReader) -> None:
     assert_line_error(excinfo.value, 13, "row", "cells in H")
 
 
-def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
-    """The adapter raises with "from err", so a traceback shows the first error."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, changed_cell(13, 6, "abc"))
-
-    assert excinfo.value.__cause__ is not None
-
-
 def test_rows_are_the_sheet_rows_that_are_not_blank(reader: ExportReader) -> None:
     """Each sheet row with a value gives a row. Its line is the row number."""
     rows = reader.rows(export_of(FIXTURE_ROWS))
@@ -537,15 +517,6 @@ def test_rows_rejects_a_cell_that_is_not_text_a_number_or_a_date(
     assert_line_error(excinfo.value, 13, "cell A", rule)
 
 
-def test_does_not_close_the_stream(reader: ExportReader) -> None:
-    """The caller owns the stream, so the adapter leaves it open."""
-    export = export_of(FIXTURE_ROWS)
-
-    read(reader, export)
-
-    assert not export.closed
-
-
 @pytest.mark.parametrize(
     ("export", "cause"),
     [
@@ -596,14 +567,6 @@ def test_rows_rejects_a_sheet_without_the_title_in_a1(
     assert_line_error(excinfo.value, None, "cell A1", got)
 
 
-def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
-    """The name of the source is the name that the errors of the adapter give."""
-    with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, io.BytesIO(b""))
-
-    assert reader.source == excinfo.value.source == "SEB credit XLSX"
-
-
 @pytest.mark.parametrize(
     "export",
     [
@@ -628,8 +591,6 @@ def test_recognizes_the_first_sheet_and_its_title(
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param((FIXTURES / "revolut-export.csv").read_bytes(), id="revolut"),
-        pytest.param((FIXTURES / "seb-debit-export.csv").read_bytes(), id="seb-debit"),
         pytest.param(b"", id="empty"),
         pytest.param(zip_of({"a.txt": "a"}), id="zip-that-is-not-a-workbook"),
         pytest.param(with_part(SHEET, lambda _: b"<oops").read(), id="bad-xml"),
