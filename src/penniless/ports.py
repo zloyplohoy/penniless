@@ -357,7 +357,8 @@ class InvalidExportError(Exception):
     ``"<source>: <problem>"`` if the problem is not on one line.
 
     Attributes:
-        source: The name of the source, for example ``"Revolut CSV"``.
+        source: The name of the source, for example ``"Revolut CSV"``, or
+            ``"Unknown source"`` if no export reader recognizes the export.
         problem: What is wrong, for example
             ``"header must be present, got an empty file"``.
         line: The line in the export file where the problem is. The header is

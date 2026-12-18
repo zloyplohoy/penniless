@@ -51,13 +51,22 @@ class StubExportReader:
 
     This class implements the `ExportReader` port. A test sets `given_rows`,
     `given_transactions` or an error before it calls the service. The stub
-    records the bytes of the export, but does not parse them. As the port
-    tells, the source row of each transaction it gives has the sha256 of the
-    export that it gets. The line of the source stays as the test set it.
+    recognizes an export that starts with its prefix. It records the bytes of
+    the export, but does not parse them. As the port tells, the source row of
+    each transaction it gives has the sha256 of the export that it gets. The
+    line of the source stays as the test set it.
     """
 
-    def __init__(self) -> None:
-        """Make a stub that gives ROW and no transactions."""
+    def __init__(self, source: str = "Stub CSV", prefix: bytes = b"") -> None:
+        """Make a stub that gives ROW and no transactions.
+
+        Args:
+            source: The name of the source.
+            prefix: The first bytes of each export that the stub recognizes.
+                The default recognizes each export.
+        """
+        self.source = source
+        self.prefix = prefix
         self.given_rows: tuple[ExportRow, ...] = (ROW,)
         self.given_transactions: tuple[Transaction, ...] = ()
         self.rows_error: InvalidExportError | None = None
@@ -65,18 +74,16 @@ class StubExportReader:
         self.received_exports: list[bytes] = []
         self.received_rows: list[tuple[tuple[ExportRow, ...], IngestedExport]] = []
 
-    source = "Stub CSV"
-
     def recognizes(self, export: BinaryIO) -> bool:
-        """Recognize each export.
+        """Tell if the export starts with the prefix of the stub.
 
         Args:
-            export: The export. The stub does not read it.
+            export: The export. The stub reads only the length of its prefix.
 
         Returns:
-            Always True.
+            True if the export starts with the prefix.
         """
-        return True
+        return export.read(len(self.prefix)) == self.prefix
 
     def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
         """Record the bytes. Then raise the rows error, if set, or give the rows.
@@ -144,7 +151,7 @@ def service(
 
     The clock always gives NOW.
     """
-    return IngestService(reader, repository, lambda: NOW)
+    return IngestService((reader,), repository, lambda: NOW)
 
 
 def test_stores_the_transactions_and_reports_how_many(
@@ -355,17 +362,93 @@ def test_bad_export_stores_nothing(
     assert repository.list_exports() == ()
 
 
+# The choice of the export reader
+
+
+REVOLUT = "Revolut CSV"
+SEB_DEBIT = "SEB debit CSV"
+
+
+def two_readers() -> tuple[StubExportReader, StubExportReader]:
+    """Build a stub for each of two sources. Each one recognizes its own prefix."""
+    return (
+        StubExportReader(REVOLUT, prefix=b"Type,"),
+        StubExportReader(SEB_DEBIT, prefix=b"Booking date;"),
+    )
+
+
+def test_ingest_uses_the_export_reader_that_recognizes_the_export(
+    repository: TransactionRepository,
+) -> None:
+    """Only the export reader that recognizes the export reads it.
+
+    The register keeps the source of that export reader.
+    """
+    revolut, seb_debit = two_readers()
+    service = IngestService((revolut, seb_debit), repository, lambda: NOW)
+
+    service.ingest(io.BytesIO(b"Booking date;Amount"), NAME, ACCOUNT)
+
+    assert revolut.received_exports == []
+    assert seb_debit.received_exports == [b"Booking date;Amount"]
+    assert [export.source for export in repository.list_exports()] == [SEB_DEBIT]
+
+
+def test_ingest_of_an_export_that_no_reader_recognizes_names_the_sources(
+    repository: TransactionRepository,
+) -> None:
+    """The error tells that the source is unknown, and names the known sources.
+
+    The export does not go in the register.
+    """
+    service = IngestService(two_readers(), repository, lambda: NOW)
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        service.ingest(io.BytesIO(b"PK\x03\x04"), NAME, ACCOUNT)
+
+    assert excinfo.value.source == "Unknown source"
+    assert excinfo.value.line is None
+    assert excinfo.value.problem == (
+        "export must be from one of the sources Revolut CSV, SEB debit CSV,"
+        " got none of them"
+    )
+    assert repository.list_exports() == ()
+
+
+def test_ingest_of_an_export_that_two_readers_recognize_is_a_bug(
+    repository: TransactionRepository,
+) -> None:
+    """Two export readers that recognize the same export is a bug, not a bad export."""
+    readers = (StubExportReader(REVOLUT), StubExportReader(SEB_DEBIT))
+    service = IngestService(readers, repository, lambda: NOW)
+
+    with pytest.raises(RuntimeError, match="Revolut CSV, SEB debit CSV"):
+        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert repository.list_exports() == ()
+
+
+def test_two_readers_with_the_same_source_are_rejected(
+    repository: TransactionRepository,
+) -> None:
+    """Each source has one export reader. The error names the repeated source."""
+    readers = (StubExportReader(REVOLUT), StubExportReader(REVOLUT))
+
+    with pytest.raises(ValueError, match="Revolut CSV"):
+        IngestService(readers, repository, lambda: NOW)
+
+
 # Rebuild
 
 
-def make_export(sha256: str, account: str) -> IngestedExport:
-    """Build one ingested export with the given sha256 and account."""
+def make_export(sha256: str, account: str, source: str = "Stub CSV") -> IngestedExport:
+    """Build one ingested export with the given sha256, account and source."""
     return IngestedExport(
         sha256=sha256,
         name=NAME,
         ingested_at=NOW,
         account=account,
-        source="Stub CSV",
+        source=source,
     )
 
 
@@ -453,6 +536,45 @@ def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
     assert repository.list_all() == (stored,)
 
 
+def test_rebuild_converts_each_export_with_the_reader_of_its_source(
+    repository: TransactionRepository,
+) -> None:
+    """The stored source of each export, not its content, chooses the export reader."""
+    revolut, seb_debit = two_readers()
+    service = IngestService((revolut, seb_debit), repository, lambda: NOW)
+    revolut_export = make_export("a" * 64, "revolut-a", REVOLUT)
+    seb_debit_export = make_export("b" * 64, "seb-debit-a", SEB_DEBIT)
+    repository.add_export(revolut_export, (ROW,), ())
+    repository.add_export(seb_debit_export, (ROW,), ())
+
+    service.rebuild()
+
+    assert revolut.received_rows == [((ROW,), revolut_export)]
+    assert seb_debit.received_rows == [((ROW,), seb_debit_export)]
+
+
+def test_rebuild_of_an_export_with_an_unknown_source_raises_and_changes_nothing(
+    service: IngestService, repository: TransactionRepository
+) -> None:
+    """No export reader can convert the rows of a source that the app does not know.
+
+    The error names that source and the export. The stored transactions stay
+    as they were.
+    """
+    stored = make_transaction()
+    repository.add_export(make_export("a" * 64, ACCOUNT, "Old CSV"), (ROW,), (stored,))
+
+    with pytest.raises(InvalidExportError) as excinfo:
+        service.rebuild()
+
+    assert excinfo.value.source == "Old CSV"
+    assert excinfo.value.problem == (
+        f"source of the export {NAME!r} must be one of the sources Stub CSV,"
+        " got 'Old CSV'"
+    )
+    assert repository.list_all() == (stored,)
+
+
 class ReplaceFailsRepository(InMemoryTransactionRepository):
     """Raise a StorageError when it replaces the transactions."""
 
@@ -474,7 +596,7 @@ def test_rebuild_storage_error_reaches_the_caller_unchanged(
     reader: StubExportReader,
 ) -> None:
     """The service does not catch, replace or wrap the error of the repository."""
-    service = IngestService(reader, ReplaceFailsRepository(), lambda: NOW)
+    service = IngestService((reader,), ReplaceFailsRepository(), lambda: NOW)
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()

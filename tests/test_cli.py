@@ -18,6 +18,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
 from penniless.adapters.driving import cli
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import (
@@ -74,7 +75,9 @@ def run(
     """Build the services on the adapters and run the command line once."""
     return cli.run(
         argv,
-        ingest_service=IngestService(RevolutExportReader(), repository, lambda: NOW),
+        ingest_service=IngestService(
+            (RevolutExportReader(), SebDebitExportReader()), repository, lambda: NOW
+        ),
         list_service=ListService(repository),
         report_service=ReportService(report_queries or StubReportQueries()),
     )
@@ -194,15 +197,17 @@ def test_bad_export_prints_the_error_and_returns_1(
 ) -> None:
     """An InvalidExportError becomes one line on stderr and the exit code 1."""
     export_path = tmp_path / "bad.csv"
-    export_path.write_text("not,a,revolut,header\n")
+    export_path.write_text("Type,Product\nCard Payment\n")
 
     exit_code = run(["ingest", str(export_path), "--account", ACCOUNT], repository)
 
     captured = capsys.readouterr()
     assert exit_code == 1
     assert captured.out == ""
-    assert captured.err.startswith("penniless: ")
-    assert "Revolut CSV" in captured.err
+    assert captured.err == (
+        f"penniless: failed to load {export_path}: Unknown source: export must be"
+        " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
+    )
 
 
 @pytest.mark.parametrize(
