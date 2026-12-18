@@ -1,6 +1,7 @@
 """Core types. Transactions use one money convention."""
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -181,6 +182,64 @@ def _by_account_in_key_order(
     for transaction in sorted(transactions, key=lambda t: t.identity_key):
         by_account[transaction.account].append(transaction)
     return by_account
+
+
+_PROCESSOR_CODE = re.compile(r"[a-z]{0,3}")
+_NOT_LETTER_OR_DIGIT = re.compile(r"[^a-z0-9]+")
+
+
+def merchant_key(description: str) -> str:
+    """Make the merchant key of a description.
+
+    Sources spell the description of one merchant in different ways. The
+    merchant key is one text for these spellings, so that the transactions of
+    one merchant can be counted and categorized together. The same rule
+    applies to the descriptions of all sources, and the key is not stored.
+
+    The steps, in order:
+
+    1. Casefold, and remove accents and other marks from letters. Sources
+       differ in case and in Swedish letters: "Åre Café" and "ARE CAFE" get
+       the same key.
+    2. If the description contains "*", keep only one side of the first "*".
+       Payment processors put a code of 1 to 3 letters before the "*", such as
+       "NYX*" or "Q*". Then the merchant is after the "*", so the text after
+       it is kept. This also applies when nothing is before the "*". In other
+       descriptions, the text after the "*" is a trip, a city or a card
+       number, so the text before it is kept: "TAXI *TRIP" gets "taxi".
+    3. Replace each run of characters other than a to z and 0 to 9 with one
+       space, and split the text into words. Thus "shop.example" and
+       "SHOP EXAMPLE" get the same key.
+    4. While more than one word is left, remove the last word if it contains
+       a digit. Sources add store numbers and order codes at the end:
+       "BAKERY 238" and "Bakery" get the same key. A description of only one
+       word, such as a phone number, keeps that word.
+
+    A wrong merge is worse than a missed merge, because it puts the
+    transactions of two merchants under one category. Thus the rule does not
+    remove a store name or a place after the merchant: "GROCER NORTHSIDE" and
+    "Grocer" get different keys. A general rule cannot tell such a word from
+    a part of the name of the merchant.
+
+    Args:
+        description: The description of a transaction.
+
+    Returns:
+        The words of the merchant key, separated by one space. A description
+        without letters or digits gives an empty text.
+    """
+    text = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", description.casefold())
+        if not unicodedata.combining(character)
+    )
+    before, star, after = text.partition("*")
+    if star:
+        text = after if _PROCESSOR_CODE.fullmatch(before.strip()) else before
+    words = _NOT_LETTER_OR_DIGIT.sub(" ", text).split()
+    while len(words) > 1 and any(character.isdigit() for character in words[-1]):
+        words.pop()
+    return " ".join(words)
 
 
 @dataclass(frozen=True, slots=True)

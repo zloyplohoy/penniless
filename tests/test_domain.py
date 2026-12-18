@@ -15,6 +15,7 @@ from penniless.domain import (
     Transaction,
     TransferPair,
     match_transfers,
+    merchant_key,
 )
 
 
@@ -449,3 +450,45 @@ def test_each_pair_follows_the_rule_and_uses_a_transaction_once() -> None:
         pair_count += len(pairs)
 
     assert pair_count > 0
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        pytest.param("Pizza Place", "pizza place", id="lowercase"),
+        pytest.param("PIZZA PLACE", "pizza place", id="uppercase"),
+        pytest.param("Västra Bageriet", "vastra bageriet", id="swedish-letters"),
+        pytest.param("VASTRA BAGERIET", "vastra bageriet", id="without-accents"),
+        pytest.param("Åre Café", "are cafe", id="ring-and-acute"),
+        pytest.param("NYX*Pizza Place", "pizza place", id="three-letter-code"),
+        pytest.param("Q*Pizza Place", "pizza place", id="one-letter-code"),
+        pytest.param("bkg *Pizza Place", "pizza place", id="code-before-a-space"),
+        pytest.param("*Pizza Place", "pizza place", id="nothing-before-star"),
+        pytest.param("TAXI   *TRIP", "taxi", id="trip-after-star"),
+        pytest.param("airline.example*Riga", "airline example", id="city-after-star"),
+        pytest.param("BANKNAME**1234*", "bankname", id="card-number-after-stars"),
+        pytest.param("Top-up by *1111", "top up by", id="words-before-star"),
+        pytest.param("SHOP*ORDER", "shop", id="four-letters-before-star"),
+        pytest.param("Pizza  &  Place!", "pizza place", id="punctuation-runs"),
+        pytest.param("BAKERY 238", "bakery", id="store-number"),
+        pytest.param("AIRLINE.EXAMPLE AB12C", "airline example", id="order-code"),
+        pytest.param("Bakery 12 A1B2", "bakery", id="two-codes"),
+        pytest.param("7-Eleven Central", "7 eleven central", id="digit-not-last"),
+        pytest.param("46700000000", "46700000000", id="single-number-word"),
+        pytest.param("", "", id="empty"),
+        pytest.param(" -- *** ..", "", id="punctuation-only"),
+        pytest.param("*", "", id="only-a-star"),
+    ],
+)
+def test_merchant_key(description: str, expected: str) -> None:
+    """The merchant key is the same for the spellings of one merchant."""
+    assert merchant_key(description) == expected
+
+
+def test_merchant_key_keeps_a_place_after_the_merchant() -> None:
+    """A place after the name of the merchant gives a different key.
+
+    A missed merge is the safer error, so the key does not guess which words
+    are a place.
+    """
+    assert merchant_key("GROCER NORTHSIDE") != merchant_key("Grocer")

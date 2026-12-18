@@ -20,6 +20,7 @@ depends on something still Open, it is marked **(provisional)**.
 | **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
 | **posted on** | The date the bank booked the transaction. It can be later than the started-on date. Not part of the core convention. | booking date (use only for the SEB debit column name), settled |
 | **description** | The text the source gives for the counterparty or purpose. Sources spell it differently, and Revolut changes it later. | name, merchant (a merchant is the real-world shop), text, memo |
+| **merchant key** | Text that the core makes from a description, so that the spellings of one merchant become one text. It is not stored. | merchant id, normalized name, payee |
 | **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
 
 ## Ingestion terms
