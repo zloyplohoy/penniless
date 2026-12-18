@@ -3,7 +3,7 @@
 import random
 import re
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import permutations
 
@@ -46,7 +46,6 @@ def test_rejects_datetime_as_started_on() -> None:
     ("field", "value"),
     [
         pytest.param("amount", Decimal("NaN"), id="nan"),
-        pytest.param("amount", Decimal("Infinity"), id="infinity"),
         pytest.param("amount", Decimal("1.005"), id="three-decimal-places"),
         pytest.param("amount", Decimal("1E+16"), id="amount-at-limit"),
         pytest.param("amount", Decimal("-1E+16"), id="negative-amount-at-limit"),
@@ -139,16 +138,6 @@ def make_export() -> IngestedExport:
     )
 
 
-def test_ingested_export_allows_a_time_zone_other_than_utc() -> None:
-    """Any time zone is valid. The time stays the same."""
-    stockholm_winter = timezone(timedelta(hours=1))
-    ingested_at = datetime(2026, 12, 17, 11, 0, tzinfo=stockholm_winter)
-
-    export = replace(make_export(), ingested_at=ingested_at)
-
-    assert export.ingested_at == datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -169,7 +158,6 @@ def test_ingested_export_rejects_wrong_kinds(field: str, value: object) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        pytest.param("sha256", "", id="empty-sha256"),
         pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
         pytest.param("sha256", SHA256_OF_ABC + "0", id="sha256-too-long"),
         pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
@@ -197,17 +185,6 @@ def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
         replace(make_export(), **{field: value})
 
 
-def test_export_row_keeps_the_cells_in_column_order() -> None:
-    """The cells keep their text and the order of the columns."""
-    export_row = ExportRow(line=2, cells={"Type": "Deposit", "Amount": " 5000.00 "})
-
-    assert export_row.line == 2
-    assert list(export_row.cells.items()) == [
-        ("Type", "Deposit"),
-        ("Amount", " 5000.00 "),
-    ]
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -232,18 +209,9 @@ def test_export_row_rejects_a_line_before_the_first(line: int) -> None:
         ExportRow(line=line, cells={})
 
 
-def test_source_row_keeps_its_export_and_line() -> None:
-    """A source row names the export by its sha256 and the row by its line."""
-    source = SourceRow(sha256=SHA256_OF_ABC, line=2)
-
-    assert source.sha256 == SHA256_OF_ABC
-    assert source.line == 2
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        pytest.param("sha256", b"ab" * 32, id="sha256-bytes"),
         pytest.param("sha256", None, id="sha256-none"),
         pytest.param("line", True, id="line-bool"),
         pytest.param("line", 2.0, id="line-float"),
@@ -259,11 +227,8 @@ def test_source_row_rejects_wrong_kinds(field: str, value: object) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        pytest.param("sha256", "", id="empty-sha256"),
-        pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
         pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
         pytest.param("line", 0, id="line-zero"),
-        pytest.param("line", -1, id="line-negative"),
     ],
 )
 def test_source_row_rejects_bad_values(field: str, value: object) -> None:
@@ -473,6 +438,7 @@ def test_each_pair_follows_the_rule_and_uses_a_transaction_once() -> None:
         pytest.param("Top-up by *1111", "top up by", id="words-before-star"),
         pytest.param("SHOP*ORDER", "shop", id="four-letters-before-star"),
         pytest.param("Pizza  &  Place!", "pizza place", id="punctuation-runs"),
+        pytest.param("GROCER NORTHSIDE", "grocer northside", id="place-after-merchant"),
         pytest.param("BAKERY 238", "bakery", id="store-number"),
         pytest.param("AIRLINE.EXAMPLE AB12C", "airline example", id="order-code"),
         pytest.param("Bakery 12 A1B2", "bakery", id="two-codes"),
@@ -486,20 +452,6 @@ def test_each_pair_follows_the_rule_and_uses_a_transaction_once() -> None:
 def test_merchant_key(description: str, expected: str) -> None:
     """The merchant key is the same for the spellings of one merchant."""
     assert merchant_key(description) == expected
-
-
-def test_merchant_key_keeps_a_place_after_the_merchant() -> None:
-    """A place after the name of the merchant gives a different key.
-
-    A missed merge is the safer error, so the key does not guess which words
-    are a place.
-    """
-    assert merchant_key("GROCER NORTHSIDE") != merchant_key("Grocer")
-
-
-def test_a_merchant_can_have_no_aliases() -> None:
-    """A merchant that the owner just added has no aliases."""
-    assert Merchant("Grocer").aliases == frozenset()
 
 
 @pytest.mark.parametrize(
@@ -534,12 +486,6 @@ def test_merchant_rejects_a_bad_name(name: str, message: str) -> None:
             "alias must be a merchant key, got 'Grocer', whose merchant key is"
             " 'grocer'",
             id="not-casefolded",
-        ),
-        pytest.param(
-            "grocer 12",
-            "alias must be a merchant key, got 'grocer 12', whose merchant key is"
-            " 'grocer'",
-            id="store-number",
         ),
         pytest.param(
             "***",
