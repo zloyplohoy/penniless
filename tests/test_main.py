@@ -14,6 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from seb_credit_workbook import FIXTURE_ROWS, xlsx
 
 from penniless.main import main
 
@@ -152,19 +153,26 @@ def test_report_monthly_reads_the_stored_transactions(
 def test_report_monthly_shows_the_account_of_each_source(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A Revolut export and an SEB debit export give two accounts in the report.
+    """A Revolut, an SEB debit and an SEB credit export give three accounts.
 
     The ingest command does not name the source. Main chooses the export
     reader for each export. A rebuild converts each export again with the
-    export reader of its source, and the report stays the same.
+    export reader of its source, and the report stays the same. The SEB
+    credit export has a payment, a refund and purchases in October 2026.
     """
     database_path = tmp_path / "penniless.sqlite"
+    seb_credit_export = tmp_path / "transactions.xlsx"
+    seb_credit_export.write_bytes(xlsx(FIXTURE_ROWS))
     ingest_exit_codes = [
         main(
             ["ingest", str(export), "--account", account],
             database_path=database_path,
         )
-        for export, account in ((FIXTURE, "revolut"), (SEB_DEBIT_FIXTURE, "seb-debit"))
+        for export, account in (
+            (FIXTURE, "revolut"),
+            (SEB_DEBIT_FIXTURE, "seb-debit"),
+            (seb_credit_export, "seb-credit"),
+        )
     ]
     capsys.readouterr()
 
@@ -174,10 +182,13 @@ def test_report_monthly_shows_the_account_of_each_source(
     capsys.readouterr()
     main(["report", "monthly"], database_path=database_path)
 
-    assert ingest_exit_codes == [0, 0]
+    assert ingest_exit_codes == [0, 0, 0]
     assert exit_code == 0
-    accounts = {line.split()[1] for line in report.splitlines()[1:]}
-    assert accounts == {"revolut", "seb-debit"}
+    lines = [line.split() for line in report.splitlines()[1:]]
+    assert {line[1] for line in lines} == {"revolut", "seb-debit", "seb-credit"}
+    assert [line for line in lines if line[1] == "seb-credit"] == [
+        ["2026-10", "seb-credit", "12024.80", "-6567.64"]
+    ]
     assert capsys.readouterr().out == report
 
 
@@ -199,7 +210,8 @@ def test_ingest_of_an_export_from_an_unknown_source_fails(
     assert exit_code == 1
     assert error == (
         f"penniless: failed to load {export_path}: Unknown source: export must be"
-        " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
+        " from one of the sources Revolut CSV, SEB debit CSV, SEB credit XLSX, got"
+        " none of them\n"
     )
     assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
 

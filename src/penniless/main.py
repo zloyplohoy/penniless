@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
 from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.report_queries import (
@@ -52,7 +53,11 @@ def main(
     with open_database(database_path) as connection:
         transaction_repository = SQLiteTransactionRepository(connection)
 
-        export_readers = (RevolutExportReader(), SebDebitExportReader())
+        export_readers = (
+            RevolutExportReader(),
+            SebDebitExportReader(),
+            SebCreditExportReader(),
+        )
         ingest_service = IngestService(export_readers, transaction_repository, _now)
         list_service = ListService(transaction_repository)
         report_service = ReportService(SQLiteReportQueries(connection))
