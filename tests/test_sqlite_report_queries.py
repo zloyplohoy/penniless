@@ -164,36 +164,13 @@ TOP_UP = (
 )
 
 
-def test_the_kind_view_gives_transfer_for_both_sides_of_a_link(
-    connection: sqlite3.Connection,
-) -> None:
-    """A linked transaction is a transfer, whatever the sign of its amount.
-
-    A transaction with the same amount and no link keeps its kind by sign.
-    """
-    outgoing, incoming = store(
-        connection,
-        (
-            *TOP_UP,
-            ("revolut", date(2026, 10, 8), "Top-up by *1111", Decimal("5000.00")),
-        ),
-    )[:2]
-
-    link(connection, outgoing, incoming)
-
-    assert kinds(connection) == [
-        ("seb-credit", "REVOLUT**1111*", "transfer"),
-        ("revolut", "Top-up by *1111", "transfer"),
-        ("revolut", "Top-up by *1111", "income"),
-    ]
-
-
 def test_monthly_totals_give_a_transfer_apart_from_income_and_expense(
     connection: sqlite3.Connection,
 ) -> None:
     """The top-up is not income on Revolut and not expense on the card account.
 
-    The transfer total of each account has the amount of its side.
+    The transfer total of each account has the amount of its side. A second
+    top-up with the same amount and no link stays income.
     """
     outgoing, incoming, *_ = store(
         connection,
@@ -201,6 +178,7 @@ def test_monthly_totals_give_a_transfer_apart_from_income_and_expense(
             *TOP_UP,
             ("seb-credit", date(2026, 10, 9), "Pharmacy", Decimal("-67.23")),
             ("revolut", date(2026, 10, 12), "Transit", Decimal("-38.00")),
+            ("revolut", date(2026, 10, 8), "Top-up by *1111", Decimal("5000.00")),
         ),
     )
 
@@ -210,7 +188,7 @@ def test_monthly_totals_give_a_transfer_apart_from_income_and_expense(
         MonthlyTotals(
             "revolut",
             date(2026, 10, 1),
-            income=Decimal("0.00"),
+            income=Decimal("5000.00"),
             expense=Decimal("-38.00"),
             transfer=Decimal("5000.00"),
         ),

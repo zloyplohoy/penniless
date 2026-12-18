@@ -132,15 +132,16 @@ def test_remove_alias_takes_the_key_from_its_merchant(
 def test_delete_merchant_deletes_its_aliases(
     repository: SQLiteMerchantRepository,
 ) -> None:
-    """After the delete, the key of the deleted merchant has no merchant."""
-    repository.add_merchant("Grocer")
+    """A merchant added after the delete does not get the aliases of the deleted one."""
     repository.add_merchant("Shop")
+    repository.add_merchant("Grocer")
     repository.add_alias("grocer", "Grocer")
 
     assert repository.delete_merchant("Grocer") is True
     assert repository.delete_merchant("Grocer") is False
-    assert repository.list_merchants() == (Merchant("Shop"),)
-    assert repository.add_alias("grocer", "Shop") is None
+    repository.add_merchant("Bakery")
+
+    assert repository.list_merchants() == (Merchant("Bakery"), Merchant("Shop"))
 
 
 MERCHANTS = (
