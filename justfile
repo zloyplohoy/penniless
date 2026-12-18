@@ -2,7 +2,7 @@ _default:
     @just --list --unsorted
 
 # Run uv check, ruff (lint and format check) and the import rules
-check: no-suppressions
+check: no-suppressions data-is-ignored
     uv check
     uv run ruff check
     uv run ruff format --check
@@ -32,3 +32,8 @@ coverage:
 [private]
 no-suppressions:
     ! git grep --untracked -n -E '#.*(noqa|(fmt|isort): *(off|on|skip)|(type|ty|pyright|mypy): *ignore|pylint: *disable|pragma: *no *(cover|branch))' -- '*.py'
+
+# Fail if git can track a file in data/, which holds real financial data
+[private]
+data-is-ignored:
+    @git check-ignore -q data/statement.csv || (echo "data/ must be in .gitignore: it holds real financial data" && exit 1)

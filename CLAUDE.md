@@ -14,10 +14,6 @@ categorize, show trends and simple planning), built solo to learn architecture b
 ## Working rules
 
 - If a change would contradict a decided entry in `docs/architecture.md`, raise it instead of proceeding.
-- Write comments, docstrings and docs in ASD-STE100 Simplified Technical English.
-- Do not refer to decision numbers (such as D10) or other doc entries in code, docstrings, comments or tests.
-  The decisions guide agents when they make new work. They do not explain code. Code explains what it does
-  in its own words.
 - Explain the architectural reasoning when you introduce a new layer or concept. The user is learning.
 - After each code change, run `just check`, `just test` and `just coverage`. All three must pass before you say that the work is complete.
 
