@@ -106,7 +106,7 @@ def test_rebuild_after_the_transactions_are_wiped_gives_the_same_transactions(
 
     assert exit_code == 0
     rebuild_output, *listed_after_rebuild = capsys.readouterr().out.splitlines(True)
-    assert rebuild_output == "rebuilt 5 transactions and 0 transfers from 1 exports\n"
+    assert rebuild_output == "rebuilt 5 transactions from 1 exports, transfers 0\n"
     assert "".join(listed_after_rebuild) == listed_after_ingest
 
 
@@ -133,7 +133,7 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     rebuild_output, *_, listed_after_rebuild = capsys.readouterr().out.splitlines()
     assert exit_code == 0
     assert listed_after_ingest == "listed 7 transactions"
-    assert rebuild_output == "rebuilt 7 transactions and 0 transfers from 2 exports"
+    assert rebuild_output == "rebuilt 7 transactions from 2 exports, transfers 0"
     assert listed_after_rebuild == listed_after_ingest
 
 
@@ -252,7 +252,7 @@ def test_a_top_up_from_the_card_account_to_revolut_is_a_transfer(
         "2026-10  revolut       0.00  -467.74   5000.00\n"
         "2026-10  seb-credit    0.00     0.00  -5000.00\n"
     )
-    assert rebuild == "rebuilt 6 transactions and 1 transfers from 2 exports\n"
+    assert rebuild == "rebuilt 6 transactions from 2 exports, transfers 1\n"
     assert report_after_rebuild == report_after
 
 

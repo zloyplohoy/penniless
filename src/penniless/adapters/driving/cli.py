@@ -101,8 +101,8 @@ def _rebuild(ingest_service: IngestService) -> int:
         return 1
 
     print(
-        f"rebuilt {report.transactions} transactions and {report.transfers} transfers"
-        f" from {report.exports} exports"
+        f"rebuilt {report.transactions} transactions from {report.exports} exports,"
+        f" transfers {report.transfers}"
     )
     return 0
 

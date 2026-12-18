@@ -328,7 +328,7 @@ def test_rebuild_prints_the_counts(
     assert exit_code == 0
     assert (
         capsys.readouterr().out
-        == "rebuilt 5 transactions and 0 transfers from 1 exports\n"
+        == "rebuilt 5 transactions from 1 exports, transfers 0\n"
     )
     assert repository.list_all() == ingested
 
