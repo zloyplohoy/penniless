@@ -246,16 +246,3 @@ def test_a_closed_database_raises_storage_error(
         call(repository)
 
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
-
-
-@pytest.mark.parametrize("call", CALLS.values(), ids=list(CALLS))
-def test_a_missing_table_is_not_a_storage_error(
-    call: Callable[[SQLiteMerchantRepository], object],
-) -> None:
-    """Each method without the tables raises sqlite3.OperationalError, a bug."""
-    connection = sqlite3.connect(":memory:", isolation_level=None)
-    try:
-        with pytest.raises(sqlite3.OperationalError, match="no such table"):
-            call(SQLiteMerchantRepository(connection))
-    finally:
-        connection.close()

@@ -350,14 +350,15 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
         assert repository.list_exports() == (EXPORT,)
 
 
-@pytest.mark.parametrize("call", CALLS.values(), ids=list(CALLS))
-def test_a_missing_table_is_not_a_storage_error(
-    call: Callable[[SQLiteTransactionRepository], object],
-) -> None:
-    """A call without its table raises sqlite3.OperationalError."""
+def test_a_missing_table_is_not_a_storage_error() -> None:
+    """A missing table is a bug, so its sqlite3.OperationalError stays as it is.
+
+    All the SQLite adapters turn sqlite3 errors into StorageError the same
+    way, so one call checks them.
+    """
     connection = sqlite3.connect(":memory:", isolation_level=None)
     try:
         with pytest.raises(sqlite3.OperationalError, match="no such table"):
-            call(SQLiteTransactionRepository(connection))
+            SQLiteTransactionRepository(connection).list_all()
     finally:
         connection.close()

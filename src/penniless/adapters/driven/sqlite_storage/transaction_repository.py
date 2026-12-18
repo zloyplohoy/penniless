@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
-    raise_if_storage_failure,
+    storage_failures,
 )
 from penniless.domain import (
     AMOUNT_QUANTUM,
@@ -94,43 +94,42 @@ class SQLiteTransactionRepository:
                 example because its source row is not a stored row, or two rows
                 have the same line. Nothing is stored.
         """
-        try:
-            with database_transaction(self._connection):
-                new_export_ids = self._connection.execute(
+        with (
+            storage_failures("store the export and its transactions"),
+            database_transaction(self._connection),
+        ):
+            new_export_ids = self._connection.execute(
+                """
+                INSERT INTO exports (sha256, name, ingested_at, account, source)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (sha256) DO NOTHING
+                RETURNING id
+                """,
+                (
+                    export.sha256,
+                    export.name,
+                    export.ingested_at.astimezone(UTC).isoformat(),
+                    export.account,
+                    export.source,
+                ),
+            ).fetchall()
+            if new_export_ids:
+                ((export_id,),) = new_export_ids
+                self._connection.executemany(
                     """
-                    INSERT INTO exports (sha256, name, ingested_at, account, source)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT (sha256) DO NOTHING
-                    RETURNING id
+                    INSERT INTO export_rows (export_id, line, cells)
+                    VALUES (?, ?, ?)
                     """,
-                    (
-                        export.sha256,
-                        export.name,
-                        export.ingested_at.astimezone(UTC).isoformat(),
-                        export.account,
-                        export.source,
-                    ),
-                ).fetchall()
-                if new_export_ids:
-                    ((export_id,),) = new_export_ids
-                    self._connection.executemany(
-                        """
-                        INSERT INTO export_rows (export_id, line, cells)
-                        VALUES (?, ?, ?)
-                        """,
-                        [
-                            (
-                                export_id,
-                                row.line,
-                                json.dumps(row.cells, ensure_ascii=False),
-                            )
-                            for row in rows
-                        ],
-                    )
-                return self._store_transactions(transactions)
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "store the export and its transactions")
-            raise
+                    [
+                        (
+                            export_id,
+                            row.line,
+                            json.dumps(row.cells, ensure_ascii=False),
+                        )
+                        for row in rows
+                    ],
+                )
+            return self._store_transactions(transactions)
 
     def replace_transactions(
         self, transactions: tuple[Transaction, ...]
@@ -157,13 +156,12 @@ class SQLiteTransactionRepository:
                 example because its source row is not a stored row. The
                 transactions table does not change.
         """
-        try:
-            with database_transaction(self._connection):
-                self._connection.execute("DELETE FROM transactions")
-                return self._store_transactions(transactions)
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "replace the transactions")
-            raise
+        with (
+            storage_failures("replace the transactions"),
+            database_transaction(self._connection),
+        ):
+            self._connection.execute("DELETE FROM transactions")
+            return self._store_transactions(transactions)
 
     def _store_transactions(
         self, transactions: tuple[Transaction, ...]
@@ -232,7 +230,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the transactions"):
             result = self._connection.execute(
                 f"""
                 WITH {_STORED_TRANSACTIONS}
@@ -243,9 +241,6 @@ class SQLiteTransactionRepository:
                 ORDER BY id
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the transactions")
-            raise
         return tuple(_transaction(*columns) for columns in result)
 
     def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
@@ -265,32 +260,31 @@ class SQLiteTransactionRepository:
                 because it names a transaction that is not stored. The links
                 do not change.
         """
-        try:
-            with database_transaction(self._connection):
-                self._connection.execute("DELETE FROM transfers")
-                self._connection.executemany(
-                    """
-                    INSERT INTO transfers (outgoing_id, incoming_id)
-                    VALUES (
-                        (SELECT id FROM transactions
-                         WHERE account = ? AND identity_key = ?),
-                        (SELECT id FROM transactions
-                         WHERE account = ? AND identity_key = ?)
-                    )
-                    """,
-                    [
-                        (
-                            pair.outgoing.account,
-                            pair.outgoing.identity_key,
-                            pair.incoming.account,
-                            pair.incoming.identity_key,
-                        )
-                        for pair in pairs
-                    ],
+        with (
+            storage_failures("replace the transfers"),
+            database_transaction(self._connection),
+        ):
+            self._connection.execute("DELETE FROM transfers")
+            self._connection.executemany(
+                """
+                INSERT INTO transfers (outgoing_id, incoming_id)
+                VALUES (
+                    (SELECT id FROM transactions
+                     WHERE account = ? AND identity_key = ?),
+                    (SELECT id FROM transactions
+                     WHERE account = ? AND identity_key = ?)
                 )
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "replace the transfers")
-            raise
+                """,
+                [
+                    (
+                        pair.outgoing.account,
+                        pair.outgoing.identity_key,
+                        pair.incoming.account,
+                        pair.incoming.identity_key,
+                    )
+                    for pair in pairs
+                ],
+            )
 
     def list_transfers(self) -> tuple[TransferPair, ...]:
         """Build a TransferPair with the stored transactions for each link.
@@ -302,7 +296,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the transfers"):
             result = self._connection.execute(
                 f"""
                 WITH {_STORED_TRANSACTIONS}
@@ -317,9 +311,6 @@ class SQLiteTransactionRepository:
                 ORDER BY o.started_on, o.account, o.identity_key
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the transfers")
-            raise
         return tuple(
             TransferPair(
                 outgoing=_transaction(*columns[:7]),
@@ -340,7 +331,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("register the account"):
             inserted = self._connection.execute(
                 """
                 INSERT INTO accounts (name)
@@ -350,9 +341,6 @@ class SQLiteTransactionRepository:
                 """,
                 (account,),
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "register the account")
-            raise
         return bool(inserted)
 
     def list_accounts(self) -> tuple[str, ...]:
@@ -364,7 +352,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the accounts"):
             result = self._connection.execute(
                 """
                 SELECT name
@@ -372,9 +360,6 @@ class SQLiteTransactionRepository:
                 ORDER BY name
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the accounts")
-            raise
         return tuple(name for (name,) in result)
 
     def list_exports(self) -> tuple[IngestedExport, ...]:
@@ -388,7 +373,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the exports"):
             result = self._connection.execute(
                 """
                 SELECT sha256, name, ingested_at, account, source
@@ -396,9 +381,6 @@ class SQLiteTransactionRepository:
                 ORDER BY id
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the exports")
-            raise
         return tuple(
             IngestedExport(
                 sha256=sha256,
@@ -424,7 +406,7 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the rows"):
             result = self._connection.execute(
                 """
                 SELECT export_rows.line, export_rows.cells
@@ -435,9 +417,6 @@ class SQLiteTransactionRepository:
                 """,
                 (sha256,),
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the rows")
-            raise
         return tuple(
             ExportRow(line=line, cells=json.loads(cells)) for line, cells in result
         )

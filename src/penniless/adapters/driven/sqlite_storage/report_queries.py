@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date
 from decimal import Decimal
 
-from penniless.adapters.driven.sqlite_storage.database import raise_if_storage_failure
+from penniless.adapters.driven.sqlite_storage.database import storage_failures
 from penniless.domain import AMOUNT_QUANTUM
 from penniless.ports import MerchantCount, MerchantKeyCount, MonthlyTotals
 
@@ -35,7 +35,7 @@ class SQLiteReportQueries:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the monthly totals"):
             result = self._connection.execute(
                 """
                 SELECT account, month, income, expense, transfer
@@ -43,9 +43,6 @@ class SQLiteReportQueries:
                 ORDER BY month, account
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the monthly totals")
-            raise
         return tuple(
             MonthlyTotals(
                 account=account,
@@ -69,7 +66,7 @@ class SQLiteReportQueries:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the merchant keys"):
             result = self._connection.execute(
                 """
                 SELECT t.merchant_key, m.name, count(*) AS transactions
@@ -80,9 +77,6 @@ class SQLiteReportQueries:
                 ORDER BY transactions DESC, t.merchant_key
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the merchant keys")
-            raise
         return tuple(
             MerchantKeyCount(merchant_key=key, merchant=name, transactions=count)
             for key, name, count in result
@@ -102,7 +96,7 @@ class SQLiteReportQueries:
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        try:
+        with storage_failures("read the merchants"):
             result = self._connection.execute(
                 """
                 SELECT
@@ -116,9 +110,6 @@ class SQLiteReportQueries:
                 ORDER BY transactions DESC, m.name
                 """
             ).fetchall()
-        except sqlite3.Error as err:
-            raise_if_storage_failure(err, "read the merchants")
-            raise
         return tuple(
             MerchantCount(merchant=name, aliases=aliases, transactions=count)
             for name, aliases, count in result

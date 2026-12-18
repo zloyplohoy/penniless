@@ -502,16 +502,3 @@ def test_a_closed_database_raises_storage_error(
         query(queries)
 
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
-
-
-@pytest.mark.parametrize("query", QUERIES.values(), ids=list(QUERIES))
-def test_a_missing_view_is_not_a_storage_error(
-    query: Callable[[SQLiteReportQueries], object],
-) -> None:
-    """Each query without its view or table raises sqlite3.OperationalError."""
-    connection = sqlite3.connect(":memory:", isolation_level=None)
-    try:
-        with pytest.raises(sqlite3.OperationalError, match="no such table"):
-            query(SQLiteReportQueries(connection))
-    finally:
-        connection.close()
