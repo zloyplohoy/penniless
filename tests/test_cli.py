@@ -18,6 +18,7 @@ from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
 from penniless.adapters.driving import cli
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import (
@@ -74,7 +75,9 @@ def run(
     """Build the services on the adapters and run the command line once."""
     return cli.run(
         argv,
-        ingest_service=IngestService(RevolutExportReader(), repository, lambda: NOW),
+        ingest_service=IngestService(
+            (RevolutExportReader(), SebDebitExportReader()), repository, lambda: NOW
+        ),
         list_service=ListService(repository),
         report_service=ReportService(report_queries or StubReportQueries()),
     )
@@ -194,15 +197,17 @@ def test_bad_export_prints_the_error_and_returns_1(
 ) -> None:
     """An InvalidExportError becomes one line on stderr and the exit code 1."""
     export_path = tmp_path / "bad.csv"
-    export_path.write_text("not,a,revolut,header\n")
+    export_path.write_text("Type,Product\nCard Payment\n")
 
     exit_code = run(["ingest", str(export_path), "--account", ACCOUNT], repository)
 
     captured = capsys.readouterr()
     assert exit_code == 1
     assert captured.out == ""
-    assert captured.err.startswith("penniless: ")
-    assert "Revolut CSV" in captured.err
+    assert captured.err == (
+        f"penniless: failed to load {export_path}: Unknown source: export must be"
+        " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -331,7 +336,11 @@ def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
     """An InvalidExportError becomes one line on stderr and the exit code 1."""
     repository.add_export(
         IngestedExport(
-            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+            sha256="a" * 64,
+            name="export.csv",
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Revolut CSV",
         ),
         (ExportRow(line=2, cells={"Amount": "-38.00"}),),
         (),
@@ -357,7 +366,11 @@ def test_list_prints_each_stored_transaction_and_the_count(
     """The list command prints one line for each transaction, then the count."""
     repository.add_export(
         IngestedExport(
-            sha256="a" * 64, name="export.csv", ingested_at=NOW, account=ACCOUNT
+            sha256="a" * 64,
+            name="export.csv",
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Revolut CSV",
         ),
         (ExportRow(line=2, cells={}), ExportRow(line=3, cells={})),
         (
@@ -445,10 +458,12 @@ def test_list_storage_error_prints_the_error_and_returns_1(
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two ingests of one file give one line: time, start of the hash, file name, rows.
+    """Two ingests of one file give one line in the table of exports.
 
-    The name is the file name without its folder. The fixture has 7 rows
-    after its header, and the second ingest does not store them again.
+    The line has the time, the start of the hash, the source, the file name
+    and the row count. The name is the file name without its folder. The
+    fixture has 7 rows after its header, and the second ingest does not store
+    them again.
     """
     sha256 = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     run(["ingest", str(FIXTURE), "--account", ACCOUNT], repository)
@@ -459,8 +474,10 @@ def test_exports_prints_each_ingested_file_once(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        name                rows\n"
-        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  revolut-export.csv     7\n"
+        "ingested at                sha256        source       name"
+        "                rows\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  Revolut CSV  revolut-export.csv"
+        "     7\n"
     )
 
 
@@ -471,7 +488,7 @@ def test_exports_without_ingests_prints_only_the_header(
     exit_code = run(["exports"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "ingested at  sha256  name  rows\n"
+    assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
 
 
 def test_exports_storage_error_prints_the_error_and_returns_1(

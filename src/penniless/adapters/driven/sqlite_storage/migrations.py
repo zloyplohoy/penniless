@@ -68,6 +68,16 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE transactions
         ADD COLUMN export_row_id INTEGER NOT NULL REFERENCES export_rows (id);
     """,
+    # Before this script, the Revolut CSV export reader was the only export
+    # reader. Thus each stored export came from the Revolut CSV. SQLite needs
+    # a default to add a NOT NULL column. The empty default is not a valid
+    # source. Thus an insert without a source fails when the app reads the
+    # export.
+    """
+    ALTER TABLE exports ADD COLUMN source TEXT NOT NULL DEFAULT '';
+    UPDATE exports
+    SET source = 'Revolut CSV';
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

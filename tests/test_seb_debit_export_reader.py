@@ -24,10 +24,17 @@ EXPORT = IngestedExport(
     name="kontoutdrag 20261101-0900.csv",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
+    source="SEB debit CSV",
 )
 HEADER = "Booking date;Value date;Voucher number;Text;Amount;Balance"
 BOM = "﻿"
 FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
+REVOLUT_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
+XLSX_START = (
+    b"PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00b\xee\x9dh^\x01\x00\x00"
+    b"\x90\x04\x00\x00\x13\x00\x08\x02[Content_Types].xml \xa2"
+)
+"""The first bytes of an XLSX file, which is a ZIP archive."""
 
 
 def row(
@@ -582,3 +589,56 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 
     assert_line_error(excinfo.value, 3, "Balance", "66837.210")
     assert "'66800.000'" in excinfo.value.problem
+
+
+# Recognition of the source
+
+
+def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
+    """The name of the source is the name that the errors of the adapter give."""
+    with pytest.raises(InvalidExportError) as excinfo:
+        read(reader, io.BytesIO(b""))
+
+    assert reader.source == excinfo.value.source == "SEB debit CSV"
+
+
+def test_recognizes_the_fixture_export(reader: ExportReader) -> None:
+    """A real-looking SEB debit export comes from the SEB debit CSV."""
+    with FIXTURE.open("rb") as export:
+        assert reader.recognizes(export) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(HEADER.encode(), id="no-bom"),
+        pytest.param(f"{BOM}{HEADER};Note\r\n".encode(), id="extra-column-crlf"),
+        pytest.param(
+            "\n".join([HEADER, row(text="LÖN")]).encode("latin-1"),
+            id="later-line-not-utf8",
+        ),
+    ],
+)
+def test_recognizes_a_header_that_rows_accepts(
+    reader: ExportReader, content: bytes
+) -> None:
+    """Only the header decides. A bad later line is an error of rows."""
+    assert reader.recognizes(io.BytesIO(content)) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(REVOLUT_FIXTURE.read_bytes(), id="revolut-export"),
+        pytest.param(b"", id="empty"),
+        pytest.param(BOM.encode(), id="only-bom"),
+        pytest.param(HEADER.replace(";Text", "").encode(), id="missing-column"),
+        pytest.param(HEADER.replace(";", ",").encode(), id="comma-separated"),
+        pytest.param(HEADER.encode("utf-16"), id="utf-16"),
+        pytest.param(XLSX_START, id="xlsx"),
+        pytest.param(b"x" * (csv.field_size_limit() + 1), id="too-long-line"),
+    ],
+)
+def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
+    """Content without the SEB debit header gives False and no error."""
+    assert reader.recognizes(io.BytesIO(content)) is False

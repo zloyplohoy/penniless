@@ -237,7 +237,50 @@ class ExportReader(Protocol):
     The read has two steps. ``rows`` splits the export into rows and does not
     change the text of a cell. ``transactions`` converts rows to transactions.
     Thus the core can keep the rows and convert them again later.
+
+    The core can have an export reader for each of several sources. It uses
+    ``recognizes`` to find the export reader for a new export, and
+    ``source`` to find it again for a stored export.
     """
+
+    @property
+    def source(self) -> str:
+        """The name of the source, for example ``"Revolut CSV"``.
+
+        Each export reader has a different name. The core stores the name
+        with each export. A rebuild uses the name to find the export reader
+        that converts the stored rows again. The stored rows are in the
+        format of their source, so only that export reader can convert them.
+        """
+        ...
+
+    def recognizes(self, export: BinaryIO) -> bool:
+        """Tell if the export comes from the source of this export reader.
+
+        The person who ingests an export does not tell its source. The file
+        name does not tell it reliably. Only the content of the export can
+        tell it, and only the adapter knows the format of its source. Thus
+        the core asks each export reader, and the core does not know the
+        format.
+
+        The method reads only as much of the export as it needs, for example
+        the header. The caller owns the stream. The method does not close it,
+        and it does not move back to the start. Thus the caller gives a new
+        stream to each export reader.
+
+        The method uses the same rule that ``rows`` uses for the header. Thus
+        if the method returns True, ``rows`` does not reject the header.
+
+        Args:
+            export: The export as a binary stream, at its start.
+
+        Returns:
+            True if the export has the header of this source. False for any
+            other content, for example an empty export, an export of a
+            different source, text in a different encoding, or a binary
+            file. The method does not raise for such content.
+        """
+        ...
 
     def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
         """Split one export into its rows.
@@ -314,7 +357,8 @@ class InvalidExportError(Exception):
     ``"<source>: <problem>"`` if the problem is not on one line.
 
     Attributes:
-        source: The name of the source, for example ``"Revolut CSV"``.
+        source: The name of the source, for example ``"Revolut CSV"``, or
+            ``"Unknown source"`` if no export reader recognizes the export.
         problem: What is wrong, for example
             ``"header must be present, got an empty file"``.
         line: The line in the export file where the problem is. The header is

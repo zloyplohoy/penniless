@@ -99,22 +99,27 @@ class IngestedExport:
         account: The account that all transactions of the export belong to.
             The person who ingests the export gives it, because an export does
             not always name its account.
+        source: The name of the source of the export, for example
+            ``"Revolut CSV"``. It is the source of the export reader that read
+            the export. Only that export reader can convert the stored rows
+            again.
     """
 
     sha256: str
     name: str
     ingested_at: datetime
     account: str
+    source: str
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
 
         Raises:
-            TypeError: If sha256, name or account is not a str, or ingested_at
-                is not a datetime.
+            TypeError: If sha256, name, account or source is not a str, or
+                ingested_at is not a datetime.
             ValueError: If sha256 is not 64 lowercase hexadecimal characters,
-                the name or the account is blank, or ingested_at has no time
-                zone.
+                the name, the account or the source is blank, or ingested_at
+                has no time zone.
         """
         _check_sha256(self.sha256)
 
@@ -136,6 +141,11 @@ class IngestedExport:
             raise TypeError(f"account must be a str, got {type(self.account).__name__}")
         if self.account.strip() == "":
             raise ValueError(f"account must not be blank, got {self.account!r}")
+
+        if not isinstance(self.source, str):
+            raise TypeError(f"source must be a str, got {type(self.source).__name__}")
+        if self.source.strip() == "":
+            raise ValueError(f"source must not be blank, got {self.source!r}")
 
 
 @dataclass(frozen=True, slots=True)

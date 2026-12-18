@@ -24,12 +24,19 @@ EXPORT = IngestedExport(
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
+    source="Revolut CSV",
 )
 HEADER = (
     "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,"
     "Balance"
 )
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
+SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
+XLSX_START = (
+    b"PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00b\xee\x9dh^\x01\x00\x00"
+    b"\x90\x04\x00\x00\x13\x00\x08\x02[Content_Types].xml \xa2"
+)
+"""The first bytes of an XLSX file, which is a ZIP archive."""
 
 
 def row(
@@ -580,3 +587,53 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 
     assert_line_error(excinfo.value, 3, "Balance", "4647.33")
     assert "4600.00" in excinfo.value.problem
+
+
+# Recognition of the source
+
+
+def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
+    """The name of the source is the name that the errors of the adapter give."""
+    with pytest.raises(InvalidExportError) as excinfo:
+        read(reader, io.BytesIO(b""))
+
+    assert reader.source == excinfo.value.source == "Revolut CSV"
+
+
+def test_recognizes_the_fixture_export(reader: ExportReader) -> None:
+    """A real-looking Revolut export comes from the Revolut CSV."""
+    with FIXTURE.open("rb") as export:
+        assert reader.recognizes(export) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(f"{HEADER},Note\r\n".encode(), id="extra-column-crlf"),
+        pytest.param(
+            "\n".join([HEADER, row(description="Café")]).encode("latin-1"),
+            id="later-line-not-utf8",
+        ),
+    ],
+)
+def test_recognizes_a_header_that_rows_accepts(
+    reader: ExportReader, content: bytes
+) -> None:
+    """Only the header decides. A bad later line is an error of rows."""
+    assert reader.recognizes(io.BytesIO(content)) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(SEB_DEBIT_FIXTURE.read_bytes(), id="seb-debit-export"),
+        pytest.param(b"", id="empty"),
+        pytest.param(HEADER.replace(",Fee", "").encode(), id="missing-column"),
+        pytest.param(HEADER.encode("utf-16"), id="utf-16"),
+        pytest.param(XLSX_START, id="xlsx"),
+        pytest.param(b"x" * (csv.field_size_limit() + 1), id="too-long-line"),
+    ],
+)
+def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
+    """Content without the Revolut header gives False and no error."""
+    assert reader.recognizes(io.BytesIO(content)) is False

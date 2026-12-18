@@ -26,6 +26,7 @@ EXPORT = IngestedExport(
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account="account-a",
+    source="Revolut CSV",
 )
 ROW = ExportRow(line=2, cells={"Description": "Café", "Amount": "-38.00"})
 SOURCE = SourceRow(sha256=EXPORT.sha256, line=ROW.line)
@@ -95,6 +96,7 @@ def test_exports_survive_reopening_the_database(tmp_path: Path) -> None:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 11, 0, 5, tzinfo=stockholm_winter),
         account="account-a",
+        source="Revolut CSV",
     )
     with open_database(path) as connection:
         SQLiteTransactionRepository(connection).add_export(export, (), ())
@@ -103,10 +105,12 @@ def test_exports_survive_reopening_the_database(tmp_path: Path) -> None:
         assert SQLiteTransactionRepository(connection).list_exports() == (export,)
         assert connection.execute(
             """
-            SELECT sha256, name, ingested_at
+            SELECT sha256, name, ingested_at, source
             FROM exports
             """
-        ).fetchall() == [("a" * 64, "revolut-export.csv", "2026-12-17T10:00:05+00:00")]
+        ).fetchall() == [
+            ("a" * 64, "revolut-export.csv", "2026-12-17T10:00:05+00:00", "Revolut CSV")
+        ]
 
 
 def test_rows_survive_reopening_the_database(tmp_path: Path) -> None:
@@ -259,6 +263,40 @@ def test_a_database_from_before_sources_loses_its_transactions(
         assert SQLiteReportQueries(connection).monthly_totals() == (
             MonthlyTotals("account-a", date(2026, 10, 1), Decimal(0), TRANSIT.amount),
         )
+
+
+def test_an_export_from_before_export_sources_came_from_the_revolut_csv(
+    tmp_path: Path,
+) -> None:
+    """A database made before the source of each export has only Revolut exports.
+
+    The Revolut CSV export reader was the only export reader then. The
+    migration gives that source to each stored export, and keeps its rows.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        migrate(connection, MIGRATIONS[:7])
+        connection.execute(
+            """
+            INSERT INTO exports (sha256, name, ingested_at, account)
+            VALUES (?, ?, ?, ?)
+            """,
+            ("b" * 64, "old.csv", "2026-12-16T10:00:00+00:00", "account-a"),
+        )
+        connection.execute(
+            """
+            INSERT INTO export_rows (export_id, line, cells)
+            VALUES (1, 2, '{"Description": "Café", "Amount": "-38.00"}')
+            """
+        )
+
+    with open_database(path) as connection:
+        repository = SQLiteTransactionRepository(connection)
+
+        assert [
+            (export.name, export.source) for export in repository.list_exports()
+        ] == [("old.csv", "Revolut CSV")]
+        assert repository.list_rows("b" * 64) == (ROW,)
 
 
 @pytest.fixture

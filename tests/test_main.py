@@ -3,8 +3,9 @@
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored transactions and exports stay
 in the database file between runs, that rebuild makes them again from the
-stored rows, that the report reads them, and that main
-reads the arguments of the process when the caller gives none.
+stored rows, that the report reads them, that main chooses the export reader
+for each export, and that main reads the arguments of the process when the
+caller gives none.
 """
 
 import sqlite3
@@ -18,6 +19,7 @@ from penniless.main import main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.csv"
+SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
 
 
 def test_main_ingests_an_export(
@@ -145,6 +147,61 @@ def test_report_monthly_reads_the_stored_transactions(
     assert lines[0].split() == ["month", "account", "in", "out"]
     assert len(lines) > 1
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
+
+
+def test_report_monthly_shows_the_account_of_each_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Revolut export and an SEB debit export give two accounts in the report.
+
+    The ingest command does not name the source. Main chooses the export
+    reader for each export. A rebuild converts each export again with the
+    export reader of its source, and the report stays the same.
+    """
+    database_path = tmp_path / "penniless.sqlite"
+    ingest_exit_codes = [
+        main(
+            ["ingest", str(export), "--account", account],
+            database_path=database_path,
+        )
+        for export, account in ((FIXTURE, "revolut"), (SEB_DEBIT_FIXTURE, "seb-debit"))
+    ]
+    capsys.readouterr()
+
+    exit_code = main(["report", "monthly"], database_path=database_path)
+    report = capsys.readouterr().out
+    main(["rebuild"], database_path=database_path)
+    capsys.readouterr()
+    main(["report", "monthly"], database_path=database_path)
+
+    assert ingest_exit_codes == [0, 0]
+    assert exit_code == 0
+    accounts = {line.split()[1] for line in report.splitlines()[1:]}
+    assert accounts == {"revolut", "seb-debit"}
+    assert capsys.readouterr().out == report
+
+
+def test_ingest_of_an_export_from_an_unknown_source_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No export reader recognizes the export. Main returns 1 and stores nothing."""
+    database_path = tmp_path / "penniless.sqlite"
+    export_path = tmp_path / "statement.xlsx"
+    export_path.write_bytes(b"PK\x03\x04\x14\x00\x06\x00\x08\x00\xee\x9d")
+
+    exit_code = main(
+        ["ingest", str(export_path), "--account", "seb-credit"],
+        database_path=database_path,
+    )
+    error = capsys.readouterr().err
+    main(["exports"], database_path=database_path)
+
+    assert exit_code == 1
+    assert error == (
+        f"penniless: failed to load {export_path}: Unknown source: export must be"
+        " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
+    )
+    assert capsys.readouterr().out == "ingested at  sha256  source  name  rows\n"
 
 
 def test_main_makes_the_database_in_the_data_folder(

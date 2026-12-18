@@ -14,6 +14,7 @@ from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import InvalidExportError
 
 _SOURCE = "Revolut CSV"
+_ENCODING = "utf-8"
 _REQUIRED_COLUMNS = (
     "Type",
     "Product",
@@ -50,7 +51,30 @@ class RevolutExportReader:
     key, and ``2026-10-12 8:02:11`` and ``2026-10-12 08:02:11`` give the
     same key. Description, Balance and Completed Date are not in the key,
     because Revolut can change them in a later export.
+
+    An export comes from the Revolut CSV if its first line is a
+    comma-separated UTF-8 header with all Revolut columns.
     """
+
+    source = _SOURCE
+
+    @staticmethod
+    def recognizes(export: BinaryIO) -> bool:
+        """Tell if the export has the header of the Revolut CSV.
+
+        Args:
+            export: The export as a binary stream, at its start. The method
+                reads only its first line. The caller owns the stream. This
+                method does not close it.
+
+        Returns:
+            True if ``rows`` accepts the header of the export, else False.
+        """
+        try:
+            _checked_header(export)
+        except InvalidExportError:
+            return False
+        return True
 
     @staticmethod
     def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
@@ -70,12 +94,15 @@ class RevolutExportReader:
                 have a Revolut column, or if a row has too few or too many
                 cells.
         """
-        export_text = TextIOWrapper(export, encoding="utf-8", newline="")
+        header = _checked_header(export)
+        export_text = TextIOWrapper(export, encoding=_ENCODING, newline="")
         csv_reader = csv.reader(export_text)
         try:
-            header = _checked_header(next(csv_reader, None))
+            # line_num counts the lines that csv_reader has read, also the
+            # line with an error. The header is line 1, and csv_reader starts
+            # after it.
             rows = (
-                _export_row(header, cells, csv_reader.line_num)
+                _export_row(header, cells, csv_reader.line_num + 1)
                 for cells in csv_reader
                 if cells
             )
@@ -83,12 +110,10 @@ class RevolutExportReader:
         except UnicodeDecodeError as err:
             raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
         except csv.Error as err:
-            # line_num counts each line that the reader has read, also the
-            # line with the error.
             raise InvalidExportError(
                 _SOURCE,
                 f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num,
+                line=csv_reader.line_num + 1,
             ) from err
         finally:
             export_text.detach()
@@ -119,9 +144,22 @@ class RevolutExportReader:
         return tuple(_transactions(rows, export))
 
 
-def _checked_header(header: list[str] | None) -> list[str]:
-    if header is None:
+def _checked_header(export: BinaryIO) -> list[str]:
+    # rows and recognizes both use this function, so they cannot disagree
+    # about the header. The function reads only the first line. Thus a bad
+    # byte in a later line does not change the result.
+    try:
+        header_text = export.readline().decode(_ENCODING)
+    except UnicodeDecodeError as err:
+        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+    if header_text == "":
         raise InvalidExportError(_SOURCE, "header must be present, got an empty file")
+    try:
+        header = next(csv.reader([header_text]))
+    except csv.Error as err:
+        raise InvalidExportError(
+            _SOURCE, f"header must be valid CSV, got the error {str(err)!r}", line=1
+        ) from err
     repeated_columns = sorted({column for column in header if header.count(column) > 1})
     if repeated_columns:
         raise InvalidExportError(

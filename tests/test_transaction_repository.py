@@ -56,6 +56,7 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
+        source="Revolut CSV",
     )
 
 
@@ -281,6 +282,20 @@ def test_keeps_the_export_name_exactly(repository: TransactionRepository) -> Non
     repository.add_export(export, (), ())
 
     assert repository.list_exports() == (export,)
+
+
+def test_keeps_the_source_of_each_export(repository: TransactionRepository) -> None:
+    """Each export comes back with its own source."""
+    revolut = make_export("a" * 64)
+    seb_debit = replace(make_export("b" * 64), source="SEB debit CSV")
+
+    repository.add_export(revolut, (), ())
+    repository.add_export(seb_debit, (), ())
+
+    assert [export.source for export in repository.list_exports()] == [
+        "Revolut CSV",
+        "SEB debit CSV",
+    ]
 
 
 def test_lists_the_rows_of_each_export_in_line_order(
