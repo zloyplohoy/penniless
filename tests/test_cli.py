@@ -91,7 +91,7 @@ def test_ingest_prints_count_and_total(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested: inserted 5 / updated 0 / skipped 0, total 4532.26\n"
+        "ingested: inserted 5 / updated 0 / skipped 0, total 4532.26, transfers 0\n"
     )
 
 
@@ -106,7 +106,7 @@ def test_ingest_of_the_same_file_again_skips_each_transaction(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested: inserted 0 / updated 0 / skipped 5, total 4532.26\n"
+        "ingested: inserted 0 / updated 0 / skipped 5, total 4532.26, transfers 0\n"
     )
     assert len(repository.list_all()) == 5
 
@@ -125,7 +125,7 @@ def test_ingest_of_an_overlapping_export_inserts_only_the_new_rows(
     run(["ingest", str(OVERLAP_FIXTURE), "--account", ACCOUNT], repository)
 
     assert capsys.readouterr().out == (
-        "ingested: inserted 2 / updated 0 / skipped 2, total -650.24\n"
+        "ingested: inserted 2 / updated 0 / skipped 2, total -650.24, transfers 0\n"
     )
     assert len(repository.list_all()) == 7
 
@@ -150,7 +150,7 @@ def test_ingest_of_a_changed_description_updates_the_transaction(
     run(["ingest", str(renamed), "--account", ACCOUNT], repository)
 
     assert capsys.readouterr().out == (
-        "ingested: inserted 0 / updated 1 / skipped 4, total 4532.26\n"
+        "ingested: inserted 0 / updated 1 / skipped 4, total 4532.26, transfers 0\n"
     )
     descriptions = [t.description for t in repository.list_all()]
     assert len(descriptions) == 5
@@ -326,7 +326,10 @@ def test_rebuild_prints_the_counts(
     exit_code = run(["rebuild"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "rebuilt 5 transactions from 1 exports\n"
+    assert (
+        capsys.readouterr().out
+        == "rebuilt 5 transactions and 0 transfers from 1 exports\n"
+    )
     assert repository.list_all() == ingested
 
 

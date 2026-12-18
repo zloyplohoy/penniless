@@ -15,7 +15,13 @@ import pytest
 from penniless.adapters.driven.in_memory_transaction_repository import (
     InMemoryTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+    TransferPair,
+)
 from penniless.ports import (
     InvalidExportError,
     StorageError,
@@ -600,3 +606,116 @@ def test_rebuild_storage_error_reaches_the_caller_unchanged(
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()
+
+
+# Transfers
+
+
+def make_top_up() -> TransferPair:
+    """Build a top-up of 5000.00 from a card account to ACCOUNT on one day."""
+    incoming = replace(
+        make_transaction("top-up"),
+        description="Top-up by *1111",
+        amount=Decimal("5000.00"),
+    )
+    outgoing = replace(
+        incoming,
+        account="seb-credit",
+        description="REVOLUT**1111*",
+        amount=Decimal("-5000.00"),
+    )
+    return TransferPair(outgoing=outgoing, incoming=incoming)
+
+
+def test_ingest_pairs_a_new_transaction_with_a_stored_one(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The second export gives the other side of the top-up.
+
+    The ingest stores the pair, and its report counts the stored pairs.
+    """
+    top_up = make_top_up()
+    reader.given_transactions = (top_up.incoming,)
+    first = service.ingest(io.BytesIO(b"revolut"), NAME, ACCOUNT)
+    reader.given_transactions = (top_up.outgoing,)
+
+    second = service.ingest(io.BytesIO(b"seb credit"), NAME, "seb-credit")
+
+    assert (first.transfers, second.transfers) == (0, 1)
+    assert repository.list_transfers() == (top_up,)
+
+
+def test_the_same_export_again_keeps_the_same_transfers(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """A second ingest of an export changes no link."""
+    top_up = make_top_up()
+    reader.given_transactions = (top_up.outgoing, top_up.incoming)
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert report.transfers == 1
+    assert repository.list_transfers() == (top_up,)
+
+
+def test_rebuild_stores_the_transfers_again(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The rebuild removes the links with the transactions, then makes them again.
+
+    The rebuilt transactions give the same pair as the ingest.
+    """
+    top_up = make_top_up()
+    reader.given_transactions = (top_up.outgoing, top_up.incoming)
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    report = service.rebuild()
+
+    assert report.transfers == 1
+    assert repository.list_transfers() == (top_up,)
+
+
+class ReplaceTransfersFailsOnceRepository(InMemoryTransactionRepository):
+    """Raise a StorageError the first time it replaces the transfer links."""
+
+    def __init__(self) -> None:
+        """Make an empty repository that fails one time."""
+        super().__init__()
+        self._failed = False
+
+    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
+        """Raise a StorageError the first time, then replace the links.
+
+        Args:
+            pairs: The transfer pairs to store.
+
+        Raises:
+            StorageError: On the first call.
+        """
+        if not self._failed:
+            self._failed = True
+            raise StorageError("cannot replace the transfers: database is locked")
+        super().replace_transfers(pairs)
+
+
+def test_after_a_failed_store_of_the_links_the_next_ingest_stores_them(
+    reader: StubExportReader,
+) -> None:
+    """The error reaches the caller, and the export and its transactions stay.
+
+    An ingest of the same export again finds the pair and stores the link.
+    """
+    repository = ReplaceTransfersFailsOnceRepository()
+    service = IngestService((reader,), repository, lambda: NOW)
+    top_up = make_top_up()
+    reader.given_transactions = (top_up.outgoing, top_up.incoming)
+
+    with pytest.raises(StorageError, match="database is locked"):
+        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+    stored_after_the_error = (repository.list_all(), repository.list_transfers())
+    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert stored_after_the_error == ((top_up.outgoing, top_up.incoming), ())
+    assert report.transfers == 1
+    assert repository.list_transfers() == (top_up,)

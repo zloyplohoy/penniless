@@ -100,7 +100,10 @@ def _rebuild(ingest_service: IngestService) -> int:
         _print_error(f"failed to rebuild the transactions: {err}")
         return 1
 
-    print(f"rebuilt {report.transactions} transactions from {report.exports} exports")
+    print(
+        f"rebuilt {report.transactions} transactions and {report.transfers} transfers"
+        f" from {report.exports} exports"
+    )
     return 0
 
 
@@ -204,6 +207,7 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
 
     print(
         f"ingested: inserted {report.inserted} / updated {report.updated}"
-        f" / skipped {report.skipped}, total {report.total}"
+        f" / skipped {report.skipped}, total {report.total},"
+        f" transfers {report.transfers}"
     )
     return 0
