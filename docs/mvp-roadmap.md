@@ -40,7 +40,8 @@ decided at the step that first needs them.
 ## Background for the transfer and categorization steps
 
 - **Transfers:** the common practice is pair matching (opposite amounts, different own accounts, small date
-  window; as in Actual Budget, Firefly III, YNAB), with description rules as a fallback. Full double-entry
+  window; as in Actual Budget, Firefly III, YNAB), with description rules as a fallback. This MVP uses
+  pair matching only (see step 26). Full double-entry
   (Beancount, GnuCash) is too heavy for this MVP. Matching runs across accounts, after both files are in
   silver.
 - **Categorization:** rules (merchant key → category) first. A later adapter could learn from the owner's own
@@ -96,8 +97,9 @@ decided at the step that first needs them.
 24. Transfer-matching service as a pure function. **Check:** unit tests pass on hand-made pairs.
 25. Store transfer links and run matching after each ingest. **Check:** a real SEB→Revolut top-up shows as a
     transfer; monthly income/expense drops by that amount.
-26. Description-rule fallback for transfers where only one side is loaded. **Check:** an unmatched top-up
-    gets flagged.
+26. Dropped (2026-12-18). A transfer where only one side is loaded stays income or expense. Only a pair
+    makes a transfer, and no description rule makes one. Example: the Revolut top-ups from an old card
+    whose statements are not available stay income.
 
 ### 6. Categorization
 27. Merchant key normalization. **Check:** variants map to one key; `merchants` lists keys with
