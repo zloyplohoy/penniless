@@ -15,8 +15,30 @@ from penniless.domain import (
     IngestedExport,
     SourceRow,
     Transaction,
+    TransferPair,
 )
 from penniless.ports import StoredCounts
+
+_STORED_TRANSACTIONS = """
+    stored_transactions AS (
+        SELECT
+            transactions.id,
+            transactions.account,
+            transactions.started_on,
+            transactions.description,
+            transactions.amount,
+            transactions.identity_key,
+            exports.sha256,
+            export_rows.line
+        FROM transactions
+        JOIN export_rows ON export_rows.id = transactions.export_row_id
+        JOIN exports ON exports.id = export_rows.export_id
+    )
+"""
+"""A common table expression: the values of each transaction and its source row.
+
+The columns after id are in the order that _transaction reads.
+"""
 
 
 class SQLiteTransactionRepository:
@@ -27,6 +49,8 @@ class SQLiteTransactionRepository:
     transaction amount. export_row_id holds the id of the row in export_rows
     that is the source row of the transaction. ingested_at holds ISO 8601 text in
     UTC. cells holds a JSON object of the cells of one row, in column order.
+    transfers holds the ids of the outgoing and the incoming transaction of
+    each transfer link.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -118,6 +142,7 @@ class SQLiteTransactionRepository:
 
         Store the transactions by their account and identity key, as
         add_export does. The exports and export_rows tables do not change.
+        The delete of the transactions also deletes all transfer links.
         Call replace_transactions only when the connection has no open
         database transaction.
 
@@ -215,42 +240,100 @@ class SQLiteTransactionRepository:
         """
         try:
             result = self._connection.execute(
-                """
+                f"""
+                WITH {_STORED_TRANSACTIONS}
                 SELECT
-                    transactions.account,
-                    transactions.started_on,
-                    transactions.description,
-                    transactions.amount,
-                    transactions.identity_key,
-                    exports.sha256,
-                    export_rows.line
-                FROM transactions
-                JOIN export_rows ON export_rows.id = transactions.export_row_id
-                JOIN exports ON exports.id = export_rows.export_id
-                ORDER BY transactions.id
+                    account, started_on, description, amount, identity_key,
+                    sha256, line
+                FROM stored_transactions
+                ORDER BY id
                 """
             ).fetchall()
         except sqlite3.Error as err:
             raise_if_storage_failure(err, "read the transactions")
             raise
+        return tuple(_transaction(*columns) for columns in result)
+
+    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
+        """Delete all transfer links and store these, in one database transaction.
+
+        Each link stores the ids of the two stored transactions that have the
+        account and the identity key of the pair. Call replace_transfers only
+        when the connection has no open database transaction.
+
+        Args:
+            pairs: All transfer pairs to store. The tuple can be empty.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+                The links do not change.
+            sqlite3.IntegrityError: A constraint rejects one pair, for example
+                because it names a transaction that is not stored. The links
+                do not change.
+        """
+        try:
+            with database_transaction(self._connection):
+                self._connection.execute("DELETE FROM transfers")
+                # A transaction that is not stored makes the id NULL. Then the
+                # NOT NULL constraint rejects the link.
+                self._connection.executemany(
+                    """
+                    INSERT INTO transfers (outgoing_id, incoming_id)
+                    VALUES (
+                        (SELECT id FROM transactions
+                         WHERE account = ? AND identity_key = ?),
+                        (SELECT id FROM transactions
+                         WHERE account = ? AND identity_key = ?)
+                    )
+                    """,
+                    [
+                        (
+                            pair.outgoing.account,
+                            pair.outgoing.identity_key,
+                            pair.incoming.account,
+                            pair.incoming.identity_key,
+                        )
+                        for pair in pairs
+                    ],
+                )
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "replace the transfers")
+            raise
+
+    def list_transfers(self) -> tuple[TransferPair, ...]:
+        """Build a TransferPair with the stored transactions for each link.
+
+        Returns:
+            The pairs, sorted by the started-on date, then by the account and
+            the identity key of the outgoing transaction.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        try:
+            result = self._connection.execute(
+                f"""
+                WITH {_STORED_TRANSACTIONS}
+                SELECT
+                    o.account, o.started_on, o.description, o.amount,
+                    o.identity_key, o.sha256, o.line,
+                    i.account, i.started_on, i.description, i.amount,
+                    i.identity_key, i.sha256, i.line
+                FROM transfers
+                JOIN stored_transactions AS o ON o.id = transfers.outgoing_id
+                JOIN stored_transactions AS i ON i.id = transfers.incoming_id
+                ORDER BY o.started_on, o.account, o.identity_key
+                """
+            ).fetchall()
+        except sqlite3.Error as err:
+            raise_if_storage_failure(err, "read the transfers")
+            raise
         return tuple(
-            Transaction(
-                account=account,
-                started_on=date.fromisoformat(started_on),
-                description=description,
-                amount=Decimal(amount) * AMOUNT_QUANTUM,
-                identity_key=identity_key,
-                source_row=SourceRow(sha256=sha256, line=line),
+            TransferPair(
+                outgoing=_transaction(*columns[:7]),
+                incoming=_transaction(*columns[7:]),
             )
-            for (
-                account,
-                started_on,
-                description,
-                amount,
-                identity_key,
-                sha256,
-                line,
-            ) in result
+            for columns in result
         )
 
     def list_exports(self) -> tuple[IngestedExport, ...]:
@@ -317,3 +400,22 @@ class SQLiteTransactionRepository:
         return tuple(
             ExportRow(line=line, cells=json.loads(cells)) for line, cells in result
         )
+
+
+def _transaction(
+    account: str,
+    started_on: str,
+    description: str,
+    amount: int,
+    identity_key: str,
+    sha256: str,
+    line: int,
+) -> Transaction:
+    return Transaction(
+        account=account,
+        started_on=date.fromisoformat(started_on),
+        description=description,
+        amount=Decimal(amount) * AMOUNT_QUANTUM,
+        identity_key=identity_key,
+        source_row=SourceRow(sha256=sha256, line=line),
+    )

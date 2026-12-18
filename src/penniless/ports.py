@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import BinaryIO, Protocol
 
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import ExportRow, IngestedExport, Transaction, TransferPair
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +105,10 @@ class TransactionRepository(Protocol):
         If the method cannot store one of the transactions, it keeps the
         transactions that were stored before the call.
 
+        The method also removes all stored transfer links, because each link
+        names a removed transaction. Call ``replace_transfers`` after this
+        method to store the links again.
+
         The source row of each transaction must be a stored row of a stored
         export. A different source row is a bug. Then the method raises an error
         that is not a ``StorageError``, and keeps the transactions that were
@@ -123,6 +127,51 @@ class TransactionRepository(Protocol):
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
                 Then the stored transactions do not change.
+        """
+        ...
+
+    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
+        """Remove all stored transfer links, and store links for these pairs.
+
+        A transfer link is derived data. Matching is a pure function of all
+        stored transactions, so the caller makes all pairs again from
+        ``list_all`` and gives all of them to this method. The method does not
+        find which links changed. It replaces all links. Thus each run of
+        matching on the same transactions gives the same stored links, and a
+        run after a failed run corrects the links.
+
+        A pair names its two transactions by their account and identity key.
+        The repository links the stored transactions. It does not store the
+        other values of the transactions in the pair.
+
+        Each transaction of a pair must be a stored transaction. The two
+        transactions of a pair must be different. A transaction can be the
+        outgoing transaction of only one pair, and the incoming transaction of
+        only one pair. A different pair is a bug. Then the method raises an
+        error that is not a ``StorageError``, and the stored links do not
+        change.
+
+        Args:
+            pairs: All transfer pairs to store. The tuple can be empty.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then the stored links do not change.
+        """
+        ...
+
+    def list_transfers(self) -> tuple[TransferPair, ...]:
+        """Return the stored transfer links as pairs.
+
+        Returns:
+            One pair for each stored link, with the stored transactions. The
+            pairs are sorted by the started-on date, then by the account and
+            the identity key of the outgoing transaction.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
         """
         ...
 

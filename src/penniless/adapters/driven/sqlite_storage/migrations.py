@@ -101,6 +101,53 @@ MIGRATIONS: tuple[str, ...] = (
     JOIN transaction_kinds AS k ON k.transaction_id = t.id
     GROUP BY t.account, month;
     """,
+    # A transfer link names the outgoing and the incoming transaction of one
+    # transfer. After each ingest and rebuild, the app finds the pairs in all
+    # stored transactions and replaces all links. A database from before this
+    # script has no links. The rebuild command or the next ingest makes them.
+    #
+    # When a transaction is deleted, SQLite deletes the links that name it.
+    # Thus a link always names stored transactions.
+    #
+    # The kind view now has the transfer rule: a transaction that a link names
+    # is a transfer. Each other transaction is income or expense by the sign
+    # of its amount. The monthly totals also give the sum of the transfers.
+    """
+    CREATE TABLE transfers
+    (
+        id          INTEGER PRIMARY KEY,
+        outgoing_id INTEGER NOT NULL UNIQUE
+            REFERENCES transactions (id) ON DELETE CASCADE,
+        incoming_id INTEGER NOT NULL UNIQUE
+            REFERENCES transactions (id) ON DELETE CASCADE,
+        CHECK (outgoing_id <> incoming_id)
+    );
+    DROP VIEW monthly_totals;
+    DROP VIEW transaction_kinds;
+    CREATE VIEW transaction_kinds AS
+    SELECT
+        id AS transaction_id,
+        CASE
+            WHEN id IN (
+                SELECT outgoing_id FROM transfers
+                UNION ALL
+                SELECT incoming_id FROM transfers
+            ) THEN 'transfer'
+            WHEN amount >= 0 THEN 'income'
+            ELSE 'expense'
+        END AS kind
+    FROM transactions;
+    CREATE VIEW monthly_totals AS
+    SELECT
+        t.account,
+        substr(t.started_on, 1, 7)                                  AS month,
+        sum(CASE WHEN k.kind = 'income' THEN t.amount ELSE 0 END)   AS income,
+        sum(CASE WHEN k.kind = 'expense' THEN t.amount ELSE 0 END)  AS expense,
+        sum(CASE WHEN k.kind = 'transfer' THEN t.amount ELSE 0 END) AS transfer
+    FROM transactions AS t
+    JOIN transaction_kinds AS k ON k.transaction_id = t.id
+    GROUP BY t.account, month;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
