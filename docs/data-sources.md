@@ -104,7 +104,8 @@ Card Payment,Current,2026-10-11 15:15:58,2026-10-14 11:06:23,Software Co,-153.21
   | `Datum, Bokfört, Specifikation, Ort, Valuta, Utl. belopp, Belopp` | `Date, Posted, Specification, City, Currency, Foreign amount, Amount` |
 
   The parser should rely on **structure** (card-number pattern in column A, date cells in column A, fixed
-  column positions A–G), not on label text — or accept both languages explicitly.
+  column positions A–G), not on label text — or accept both languages explicitly. The sheet has 8 columns:
+  column H is always empty.
 - **Not a flat table**: it is a report with sections.
 
 Layout (rows are illustrative):
@@ -138,8 +139,17 @@ Köp/uttag
 
 Parsing approach: walk rows top to bottom; a row whose column A matches `\d{6}\*+\d{4}` starts a card section
 and carries the cardholder in column B; header rows (`Datum`) and total rows (`Totalt belopp`, `Summa …`) are
-skipped; data rows are those whose column A is a date. Integrity check: each section's rows sum to its
-`Totalt belopp`, and the card totals sum to `Summa köp/uttag`.
+skipped; data rows are those whose column A is a date. The `Summa köp/uttag` label is in column C, and every
+total is in column G. Integrity check, verified on three real exports:
+
+- the `Belopp` of a card section's rows sum to that section's `Totalt belopp`;
+- the card section totals sum to `Summa köp/uttag` (0 if the file has no card section);
+- the first `Totalt belopp` is the `Belopp` of the account-level rows plus `Summa köp/uttag`.
+
+The export reader checks all three and rejects any row that is not part of this layout. Its identity key is
+the section (masked card number, or `account` for the account-level events), then `Datum`, `Bokfört`,
+`Specifikation`, `Ort`, `Valuta`, `Utl. belopp` and `Belopp`, plus the occurrence number counted in file
+order. The cardholder name stays out of the key.
 
 **This is the answer to per-person spending**: one credit account, many cards, each card section names its
 holder. The masked card number (last 4) is the stable key; the name is a label.
@@ -171,7 +181,7 @@ amounts. Exports taken an hour apart are identical. Unlike Revolut, SEB did not 
 - A tiny EUR refund (`-0.01` EUR / `-0.11` SEK) had no note row — don't rely on every foreign row having one.
 
 Same merchant, same day, different amounts is common (a purchase and a return at the same shop: `348` and
-`-599`). No fully identical rows within one file were seen yet, but nothing rules them out. The September invoice shows EUR purchases with foreign amount
+`-599`). Fully identical rows within one file do happen: the largest export has one such pair. The September invoice shows EUR purchases with foreign amount
 and rate; check an export covering September to confirm `Valuta`/`Utl. belopp` are filled the same way.
 
 ## SEB credit card — invoice PDF ("Kontoutdrag", SEB Credit)
