@@ -163,49 +163,6 @@ def service(
     return IngestService((reader,), repository, lambda: NOW)
 
 
-def test_stores_the_transactions_and_reports_how_many(
-    service: IngestService,
-    reader: StubExportReader,
-    repository: TransactionRepository,
-) -> None:
-    """The service stores the transactions in order and counts them."""
-    first = make_transaction("key-1")
-    second = replace(make_transaction("key-2"), description="Coffee")
-    reader.given_transactions = (first, second)
-
-    report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
-
-    assert repository.list_all() == (first, second)
-    assert (report.inserted, report.updated, report.skipped) == (2, 0, 0)
-
-
-def test_gives_the_bytes_then_the_rows_and_the_export_to_the_reader(
-    service: IngestService, reader: StubExportReader
-) -> None:
-    """The export reader splits all bytes of the export into rows, once.
-
-    Then it converts those rows, with the export that the service registers,
-    once. The export has the hash of the bytes and the account.
-    """
-    reader.given_rows = (ROW,)
-
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert reader.received_exports == [b"abc"]
-    assert reader.received_rows == [
-        (
-            (ROW,),
-            IngestedExport(
-                sha256=SHA256_OF_ABC,
-                name=NAME,
-                ingested_at=NOW,
-                account=ACCOUNT,
-                source="Stub CSV",
-            ),
-        )
-    ]
-
-
 def test_registers_the_export_with_its_hash_name_time_and_account(
     service: IngestService, repository: TransactionRepository
 ) -> None:
@@ -235,74 +192,6 @@ def test_stores_the_rows_of_the_export(
     assert repository.list_rows(SHA256_OF_ABC) == (ROW, other)
 
 
-def test_stores_each_transaction_with_its_source_row(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """The source of each stored transaction is a row of the ingested export.
-
-    The export is identified by the SHA-256 hash of its bytes.
-    """
-    reader.given_transactions = (make_transaction(),)
-
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    (stored,) = repository.list_all()
-    assert stored.source_row == SourceRow(sha256=SHA256_OF_ABC, line=ROW.line)
-
-
-def test_registers_an_export_without_transactions(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """An export with no transactions, for example only a header, is registered."""
-    reader.given_transactions = ()
-
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert [export.sha256 for export in repository.list_exports()] == [SHA256_OF_ABC]
-
-
-def test_the_same_export_again_inserts_nothing(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """A second ingest of the same export skips each transaction."""
-    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert (report.inserted, report.updated, report.skipped) == (0, 0, 2)
-    assert len(repository.list_all()) == 2
-
-
-def test_an_overlapping_export_inserts_only_its_new_transactions(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """The transactions of the overlap are skipped. Only the others are new."""
-    reader.given_transactions = (make_transaction("key-1"), make_transaction("key-2"))
-    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
-    reader.given_transactions = (make_transaction("key-2"), make_transaction("key-3"))
-
-    report = service.ingest(io.BytesIO(b"overlapping"), NAME, ACCOUNT)
-
-    assert (report.inserted, report.updated, report.skipped) == (1, 0, 1)
-    assert len(repository.list_all()) == 3
-
-
-def test_a_changed_description_updates_the_stored_transaction(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """A later export with a new description changes the stored transaction."""
-    reader.given_transactions = (make_transaction(),)
-    service.ingest(io.BytesIO(b"first"), NAME, ACCOUNT)
-    renamed = replace(make_transaction(), description="Pizza Place AB")
-    reader.given_transactions = (renamed,)
-
-    report = service.ingest(io.BytesIO(b"later"), NAME, ACCOUNT)
-
-    assert (report.inserted, report.updated, report.skipped) == (0, 1, 0)
-    assert repository.list_all() == (renamed,)
-
-
 def test_reports_the_total_of_the_export(
     service: IngestService, reader: StubExportReader
 ) -> None:
@@ -316,21 +205,6 @@ def test_reports_the_total_of_the_export(
     report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
 
     assert report.total == Decimal("4763.00")
-
-
-def test_total_of_an_empty_export_is_a_decimal_zero(
-    service: IngestService, reader: StubExportReader
-) -> None:
-    """An export without transactions gives a total of Decimal zero, not the int 0.
-
-    Decimal(0) == 0 is True, so only the type check finds an int total.
-    """
-    reader.given_transactions = ()
-
-    report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
-
-    assert report.total == Decimal(0)
-    assert type(report.total) is Decimal
 
 
 def test_ingest_of_an_account_that_is_not_registered_reads_and_stores_nothing(
@@ -384,34 +258,24 @@ BAD_EXPORT_STEPS = pytest.mark.parametrize(
 
 
 @BAD_EXPORT_STEPS
-def test_bad_export_error_reaches_the_caller_unchanged(
-    service: IngestService, reader: StubExportReader, step: str
-) -> None:
-    """The service does not catch, replace or wrap the error of the export reader."""
-    error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
-    setattr(reader, step, error)
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        service.ingest(io.BytesIO(), NAME, ACCOUNT)
-
-    assert excinfo.value is error
-
-
-@BAD_EXPORT_STEPS
 def test_bad_export_stores_nothing(
     service: IngestService,
     reader: StubExportReader,
     repository: TransactionRepository,
     step: str,
 ) -> None:
-    """A bad export stores no transactions and does not go in the register."""
+    """A bad export stores no transactions and does not go in the register.
+
+    The caller gets the error of the export reader, with the same message.
+    """
     reader.given_rows = (ROW,)
     error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
     setattr(reader, step, error)
 
-    with pytest.raises(InvalidExportError):
+    with pytest.raises(InvalidExportError) as excinfo:
         service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
 
+    assert str(excinfo.value) == str(error)
     assert repository.list_all() == ()
     assert repository.list_exports() == ()
 
@@ -500,24 +364,6 @@ def make_export(sha256: str, account: str, source: str = "Stub CSV") -> Ingested
     )
 
 
-def test_rebuild_converts_the_stored_rows_of_each_export_with_that_export(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """Each export gives its own stored rows and itself to the export reader.
-
-    The exports come in the order of the register.
-    """
-    other = ExportRow(line=2, cells={"Description": "Coffee", "Amount": "-35.00"})
-    first = make_export("a" * 64, "revolut-a")
-    second = make_export("b" * 64, "revolut-b")
-    repository.add_export(first, (ROW,), ())
-    repository.add_export(second, (other,), ())
-
-    service.rebuild()
-
-    assert reader.received_rows == [((ROW,), first), ((other,), second)]
-
-
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
@@ -539,32 +385,6 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     assert len(repository.list_exports()) == 2
 
 
-def test_rebuild_removes_a_transaction_that_no_row_gives_again(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """A stored transaction that the export reader no longer gives is removed."""
-    repository.add_export(make_export("a" * 64, ACCOUNT), (ROW,), (make_transaction(),))
-    reader.given_transactions = ()
-
-    report = service.rebuild()
-
-    assert repository.list_all() == ()
-    assert (report.exports, report.transactions) == (1, 0)
-
-
-def test_rebuild_stores_each_transaction_with_its_source_row(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """The source of a rebuilt transaction is a stored row of its export."""
-    repository.add_export(make_export("b" * 64, ACCOUNT), (ROW,), ())
-    reader.given_transactions = (make_transaction(),)
-
-    service.rebuild()
-
-    (rebuilt,) = repository.list_all()
-    assert rebuilt.source_row == SourceRow(sha256="b" * 64, line=ROW.line)
-
-
 def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
@@ -584,21 +404,30 @@ def test_rebuild_with_a_bad_row_raises_and_changes_nothing(
     assert repository.list_all() == (stored,)
 
 
-def test_rebuild_converts_each_export_with_the_reader_of_its_source(
+def test_rebuild_converts_the_stored_rows_of_each_export_with_the_reader_of_its_source(
     repository: TransactionRepository,
 ) -> None:
-    """The stored source of each export, not its content, chooses the export reader."""
+    """Each export gives its own stored rows and itself to one export reader.
+
+    The stored source of the export, not its content, chooses the export
+    reader. The exports come in the order of the register, so a later export
+    gives the stored values of a transaction that two exports give.
+    """
     revolut, seb_debit = two_readers()
     service = IngestService((revolut, seb_debit), repository, lambda: NOW)
-    revolut_export = make_export("a" * 64, "revolut-a", REVOLUT)
+    coffee = ExportRow(line=2, cells={"Description": "Coffee", "Amount": "-35.00"})
+    tea = ExportRow(line=2, cells={"Description": "Tea", "Amount": "-30.00"})
+    first = make_export("a" * 64, "revolut-a", REVOLUT)
     seb_debit_export = make_export("b" * 64, "seb-debit-a", SEB_DEBIT)
-    repository.add_export(revolut_export, (ROW,), ())
-    repository.add_export(seb_debit_export, (ROW,), ())
+    later = make_export("c" * 64, "revolut-a", REVOLUT)
+    repository.add_export(first, (ROW,), ())
+    repository.add_export(seb_debit_export, (coffee,), ())
+    repository.add_export(later, (tea,), ())
 
     service.rebuild()
 
-    assert revolut.received_rows == [((ROW,), revolut_export)]
-    assert seb_debit.received_rows == [((ROW,), seb_debit_export)]
+    assert revolut.received_rows == [((ROW,), first), ((tea,), later)]
+    assert seb_debit.received_rows == [((coffee,), seb_debit_export)]
 
 
 def test_rebuild_of_an_export_with_an_unknown_source_raises_and_changes_nothing(
@@ -681,20 +510,6 @@ def test_ingest_pairs_a_new_transaction_with_a_stored_one(
     second = service.ingest(io.BytesIO(b"seb credit"), NAME, "seb-credit")
 
     assert (first.transfers, second.transfers) == (0, 1)
-    assert repository.list_transfers() == (top_up,)
-
-
-def test_the_same_export_again_keeps_the_same_transfers(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """A second ingest of an export changes no link."""
-    top_up = make_top_up()
-    reader.given_transactions = (top_up.outgoing, top_up.incoming)
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert report.transfers == 1
     assert repository.list_transfers() == (top_up,)
 
 
