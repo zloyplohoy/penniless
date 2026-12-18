@@ -145,7 +145,7 @@ def test_report_monthly_reads_the_stored_transactions(
 
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
-    assert lines[0].split() == ["month", "account", "in", "out"]
+    assert lines[0].split() == ["month", "account", "income", "expense"]
     assert len(lines) > 1
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
 

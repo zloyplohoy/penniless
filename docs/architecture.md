@@ -97,6 +97,15 @@ Open item is decided, remove it from Open.
   same account and the same key. The core does not read the key or make it. When the key rules of a reader
   change, a rebuild applies the new keys to all stored transactions.
 
+### D15 — The kind of a transaction is derived, not stored  (2026-12-18)
+- **Why:** a transfer is a fact about two transactions on two own accounts, so one row cannot tell it.
+  The link between the two transactions can change when the matching changes. A stored kind would have to
+  change with each link, and a kind from an export reader would put transfer rules in every reader.
+- **Means:** no table stores a kind, and no export reader sets one. A transaction that a transfer link names
+  is a transfer. Each other transaction is income if its amount is zero or more, and expense if its amount is
+  less than zero. Thus a refund is income until categories net it against the purchase. One SQL view gives the
+  kind of each transaction, and the gold views read the kind from that view.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin

@@ -564,9 +564,9 @@ def test_report_monthly_prints_an_aligned_table(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "month    account             in     out\n"
-        "2026-09  revolut-main  25000.00  -38.00\n"
-        "2026-10  seb               0.00   -1.50\n"
+        "month    account         income  expense\n"
+        "2026-09  revolut-main  25000.00   -38.00\n"
+        "2026-10  seb               0.00    -1.50\n"
     )
 
 
@@ -577,7 +577,7 @@ def test_report_monthly_without_transactions_prints_only_the_header(
     exit_code = run(["report", "monthly"], repository)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "month  account  in  out\n"
+    assert capsys.readouterr().out == "month  account  income  expense\n"
 
 
 def test_report_with_an_unknown_name_is_a_usage_error(
