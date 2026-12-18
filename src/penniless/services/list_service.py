@@ -1,7 +1,24 @@
 """The service that gives the stored transactions, ingested exports and rows."""
 
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from collections import Counter
+from dataclasses import dataclass
+
+from penniless.domain import ExportRow, IngestedExport, Transaction, merchant_key
 from penniless.ports import TransactionRepository
+
+
+@dataclass(frozen=True, slots=True)
+class MerchantCount:
+    """The number of stored transactions of one merchant key.
+
+    Attributes:
+        merchant_key: The merchant key of the descriptions.
+        transactions: The number of stored transactions whose description
+            gives this merchant key.
+    """
+
+    merchant_key: str
+    transactions: int
 
 
 class ListService:
@@ -30,6 +47,30 @@ class ListService:
                 service does not change the error of the repository.
         """
         return self._repository.list_all()
+
+    def list_merchants(self) -> tuple[MerchantCount, ...]:
+        """Return each merchant key of the stored transactions, with its count.
+
+        Transfers are counted too.
+
+        Returns:
+            One item for each merchant key, sorted by the count from high to
+            low, then by the merchant key.
+
+        Raises:
+            StorageError: If the repository cannot read the transactions. The
+                service does not change the error of the repository.
+        """
+        counts = Counter(
+            merchant_key(transaction.description)
+            for transaction in self._repository.list_all()
+        )
+        return tuple(
+            MerchantCount(key, count)
+            for key, count in sorted(
+                counts.items(), key=lambda item: (-item[1], item[0])
+            )
+        )
 
     def list_accounts(self) -> tuple[str, ...]:
         """Return the names of the registered accounts, sorted.
