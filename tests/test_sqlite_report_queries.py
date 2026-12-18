@@ -178,7 +178,6 @@ TOP_UP = (
     ("seb-credit", date(2026, 10, 7), "REVOLUT**1111*", Decimal("-5000.00")),
     ("revolut", date(2026, 10, 7), "Top-up by *1111", Decimal("5000.00")),
 )
-"""A top-up from the SEB credit card account to Revolut: two transactions."""
 
 
 def test_the_kind_view_gives_transfer_for_both_sides_of_a_link(

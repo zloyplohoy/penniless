@@ -66,11 +66,8 @@ root_package = "penniless"
 # Lets a contract name a module from outside the project, such as sqlite3.
 include_external_packages = true
 
-# Services and driven adapters are in the same layer and are independent:
-# a service uses a port, and a driven adapter implements it. Neither one
-# imports the other.
 [[tool.importlinter.contracts]]
-name = "Layers: a module imports only from the layers below it"
+name = "Layers: a module imports only from the layers below it, and services and driven adapters do not import each other"
 type = "layers"
 layers = [
     "penniless.main",
@@ -80,22 +77,17 @@ layers = [
     "penniless.domain",
 ]
 
-# Only the composition root builds driven adapters and gives them to the
-# services.
 [[tool.importlinter.contracts]]
 name = "Driving adapters do not import driven adapters"
 type = "forbidden"
 source_modules = ["penniless.adapters.driving"]
 forbidden_modules = ["penniless.adapters.driven"]
 
-# The wildcard matches each adapter, also a new one.
 [[tool.importlinter.contracts]]
 name = "Adapters do not import other adapters"
 type = "independence"
 modules = ["penniless.adapters.*.*"]
 
-# Only the storage adapter opens the database. Other code reaches storage
-# through a port.
 [[tool.importlinter.contracts]]
 name = "Only the storage adapter imports sqlite3"
 type = "forbidden"

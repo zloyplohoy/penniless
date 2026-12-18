@@ -13,8 +13,6 @@ PYTHON_FILES = sorted(
     if path != Path(__file__).resolve()
 )
 
-# Each word that the glossary tells us to avoid, and the term to use.
-# Code reads only parts of names, so "transaction_date" matches as one part.
 AVOIDED_WORDS = {
     "importer": "export reader",
     "dedupe": "deduplication",
@@ -34,11 +32,10 @@ AVOIDED_WORDS = {
     "reprocess": "rebuild",
     "lineage": "source_row",
 }
-AVOIDED_PATTERN = re.compile(
+AVOIDED_WORD_AS_NAME_PART = re.compile(
     r"(?<![a-z0-9])(" + "|".join(AVOIDED_WORDS) + r")(?![a-z0-9])", re.IGNORECASE
 )
 
-# A name such as "D9" or "D14": the number of an architecture decision.
 DECISION_NUMBER = re.compile(r"\bD\d{1,3}\b")
 
 
@@ -49,7 +46,7 @@ def test_code_uses_glossary_terms(path: Path) -> None:
         f"line {number}: use {AVOIDED_WORDS[match.group(1).lower()]!r}, "
         f"not {match.group(1)!r}"
         for number, line in enumerate(path.read_text().splitlines(), start=1)
-        for match in AVOIDED_PATTERN.finditer(line)
+        for match in AVOIDED_WORD_AS_NAME_PART.finditer(line)
     ]
 
     assert not found, "\n".join(found)

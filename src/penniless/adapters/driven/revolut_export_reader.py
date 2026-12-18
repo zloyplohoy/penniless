@@ -29,7 +29,8 @@ _REQUIRED_COLUMNS = (
     "Balance",
 )
 _IDENTITY_SEPARATOR = "|"
-_TZINFO = ZoneInfo("Europe/Stockholm")
+_HEADER_LINE_COUNT = 1
+_EXPORT_LOCAL_TIME_ZONE = ZoneInfo("Europe/Stockholm")
 _STARTED_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 _TRANSFER_TYPE = "Transfer"
 
@@ -108,11 +109,8 @@ class RevolutExportReader:
         export_text = TextIOWrapper(export, encoding=_ENCODING, newline="")
         csv_reader = csv.reader(export_text)
         try:
-            # line_num counts the lines that csv_reader has read, also the
-            # line with an error. The header is line 1, and csv_reader starts
-            # after it.
             rows = (
-                _export_row(header, cells, csv_reader.line_num + 1)
+                _export_row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
                 for cells in csv_reader
                 if cells
             )
@@ -123,7 +121,7 @@ class RevolutExportReader:
             raise InvalidExportError(
                 _SOURCE,
                 f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num + 1,
+                line=csv_reader.line_num + _HEADER_LINE_COUNT,
             ) from err
         finally:
             export_text.detach()
@@ -155,9 +153,6 @@ class RevolutExportReader:
 
 
 def _checked_header(export: BinaryIO) -> list[str]:
-    # rows and recognizes both use this function, so they cannot disagree
-    # about the header. The function reads only the first line. Thus a bad
-    # byte in a later line does not change the result.
     try:
         header_text = export.readline().decode(_ENCODING)
     except UnicodeDecodeError as err:
@@ -239,7 +234,6 @@ def _transactions(
 
 
 def _completed_rows(rows: tuple[ExportRow, ...]) -> Iterator[_CompletedRow]:
-    # Each product, such as Current or a Savings pocket, has its own balance.
     previous_balances: dict[str, Decimal] = {}
     for export_row in rows:
         row = _Row(export_row)
@@ -274,10 +268,6 @@ def _completed_rows(rows: tuple[ExportRow, ...]) -> Iterator[_CompletedRow]:
 
 
 def _pocket_moves(completed: tuple[_CompletedRow, ...]) -> frozenset[int]:
-    # A move between two products of one account shows as two Transfer rows:
-    # one on each product, at the same second, with opposite amounts. The
-    # money stays in the account, so neither row is a transaction. The rows
-    # are paired one to one, in file order.
     unpaired: dict[tuple[datetime, Decimal], list[_CompletedRow]] = defaultdict(list)
     moves: set[int] = set()
     for row in completed:
@@ -347,12 +337,8 @@ class _Row:
     def started_at(self) -> datetime:
         cell_text = self.non_empty_cell("Started Date")
         try:
-            # The replace call does not convert the time. Revolut writes the
-            # time without a zone, and the time is already Swedish local time.
-            # The call states that zone, and it satisfies the ruff check
-            # DTZ007, which does not accept a datetime without a zone.
             started_at = datetime.strptime(cell_text, _STARTED_DATE_FORMAT).replace(
-                tzinfo=_TZINFO
+                tzinfo=_EXPORT_LOCAL_TIME_ZONE
             )
         except ValueError as err:
             raise self.error(

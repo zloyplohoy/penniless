@@ -34,7 +34,6 @@ XLSX_START = (
     b"PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00b\xee\x9dh^\x01\x00\x00"
     b"\x90\x04\x00\x00\x13\x00\x08\x02[Content_Types].xml \xa2"
 )
-"""The first bytes of an XLSX file, which is a ZIP archive."""
 
 
 def row(
@@ -81,9 +80,6 @@ def read(reader: ExportReader, export: BinaryIO) -> tuple[Transaction, ...]:
 def reader() -> ExportReader:
     """Build the adapter. The return type makes ty check that it fits the port."""
     return SebDebitExportReader()
-
-
-# Conversion to the core convention
 
 
 def test_reads_row(reader: ExportReader) -> None:
@@ -174,9 +170,6 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
         "2026-10-22|2026-10-22|6294900005|-12000|1",
     ]
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("39993.00")
-
-
-# Identity keys
 
 
 def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
@@ -304,9 +297,6 @@ def test_an_overlapping_export_gives_the_same_keys(reader: ExportReader) -> None
     assert overlapping[0] not in first
 
 
-# Rows: the text of the export, split into cells
-
-
 def test_rows_of_the_fixture_are_its_lines_after_the_header(
     reader: ExportReader,
 ) -> None:
@@ -384,9 +374,6 @@ def test_rows_rejects_a_column_two_times(reader: ExportReader) -> None:
     assert "Amount" in excinfo.value.problem
 
 
-# Problems with the whole export: no line
-
-
 @pytest.mark.parametrize(
     ("header", "missing"),
     [
@@ -431,9 +418,6 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
 
     assert excinfo.value.line is None
     assert "UTF-8" in excinfo.value.problem
-
-
-# Problems with one row: the message names the line and the field
 
 
 @pytest.mark.parametrize(
@@ -570,9 +554,6 @@ def test_keeps_library_error_as_cause(reader: ExportReader) -> None:
     assert excinfo.value.__cause__ is not None
 
 
-# Balance chain: rows are newest first, so Balance = Amount + Balance of the next row
-
-
 def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
     """The message names the row that does not agree, and both balances.
 
@@ -589,9 +570,6 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 
     assert_line_error(excinfo.value, 3, "Balance", "66837.210")
     assert "'66800.000'" in excinfo.value.problem
-
-
-# Recognition of the source
 
 
 def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:

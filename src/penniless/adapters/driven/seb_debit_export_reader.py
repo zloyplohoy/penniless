@@ -29,6 +29,7 @@ _REQUIRED_COLUMNS = (
 )
 _DELIMITER = ";"
 _IDENTITY_SEPARATOR = "|"
+_HEADER_LINE_COUNT = 1
 _DATE_FORMAT = "%Y-%m-%d"
 
 
@@ -108,11 +109,8 @@ class SebDebitExportReader:
         export_text = TextIOWrapper(export, encoding="utf-8", newline="")
         csv_reader = csv.reader(export_text, delimiter=_DELIMITER)
         try:
-            # line_num counts the lines that csv_reader has read, also the
-            # line with an error. The header is line 1, and csv_reader starts
-            # after it.
             rows = (
-                _export_row(header, cells, csv_reader.line_num + 1)
+                _export_row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
                 for cells in csv_reader
                 if cells
             )
@@ -123,7 +121,7 @@ class SebDebitExportReader:
             raise InvalidExportError(
                 _SOURCE,
                 f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num + 1,
+                line=csv_reader.line_num + _HEADER_LINE_COUNT,
             ) from err
         finally:
             export_text.detach()
@@ -158,8 +156,6 @@ class SebDebitExportReader:
         transactions = []
         for row in parsed_rows:
             seen[row.identity] += 1
-            # The oldest of the equal rows is the last one in the file, and
-            # it gets occurrence number 1.
             occurrence = identity_counts[row.identity] - seen[row.identity] + 1
             transactions.append(
                 Transaction(
@@ -177,12 +173,7 @@ class SebDebitExportReader:
 
 
 def _checked_header(export: BinaryIO) -> list[str]:
-    # rows and recognizes both use this function, so they cannot disagree
-    # about the header. The function reads only the first line. Thus a bad
-    # byte in a later line does not change the result.
     try:
-        # The utf-8-sig codec removes the byte order mark if the export has
-        # one. Thus the mark does not become part of the first column name.
         header_text = export.readline().decode("utf-8-sig")
     except UnicodeDecodeError as err:
         raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
@@ -245,8 +236,6 @@ def _parsed_rows(rows: tuple[ExportRow, ...]) -> list[_ParsedRow]:
                 f"Balance must be {older_balance} (Balance minus Amount of the "
                 f"row before), got {row.cell('Balance')!r}"
             )
-        # The next row is older, so its Balance is the Balance before this
-        # Amount.
         older_balance = balance - amount
 
         parsed_rows.append(

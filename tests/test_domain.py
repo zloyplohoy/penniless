@@ -30,9 +30,6 @@ def make_transaction() -> Transaction:
     )
 
 
-# Rules that the constructor enforces
-
-
 def test_rejects_datetime_as_started_on() -> None:
     """A datetime is a kind of date, but the constructor raises TypeError."""
     with pytest.raises(TypeError, match="started_on"):
@@ -124,8 +121,6 @@ def test_transactions_from_different_sources_are_equal() -> None:
     assert replace(from_other_export, description="Transit SL") != t
 
 
-# IngestedExport
-
 SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 
@@ -198,9 +193,6 @@ def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
         replace(make_export(), **{field: value})
 
 
-# ExportRow
-
-
 def test_export_row_keeps_the_cells_in_column_order() -> None:
     """The cells keep their text and the order of the columns."""
     export_row = ExportRow(line=2, cells={"Type": "Deposit", "Amount": " 5000.00 "})
@@ -234,9 +226,6 @@ def test_export_row_rejects_a_line_before_the_first(line: int) -> None:
     """The first line of a file is line 1."""
     with pytest.raises(ValueError, match="line"):
         ExportRow(line=line, cells={})
-
-
-# SourceRow
 
 
 def test_source_row_keeps_its_export_and_line() -> None:
@@ -281,8 +270,6 @@ def test_source_row_rejects_bad_values(field: str, value: object) -> None:
     with pytest.raises(ValueError, match=field):
         replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
 
-
-# Transfer matching
 
 DAY = date(2026, 11, 3)
 
