@@ -676,6 +676,38 @@ def test_a_move_to_a_pocket_is_not_a_transaction(reader: ExportReader) -> None:
     assert [t.amount for t in transactions] == [Decimal("-38.00"), Decimal("-40.00")]
 
 
+def test_a_move_back_from_a_pocket_is_not_a_transaction(
+    reader: ExportReader,
+) -> None:
+    """Money that goes in to a pocket and later back out is never a transaction.
+
+    The pocket keeps 5.00. Neither move changes the money of the account.
+    """
+    rows = reader.rows(
+        export_of(
+            pocket_move("Current", "-10.00", "990.00"),
+            row(
+                type_="Transfer",
+                started="2026-10-05 09:00:00",
+                description="From pocket SEK Savings to SEK",
+                amount="5.00",
+                balance="995.00",
+            ),
+            pocket_move("Savings", "10.00", "10.00"),
+            row(
+                type_="Transfer",
+                product="Savings",
+                started="2026-10-05 09:00:00",
+                description="From pocket SEK Savings to SEK",
+                amount="-5.00",
+                balance="5.00",
+            ),
+        )
+    )
+
+    assert reader.transactions(rows, EXPORT) == ()
+
+
 def test_a_pocket_row_that_is_not_a_move_is_a_transaction(
     reader: ExportReader,
 ) -> None:
