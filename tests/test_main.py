@@ -3,9 +3,9 @@
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored transactions and exports stay
 in the database file between runs, that rebuild makes them again from the
-stored rows, that the report reads them, that main chooses the export reader
-for each export, and that main reads the arguments of the process when the
-caller gives none.
+stored rows, that the report and the merchants command read them, that main
+chooses the export reader for each export, and that main reads the arguments
+of the process when the caller gives none.
 """
 
 import sqlite3
@@ -169,6 +169,27 @@ def test_report_monthly_reads_the_stored_transactions(
     assert lines[0].split() == ["month", "account", "income", "expense", "transfer"]
     assert len(lines) > 1
     assert all(line.split()[1] == "revolut-main" for line in lines[1:])
+
+
+def test_merchants_reads_the_stored_transactions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After an ingest, the merchants command counts the stored transactions."""
+    database_path = tmp_path / "penniless.sqlite"
+    add_accounts(database_path, "revolut-main")
+    main(
+        ["ingest", str(FIXTURE), "--account", "revolut-main"],
+        database_path=database_path,
+    )
+    capsys.readouterr()
+
+    exit_code = main(["merchants"], database_path=database_path)
+
+    lines = capsys.readouterr().out.splitlines()
+    assert exit_code == 0
+    assert lines[0].split() == ["merchant", "key", "transactions"]
+    assert lines[1].split() == ["transit", "2"]
+    assert sum(int(line.split()[-1]) for line in lines[1:]) == 5
 
 
 def test_report_monthly_shows_the_account_of_each_source(

@@ -453,6 +453,68 @@ def test_list_storage_error_prints_the_error_and_returns_1(
     )
 
 
+def test_merchants_prints_each_merchant_key_and_its_count(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spellings of one merchant give one line. Keys align left, counts right."""
+    descriptions = ("Transit 12", "TRANSIT", "Salary", "transit")
+    repository.add_export(
+        IngestedExport(
+            sha256="a" * 64,
+            name="export.csv",
+            ingested_at=NOW,
+            account=ACCOUNT,
+            source="Revolut CSV",
+        ),
+        tuple(ExportRow(line=line, cells={}) for line in range(2, 6)),
+        tuple(
+            Transaction(
+                account=ACCOUNT,
+                started_on=date(2026, 10, 1),
+                description=description,
+                amount=Decimal("-38.00"),
+                identity_key=f"key-{line}",
+                source_row=SourceRow(sha256="a" * 64, line=line),
+            )
+            for line, description in enumerate(descriptions, start=2)
+        ),
+    )
+
+    exit_code = run(["merchants"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        "merchant key  transactions\n"
+        "transit                  3\n"
+        "salary                   1\n"
+    )
+
+
+def test_merchants_without_transactions_prints_only_the_header(
+    repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With nothing stored, the table has only its header line."""
+    exit_code = run(["merchants"], repository)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "merchant key  transactions\n"
+
+
+def test_merchants_storage_error_prints_the_error_and_returns_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A StorageError from the merchants command gives one line on stderr, code 1."""
+    exit_code = run(["merchants"], UnreadableRepository())
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "penniless: failed to list the merchants: "
+        "cannot read the transactions: database is locked\n"
+    )
+
+
 def test_exports_prints_each_ingested_file_once(
     repository: TransactionRepository, capsys: pytest.CaptureFixture[str]
 ) -> None:

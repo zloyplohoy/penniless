@@ -48,6 +48,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print the ingested exports, their sources and their row counts"
         " as a table.",
     )
+    commands.add_parser(
+        "merchants",
+        help="Print each merchant key of the stored transactions and its number"
+        " of transactions as a table.",
+    )
 
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
@@ -78,8 +83,8 @@ def run(
         argv: The arguments of the command line, without the program name.
         ingest_service: The service that the ingest, rebuild and add-account
             commands use.
-        list_service: The service that the list, exports and accounts
-            commands use.
+        list_service: The service that the list, exports, accounts and
+            merchants commands use.
         report_service: The service that the report command uses.
 
     Returns:
@@ -102,6 +107,8 @@ def run(
         return _list(list_service)
     if args.command == "exports":
         return _exports(list_service)
+    if args.command == "merchants":
+        return _merchants(list_service)
     if args.command == "report":
         return _report_monthly(report_service)
     return _ingest(args.export, args.account, ingest_service)
@@ -189,6 +196,18 @@ def _exports(list_service: ListService) -> int:
             ("ingested at", "sha256", "source", "name", "rows"), lines, left_columns=4
         )
     )
+    return 0
+
+
+def _merchants(list_service: ListService) -> int:
+    try:
+        merchants = list_service.list_merchants()
+    except StorageError as err:
+        _print_error(f"failed to list the merchants: {err}")
+        return 1
+
+    rows = [(item.merchant_key, str(item.transactions)) for item in merchants]
+    print(_table(("merchant key", "transactions"), rows, left_columns=1))
     return 0
 
 
