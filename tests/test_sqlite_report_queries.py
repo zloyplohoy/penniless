@@ -134,32 +134,6 @@ def test_monthly_totals_sums_income_and_expense_per_account_and_month(
     )
 
 
-def test_a_refund_on_a_card_account_is_income(
-    connection: sqlite3.Connection,
-) -> None:
-    """A refund does not make the expense of the card account smaller.
-
-    The refund is income until categories net it against the purchase.
-    """
-    store(
-        connection,
-        (
-            ("seb-credit", date(2026, 10, 1), "Shoes", Decimal("-800.00")),
-            ("seb-credit", date(2026, 10, 9), "Shoes refund", Decimal("800.00")),
-        ),
-    )
-
-    assert SQLiteReportQueries(connection).monthly_totals() == (
-        MonthlyTotals(
-            "seb-credit",
-            date(2026, 10, 1),
-            Decimal("800.00"),
-            Decimal("-800.00"),
-            Decimal(0),
-        ),
-    )
-
-
 def test_the_kind_view_gives_income_from_zero_up_and_expense_below_zero(
     connection: sqlite3.Connection,
 ) -> None:

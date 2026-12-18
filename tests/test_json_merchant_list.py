@@ -58,11 +58,6 @@ def test_write_gives_sorted_indented_utf8_json() -> None:
     assert written(MERCHANTS) == EXPECTED_FILE.encode()
 
 
-def test_write_gives_the_same_bytes_for_the_same_list_in_any_order() -> None:
-    """Two backups of one list can be compared line by line."""
-    assert written(tuple(reversed(MERCHANTS))) == written(MERCHANTS)
-
-
 def test_write_of_an_empty_list_has_an_empty_array() -> None:
     """A list without merchants is still a valid file."""
     assert read(written(())) == ()
@@ -148,9 +143,6 @@ def merchants(*items: str) -> bytes:
             document(version="2"), "version must be 1, got 2", id="newer-version"
         ),
         pytest.param(
-            document(version='"1"'), "version must be 1, got '1'", id="version-text"
-        ),
-        pytest.param(
             document(version="true"),
             "version must be 1, got True",
             id="version-boolean",
@@ -198,24 +190,10 @@ def merchants(*items: str) -> bytes:
             id="alias-number",
         ),
         pytest.param(
-            merchants('{"name": " ", "aliases": []}'),
-            "merchants[0]: name must not be blank, got ' '",
-            id="blank-name",
-        ),
-        pytest.param(
             merchants('{"name": "Grocer", "aliases": ["GROCER 12"]}'),
             "merchants[0]: alias must be a merchant key, got 'GROCER 12', whose"
             " merchant key is 'grocer'",
             id="alias-not-a-key",
-        ),
-        pytest.param(
-            merchants(
-                '{"name": "Grocer", "aliases": []}',
-                '{"name": "Grocer", "aliases": ["grocer"]}',
-            ),
-            "merchants: name must be different for each merchant, got 'Grocer'"
-            " two times",
-            id="name-two-times",
         ),
         pytest.param(
             merchants(

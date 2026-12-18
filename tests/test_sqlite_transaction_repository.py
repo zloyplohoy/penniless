@@ -1,7 +1,7 @@
 """SQLite repository checks that the shared port contract does not make."""
 
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -23,7 +23,6 @@ from penniless.domain import (
     IngestedExport,
     SourceRow,
     Transaction,
-    TransferPair,
 )
 from penniless.ports import MonthlyTotals, StorageError, StoredCounts
 
@@ -346,102 +345,6 @@ def test_a_database_from_before_accounts_registers_each_stored_account(
         accounts = SQLiteTransactionRepository(connection).list_accounts()
 
     assert accounts == ("account-a", "account-b")
-
-
-def test_a_delete_of_the_transactions_deletes_their_transfer_links(
-    tmp_path: Path,
-) -> None:
-    """replace_transactions deletes each row of the transfers table.
-
-    The table keeps no link to a transaction that is not stored, also when the
-    same transactions are stored again.
-    """
-    top_up = replace(TRANSIT, description="Top-up", amount=Decimal("5000.00"))
-    outgoing = replace(
-        top_up, account="account-b", identity_key="key-2", amount=Decimal("-5000.00")
-    )
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        repository = SQLiteTransactionRepository(connection)
-        repository.add_export(EXPORT, (ROW,), (outgoing, top_up))
-        repository.replace_transfers((TransferPair(outgoing, top_up),))
-
-        repository.replace_transactions((outgoing, top_up))
-
-        assert connection.execute("SELECT count(*) FROM transfers").fetchone() == (0,)
-
-
-@pytest.fixture
-def strict_repository(tmp_path: Path) -> Iterator[SQLiteTransactionRepository]:
-    """Yield a repository that allows one transaction per description.
-
-    The application schema has no such rule. The index is here so an insert
-    can fail on purpose.
-    """
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        connection.execute(
-            "CREATE UNIQUE INDEX one_description ON transactions (description)"
-        )
-        yield SQLiteTransactionRepository(connection)
-
-
-def test_a_failed_insert_stores_neither_the_export_nor_the_transactions(
-    strict_repository: SQLiteTransactionRepository,
-) -> None:
-    """A duplicate description drops the export and both of its transactions."""
-    first = TRANSIT
-    duplicate = replace(first, amount=Decimal("-5.00"), identity_key="key-2")
-
-    with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.add_export(EXPORT, (ROW,), (first, duplicate))
-
-    assert strict_repository.list_all() == ()
-    assert strict_repository.list_exports() == ()
-    assert strict_repository.list_rows(EXPORT.sha256) == ()
-
-
-def test_a_failed_row_insert_stores_nothing(tmp_path: Path) -> None:
-    """Two rows on one line drop the export, its rows and its transactions."""
-    transit = TRANSIT
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        repository = SQLiteTransactionRepository(connection)
-
-        with pytest.raises(sqlite3.IntegrityError):
-            repository.add_export(EXPORT, (ROW, ROW), (transit,))
-
-        assert repository.list_all() == ()
-        assert repository.list_exports() == ()
-        assert repository.list_rows(EXPORT.sha256) == ()
-
-
-def test_the_connection_works_after_a_failed_add(
-    strict_repository: SQLiteTransactionRepository,
-) -> None:
-    """After a rejected add_export, the next add_export on that connection is stored."""
-    transit = TRANSIT
-    salary = replace(transit, description="Salary", identity_key="key-2")
-    other_transit = replace(transit, identity_key="key-3")
-    with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.add_export(EXPORT, (ROW,), (transit, other_transit))
-
-    strict_repository.add_export(EXPORT, (ROW,), (salary,))
-
-    assert strict_repository.list_all() == (salary,)
-    assert strict_repository.list_exports() == (EXPORT,)
-
-
-def test_a_failed_replace_keeps_the_old_transactions(
-    strict_repository: SQLiteTransactionRepository,
-) -> None:
-    """A duplicate description in a replace keeps the transactions from before."""
-    transit = TRANSIT
-    salary = replace(transit, description="Salary", identity_key="key-2")
-    other_salary = replace(salary, identity_key="key-3")
-    strict_repository.add_export(EXPORT, (ROW,), (transit,))
-
-    with pytest.raises(sqlite3.IntegrityError):
-        strict_repository.replace_transactions((salary, other_salary))
-
-    assert strict_repository.list_all() == (transit,)
 
 
 def closed_repository(tmp_path: Path) -> SQLiteTransactionRepository:

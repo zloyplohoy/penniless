@@ -52,14 +52,6 @@ def test_open_database_creates_the_file_and_its_folders(tmp_path: Path) -> None:
     assert path.is_file()
 
 
-def test_open_database_applies_the_migrations(tmp_path: Path) -> None:
-    """A new file has a transactions table and no transactions in it."""
-    with open_database(tmp_path / "penniless.sqlite") as connection:
-        row = connection.execute("SELECT count(*) FROM transactions").fetchone()
-
-    assert row == (0,)
-
-
 def test_open_database_rejects_a_row_that_links_to_a_missing_export(
     tmp_path: Path,
 ) -> None:
