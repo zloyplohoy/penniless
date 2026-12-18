@@ -65,6 +65,19 @@ class StubExportReader:
         self.received_exports: list[bytes] = []
         self.received_rows: list[tuple[tuple[ExportRow, ...], IngestedExport]] = []
 
+    source = "Stub CSV"
+
+    def recognizes(self, export: BinaryIO) -> bool:
+        """Recognize each export.
+
+        Args:
+            export: The export. The stub does not read it.
+
+        Returns:
+            Always True.
+        """
+        return True
+
     def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
         """Record the bytes. Then raise the rows error, if set, or give the rows.
 

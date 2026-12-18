@@ -59,7 +59,31 @@ class SebDebitExportReader:
     Text is not in the key, because nobody has verified that SEB keeps it
     the same across exports. Balance is not in the key, because it depends
     on the order of the rows in one day, and that order can change.
+
+    An export comes from the SEB debit CSV if its first line is a
+    semicolon-separated UTF-8 header with all SEB debit columns. A byte order
+    mark before the header is optional.
     """
+
+    source = _SOURCE
+
+    @staticmethod
+    def recognizes(export: BinaryIO) -> bool:
+        """Tell if the export has the header of the SEB debit CSV.
+
+        Args:
+            export: The export as a binary stream, at its start. The method
+                reads only its first line. The caller owns the stream. This
+                method does not close it.
+
+        Returns:
+            True if ``rows`` accepts the header of the export, else False.
+        """
+        try:
+            _checked_header(export)
+        except InvalidExportError:
+            return False
+        return True
 
     @staticmethod
     def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
@@ -80,14 +104,15 @@ class SebDebitExportReader:
                 have an SEB debit column, or if a row has too few or too many
                 cells.
         """
-        # The utf-8-sig codec removes the byte order mark if the export has
-        # one. Thus the mark does not become part of the first column name.
-        export_text = TextIOWrapper(export, encoding="utf-8-sig", newline="")
+        header = _checked_header(export)
+        export_text = TextIOWrapper(export, encoding="utf-8", newline="")
         csv_reader = csv.reader(export_text, delimiter=_DELIMITER)
         try:
-            header = _checked_header(next(csv_reader, None))
+            # line_num counts the lines that csv_reader has read, also the
+            # line with an error. The header is line 1, and csv_reader starts
+            # after it.
             rows = (
-                _export_row(header, cells, csv_reader.line_num)
+                _export_row(header, cells, csv_reader.line_num + 1)
                 for cells in csv_reader
                 if cells
             )
@@ -95,12 +120,10 @@ class SebDebitExportReader:
         except UnicodeDecodeError as err:
             raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
         except csv.Error as err:
-            # line_num counts each line that the reader has read, also the
-            # line with the error.
             raise InvalidExportError(
                 _SOURCE,
                 f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num,
+                line=csv_reader.line_num + 1,
             ) from err
         finally:
             export_text.detach()
@@ -153,9 +176,24 @@ class SebDebitExportReader:
         return tuple(transactions)
 
 
-def _checked_header(header: list[str] | None) -> list[str]:
-    if header is None:
+def _checked_header(export: BinaryIO) -> list[str]:
+    # rows and recognizes both use this function, so they cannot disagree
+    # about the header. The function reads only the first line. Thus a bad
+    # byte in a later line does not change the result.
+    try:
+        # The utf-8-sig codec removes the byte order mark if the export has
+        # one. Thus the mark does not become part of the first column name.
+        header_text = export.readline().decode("utf-8-sig")
+    except UnicodeDecodeError as err:
+        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+    if header_text == "":
         raise InvalidExportError(_SOURCE, "header must be present, got an empty file")
+    try:
+        header = next(csv.reader([header_text], delimiter=_DELIMITER))
+    except csv.Error as err:
+        raise InvalidExportError(
+            _SOURCE, f"header must be valid CSV, got the error {str(err)!r}", line=1
+        ) from err
     repeated_columns = sorted({column for column in header if header.count(column) > 1})
     if repeated_columns:
         raise InvalidExportError(
