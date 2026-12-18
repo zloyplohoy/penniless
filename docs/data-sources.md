@@ -196,13 +196,16 @@ and rate; check an export covering September to confirm `Valuta`/`Utl. belopp` a
 | Column | Type | Notes |
 |---|---|---|
 | Booking date | `YYYY-MM-DD` | when the bank posted it |
-| Value date | `YYYY-MM-DD` | can be earlier than booking date (weekend Swish) |
+| Value date | `YYYY-MM-DD` | when the transaction was made; can be earlier than booking date (weekend Swish). The export reader uses it as the started-on date |
 | Voucher number | text | **not unique** — it identifies the transaction *type/channel* (same number on many rows); keep as text (leading zeros) |
 | Text | text | UPPERCASE counterparty: `SKATTEVERKET`, `LÖN` (salary), `SEB KORT BANK AB` (card bill), Swish shows the phone number |
 | Amount | decimal | **negative = money out** |
 | Balance | decimal | running balance after the row |
 
 Verified: reading newest first, `Balance = next-older Balance + Amount` for every row.
+The export reader checks this chain. Its identity key is Booking date, Value date, Voucher number and
+Amount, plus the occurrence number counted from the oldest row. Text stays out of the key until we know
+whether SEB debit texts change between exports (see Open questions).
 No account number or owner in the file — comes from ingest configuration, as with Revolut.
 
 Compared with the PDF printout: same rows, but the CSV has the full counterparty (`SEB KORT BANK AB` vs

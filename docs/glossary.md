@@ -54,7 +54,7 @@ These names exist only inside export readers. They are listed so nobody mistakes
 | Revolut | `Completed Date` | posted on (only when completed) |
 | Revolut | `Amount`, `Fee` | amount (the export reader must apply the fee) |
 | SEB debit | `Booking date` | posted on |
-| SEB debit | `Value date` | none (not used by the core) |
+| SEB debit | `Value date` | started on |
 | SEB credit | `Datum` | started on |
 | SEB credit | `Bokfört` | posted on |
 | SEB credit | `Belopp` | amount, with the sign flipped (SEB credit: positive = purchase) |
