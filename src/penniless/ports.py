@@ -5,7 +5,13 @@ from datetime import date
 from decimal import Decimal
 from typing import BinaryIO, Protocol
 
-from penniless.domain import ExportRow, IngestedExport, Transaction, TransferPair
+from penniless.domain import (
+    ExportRow,
+    IngestedExport,
+    Merchant,
+    Transaction,
+    TransferPair,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +255,176 @@ class TransactionRepository(Protocol):
         ...
 
 
+class MerchantRepository(Protocol):
+    """Keep the merchants that the owner adds, and their aliases.
+
+    The merchants are owner data. A rebuild replaces the stored transactions,
+    and does not change the merchants. Each alias is a merchant key, and a
+    merchant key is an alias of at most one merchant.
+
+    The core uses only this port. A storage adapter, such as one for SQLite,
+    supplies the implementation.
+    """
+
+    def list_merchants(self) -> tuple[Merchant, ...]:
+        """Return the stored merchants with their aliases.
+
+        Returns:
+            The merchants, sorted by name.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def add_merchant(self, name: str) -> bool:
+        """Store a new merchant without aliases.
+
+        A merchant that is stored already keeps its aliases.
+
+        Args:
+            name: The name of the merchant, valid as in ``Merchant``.
+
+        Returns:
+            True if the merchant is new, False if a merchant has the name
+            already.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def delete_merchant(self, name: str) -> bool:
+        """Delete a merchant and its aliases.
+
+        Args:
+            name: The name of the merchant.
+
+        Returns:
+            True if the merchant was deleted, False if no merchant has the
+            name.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def add_alias(self, merchant_key: str, name: str) -> str | None:
+        """Give a merchant key to a merchant as an alias.
+
+        If a different merchant has the merchant key, the key moves to this
+        merchant, because a merchant key has at most one merchant.
+
+        Args:
+            merchant_key: The alias, valid as in ``Merchant``.
+            name: The name of the merchant.
+
+        Returns:
+            The name of the merchant that the key moved from, or None if no
+            different merchant had the key.
+
+        Raises:
+            UnknownMerchantError: If no merchant has the name. Then nothing
+                changes.
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then nothing changes.
+        """
+        ...
+
+    def remove_alias(self, merchant_key: str) -> bool:
+        """Take a merchant key from the merchant that has it.
+
+        Args:
+            merchant_key: The alias.
+
+        Returns:
+            True if a merchant had the key, False if no merchant had it.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def replace_merchants(self, merchants: tuple[Merchant, ...]) -> None:
+        """Replace all stored merchants and aliases with these merchants.
+
+        After the call, ``list_merchants`` gives these merchants. The
+        replacement is all or nothing.
+
+        The merchants must pass ``check_merchant_list``. A different list is a
+        bug. Then the method raises an error that is not a ``StorageError``,
+        and the stored merchants do not change.
+
+        Args:
+            merchants: The new merchant list, in any order. The tuple can be
+                empty.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then the stored merchants do not change.
+        """
+        ...
+
+
+class UnknownMerchantError(Exception):
+    """Tell that no stored merchant has the name that a caller gave.
+
+    The core defines this error, and a ``MerchantRepository`` raises it for an
+    unknown name.
+
+    Attributes:
+        name: The name that the caller gave.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Make the error for one name.
+
+        Args:
+            name: The name that the caller gave.
+        """
+        super().__init__(f"name must be the name of a merchant, got {name!r}")
+        self.name = name
+
+
+@dataclass(frozen=True, slots=True)
+class MerchantKeyCount:
+    """The number of stored transactions of one merchant key.
+
+    Attributes:
+        merchant_key: The merchant key of the descriptions.
+        merchant: The name of the merchant that has the key as an alias, or
+            None if no merchant has it.
+        transactions: The number of stored transactions with this merchant
+            key. Transfers are counted too.
+    """
+
+    merchant_key: str
+    merchant: str | None
+    transactions: int
+
+
+@dataclass(frozen=True, slots=True)
+class MerchantCount:
+    """The number of aliases and stored transactions of one merchant.
+
+    Attributes:
+        merchant: The name of the merchant.
+        aliases: The number of aliases of the merchant.
+        transactions: The number of stored transactions whose merchant key is
+            an alias of the merchant. Transfers are counted too.
+    """
+
+    merchant: str
+    aliases: int
+    transactions: int
+
+
 @dataclass(frozen=True, slots=True)
 class MonthlyTotals:
     """The income, the expense and the transfers of one account in one month.
@@ -297,12 +473,40 @@ class ReportQueries(Protocol):
         """
         ...
 
+    def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:
+        """Return each merchant key of the stored transactions, with its count.
+
+        Returns:
+            One item for each merchant key that a stored transaction has,
+            sorted by the count from high to low, then by the merchant key.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def merchant_counts(self) -> tuple[MerchantCount, ...]:
+        """Return each merchant with its number of aliases and transactions.
+
+        Returns:
+            One item for each stored merchant, also for a merchant without
+            transactions, sorted by the count of transactions from high to
+            low, then by the name.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
 
 class StorageError(Exception):
     """Tell that the storage failed for a reason outside the app.
 
-    The core defines this error. A ``TransactionRepository`` and a
-    ``ReportQueries`` raise only this error when their storage fails.
+    The core defines this error. A ``TransactionRepository``, a
+    ``MerchantRepository`` and a ``ReportQueries`` raise only this error when
+    their storage fails.
     Examples are a full disk, a database file that a different process uses,
     or a COMMIT that fails. An adapter converts the errors of its libraries to
     this error with ``raise ... from err``, so the original error stays

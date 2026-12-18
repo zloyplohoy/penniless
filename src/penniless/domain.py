@@ -194,7 +194,9 @@ def merchant_key(description: str) -> str:
     Sources spell the description of one merchant in different ways. The
     merchant key is one text for these spellings, so that the transactions of
     one merchant can be counted and categorized together. The same rule
-    applies to the descriptions of all sources, and the key is not stored.
+    applies to the descriptions of all sources. The storage makes the key
+    again each time it stores a transaction, so a rebuild applies a change of
+    this rule to all stored transactions.
 
     The steps, in order:
 

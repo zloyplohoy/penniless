@@ -22,6 +22,8 @@ from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportRead
 from penniless.adapters.driving import cli
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
 from penniless.ports import (
+    MerchantCount,
+    MerchantKeyCount,
     MonthlyTotals,
     ReportQueries,
     StorageError,
@@ -68,6 +70,22 @@ class StubReportQueries:
             The items that the test supplied.
         """
         return self._monthly_totals
+
+    def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:
+        """Return no merchant keys. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
+
+    def merchant_counts(self) -> tuple[MerchantCount, ...]:
+        """Return no merchants. The tests of this file do not use them.
+
+        Returns:
+            An empty tuple.
+        """
+        return ()
 
 
 def run(
@@ -658,8 +676,8 @@ def test_report_with_an_unknown_name_is_a_usage_error(
     assert "monthly" in capsys.readouterr().err
 
 
-class UnreadableReportQueries:
-    """Raise a StorageError, as a locked database can cause."""
+class UnreadableReportQueries(StubReportQueries):
+    """Raise a StorageError from the monthly totals, as a locked database can cause."""
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
         """Raise a StorageError.
