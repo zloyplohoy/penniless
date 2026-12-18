@@ -12,6 +12,9 @@ depends on something still Open, it is marked **(provisional)**.
 | **card** | A payment card of an account. One account can have several cards, for example one SEB credit card for each cardholder. A transaction belongs to the account, not to the card. | account (for the card) |
 | **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment, database transaction (a group of database changes) |
 | **amount** | The change to the balance of the account the transaction belongs to. Negative = money out, positive = money in. Fees are included. Exact decimal, never a float. Always in SEK. | value, sum, total (a total is a sum of amounts) |
+| **kind** | Income, expense or transfer. It is not stored: it comes from the transfer links and the sign of the amount. | type (Revolut `Type` is a column), class, direction |
+| **income** | A transaction that is not a transfer and has an amount of zero or more. A refund is income. | money in (for this meaning: money in also includes transfers), revenue, deposit |
+| **expense** | A transaction that is not a transfer and has an amount less than zero. | money out (for this meaning: money out also includes transfers), spending, withdrawal |
 | **balance** | The money on an account after a transaction, as the bank reports it. Not part of `Transaction` today. | saldo, running total |
 | **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
 | **posted on** | The date the bank booked the transaction. It can be later than the started-on date. Not part of the core convention. | booking date (use only for the SEB debit column name), settled |
