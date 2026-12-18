@@ -173,20 +173,22 @@ class TransactionRepository(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class MonthlyTotals:
-    """The money in and the money out of one account in one month.
+    """The income and the expense of one account in one month.
 
     Attributes:
         account: The account.
         month: The first day of the month. The month of a transaction is the
             month of its started-on date.
-        money_in: The sum of the positive amounts. It is 0 or more.
-        money_out: The sum of the negative amounts. It is 0 or less.
+        income: The sum of the amounts of the income transactions. It is 0 or
+            more.
+        expense: The sum of the amounts of the expense transactions. It is 0
+            or less.
     """
 
     account: str
     month: date
-    money_in: Decimal
-    money_out: Decimal
+    income: Decimal
+    expense: Decimal
 
 
 class ReportQueries(Protocol):
@@ -197,7 +199,7 @@ class ReportQueries(Protocol):
     """
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
-        """Return the money in and the money out of each account in each month.
+        """Return the income and the expense of each account in each month.
 
         Returns:
             One item for each account and month that has a transaction,

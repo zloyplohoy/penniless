@@ -25,7 +25,7 @@ class SQLiteReportQueries:
         self._connection = connection
 
     def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
-        """Return the money in and the money out of each account in each month.
+        """Return the income and the expense of each account in each month.
 
         Returns:
             One item for each account and month that has a transaction,
@@ -49,8 +49,8 @@ class SQLiteReportQueries:
             MonthlyTotals(
                 account=account,
                 month=date.fromisoformat(f"{month}-01"),
-                money_in=Decimal(money_in) * AMOUNT_QUANTUM,
-                money_out=Decimal(money_out) * AMOUNT_QUANTUM,
+                income=Decimal(money_in) * AMOUNT_QUANTUM,
+                expense=Decimal(money_out) * AMOUNT_QUANTUM,
             )
             for account, month, money_in, money_out in result
         )
