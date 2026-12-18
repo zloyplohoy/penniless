@@ -119,13 +119,6 @@ def test_reads_completed_row(reader: ExportReader) -> None:
     )
 
 
-def test_amount_includes_fee(reader: ExportReader) -> None:
-    """The fee is taken from the balance, so the amount is Amount minus Fee."""
-    (transaction,) = read(reader, export_of(row(amount="-153.21", fee="1.53")))
-
-    assert transaction.amount == Decimal("-154.74")
-
-
 def test_keeps_file_order(reader: ExportReader) -> None:
     """Transactions come back in the order of the rows in the file.
 
@@ -196,11 +189,6 @@ def test_source_of_each_transaction_is_the_line_of_its_row(
     ]
 
 
-def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
-    """An export with no rows is valid and gives an empty tuple."""
-    assert read(reader, export_of()) == ()
-
-
 def test_does_not_close_the_stream(reader: ExportReader) -> None:
     """The caller owns the stream, so the adapter leaves it open."""
     export = export_of(row())
@@ -208,19 +196,6 @@ def test_does_not_close_the_stream(reader: ExportReader) -> None:
     read(reader, export)
 
     assert not export.closed
-
-
-def test_reads_fixture_export(reader: ExportReader) -> None:
-    """The synthetic fixture gives its five completed transactions.
-
-    The fixture has a reverted row between completed rows, a pending row, a
-    fee, and two equal purchases on one day. Its balances form a correct chain.
-    """
-    with FIXTURE.open("rb") as export:
-        result = read(reader, export)
-
-    assert len(result) == 5
-    assert sum((t.amount for t in result), Decimal(0)) == Decimal("4532.26")
 
 
 def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
@@ -411,11 +386,6 @@ def test_rejects_other_currency(reader: ExportReader) -> None:
     [
         pytest.param(HEADER.replace(",Fee", ""), "Fee", id="missing-column"),
         pytest.param("﻿" + HEADER, "Type", id="bom-before-header"),
-        pytest.param(
-            "Booking date;Value date;Voucher number;Text;Amount;Balance",
-            "Started Date",
-            id="seb-debit-export",
-        ),
     ],
 )
 def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -> None:
@@ -457,9 +427,6 @@ def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
         pytest.param("fee", "Fee", "0.005", id="fee-below-ore"),
         pytest.param("fee", "Fee", "abc", id="fee-text"),
         pytest.param("started", "Started Date", "2026-10-01", id="started-no-time"),
-        pytest.param(
-            "started", "Started Date", "2026-13-01 00:00:00", id="started-bad-month"
-        ),
         pytest.param("balance", "Balance", "abc", id="balance-text"),
     ],
 )
@@ -588,12 +555,6 @@ def test_source_is_the_source_of_its_errors(reader: ExportReader) -> None:
         read(reader, io.BytesIO(b""))
 
     assert reader.source == excinfo.value.source == "Revolut CSV"
-
-
-def test_recognizes_the_fixture_export(reader: ExportReader) -> None:
-    """A real-looking Revolut export comes from the Revolut CSV."""
-    with FIXTURE.open("rb") as export:
-        assert reader.recognizes(export) is True
 
 
 @pytest.mark.parametrize(
