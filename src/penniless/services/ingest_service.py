@@ -7,10 +7,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import BinaryIO
 
-from penniless.domain import IngestedExport, match_transfers
-from penniless.ports import ExportReader, InvalidExportError, TransactionRepository
-
-_UNKNOWN_SOURCE = "Unknown source"
+from penniless.domain import Account, AccountType, IngestedExport, match_transfers
+from penniless.ports import ExportReader, TransactionRepository
 
 
 class UnknownAccountError(Exception):
@@ -31,6 +29,38 @@ class UnknownAccountError(Exception):
         super().__init__(f"account must be a registered account, got {account!r}")
         self.account = account
         self.registered = registered
+
+
+class AccountTypeError(Exception):
+    """Tell that a registered account has a different type."""
+
+    def __init__(self, registered: Account, account_type: AccountType) -> None:
+        """Make the error for one account.
+
+        Args:
+            registered: The account as it is registered.
+            account_type: The type that the caller gave.
+        """
+        super().__init__(
+            f"type of the account {registered.name!r} must stay"
+            f" {registered.type.value!r}, got {account_type.value!r}"
+        )
+
+
+class ExportAccountError(Exception):
+    """Tell that an export belongs to a different account already."""
+
+    def __init__(self, export: IngestedExport, account: str) -> None:
+        """Make the error for one export.
+
+        Args:
+            export: The export as it is stored.
+            account: The account that the ingest named.
+        """
+        super().__init__(
+            f"account must be {export.account!r}, because the same export was"
+            f" ingested for it as {export.name!r}, got {account!r}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +120,9 @@ class IngestService:
 
     The service uses only the ports. The composition root gives it the
     adapters, so the service does not know the format of a source or the
-    type of storage. The service asks each export reader if it recognizes
-    an export. Thus a new source needs a new export reader in the
-    composition root, and no change to the service.
+    type of storage. The type of an account tells which export reader reads
+    its exports. Thus a new type needs a new export reader in the composition
+    root, and no change to the service.
     """
 
     def __init__(
@@ -104,52 +134,55 @@ class IngestService:
         """Make the service with its dependencies.
 
         Args:
-            readers: The export readers, one for each source. Each one has a
-                different source.
+            readers: The export readers, one for each account type.
             repository: Stores the transactions and the ingested exports.
             clock: Gives the current time, with a time zone.
 
         Raises:
-            ValueError: If two export readers have the same source.
+            ValueError: If an account type has no export reader, or more than
+                one.
         """
-        sources = [reader.source for reader in readers]
-        repeated_sources = sorted(
-            {source for source in sources if sources.count(source) > 1}
-        )
-        if repeated_sources:
+        account_types = sorted(reader.account_type for reader in readers)
+        if account_types != sorted(AccountType):
             raise ValueError(
-                "readers must each have a different source, got"
-                f" {', '.join(repeated_sources)} two or more times"
+                "readers must have one export reader for each account type, got"
+                f" {', '.join(account_types) or 'none'}"
             )
-        self._readers = {reader.source: reader for reader in readers}
+        self._readers = {reader.account_type: reader for reader in readers}
         self._repository = repository
         self._clock = clock
 
-    def add_account(self, account: str) -> bool:
+    def add_account(self, name: str, account_type: AccountType) -> bool:
         """Register an account, so that exports of that account can be ingested.
 
-        Registering the same account again changes nothing.
+        Registering the same account again changes nothing. The type of a
+        registered account does not change.
 
         Args:
-            account: The name of the account.
+            name: The name of the account.
+            account_type: The type of the account.
 
         Returns:
             True if the account is new, False if it was registered already.
 
         Raises:
-            ValueError: If the account is blank.
+            ValueError: If the name is blank.
+            AccountTypeError: If the account is registered with a different
+                type. Then it keeps that type.
             StorageError: If the repository cannot register the account. The
                 service does not change the error of the repository.
         """
-        if not account.strip():
-            raise ValueError(f"account must not be blank, got {account!r}")
-        return self._repository.add_account(account)
+        added = self._repository.add_account(Account(name, account_type))
+        registered = self._registered_account(name)
+        if registered.type is not account_type:
+            raise AccountTypeError(registered, account_type)
+        return added
 
     def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
         """Read one export, and store the export and its transactions.
 
-        The service uses the one export reader that recognizes the export.
-        The register keeps the source of that export reader with the export.
+        The type of the account tells which export reader reads the export.
+        An export belongs to one account.
 
         The service reads the whole export before it stores anything. Thus a
         bad export stores no transactions, and does not go in the register of
@@ -161,8 +194,8 @@ class IngestService:
                 the caller opens it and closes it. This method reads it to the
                 end and does not close it.
             name: The name of the export file, without its folder.
-            account: The account that all transactions of the export belong
-                to. It must be registered.
+            account: The name of the account that all transactions of the
+                export belong to. It must be registered.
 
         Returns:
             The report of this ingest. It counts only the transactions of this
@@ -173,32 +206,29 @@ class IngestService:
         Raises:
             UnknownAccountError: If the account is not registered. Then the
                 service reads nothing and stores nothing.
-            InvalidExportError: If no export reader recognizes the export.
-                Then the source of the error is "Unknown source", and the
-                problem names the known sources. Also if the export is bad.
-                Then the service does not change the error of the export
-                reader.
+            ExportAccountError: If the same export was ingested for a
+                different account. Then the service changes nothing.
+            InvalidExportError: If the export is bad, or is not an export of
+                the type of the account. The service does not change the
+                error of the export reader.
             StorageError: If the repository cannot store the export and its
                 transactions. Then it stores none of them. Also if the
                 repository cannot read the transactions or store the transfer
                 links. Then the export and its transactions stay stored, and
                 the stored links do not change. The service does not change
                 the error of the repository.
-            RuntimeError: If two or more export readers recognize the export.
-                This is a bug in an export reader.
         """
-        registered = self._repository.list_accounts()
-        if account not in registered:
-            raise UnknownAccountError(account, registered)
+        reader = self._readers[self._registered_account(account).type]
         content = export.read()
-        reader = self._reader_for(content)
         ingested_export = IngestedExport(
             sha256=hashlib.sha256(content).hexdigest(),
             name=name,
             ingested_at=self._clock(),
             account=account,
-            source=reader.source,
         )
+        for stored in self._repository.list_exports():
+            if stored.sha256 == ingested_export.sha256 and stored.account != account:
+                raise ExportAccountError(stored, account)
         transactions = reader.read(content, ingested_export)
         total = sum((t.amount for t in transactions), start=Decimal(0))
         counts = self._repository.add_export(ingested_export, content, transactions)
@@ -214,7 +244,7 @@ class IngestService:
         """Read all stored exports again, and replace all transactions.
 
         The service gives the bytes of each export to the export reader of
-        the source of that export, in the order of the register. It reads all
+        the type of its account, in the order of the register. It reads all
         exports before it changes the stored transactions. Thus a bad export
         changes nothing. The stored exports do not change.
 
@@ -222,19 +252,19 @@ class IngestService:
             The report of this rebuild.
 
         Raises:
-            InvalidExportError: If no export reader has the source of a stored
-                export. Also if the export reader cannot read a stored
-                export. Then the service does not change the error of the export
+            InvalidExportError: If an export reader cannot read a stored
+                export. The service does not change the error of the export
                 reader.
             StorageError: If the repository cannot read the exports, replace
                 the transactions, or store the transfer links. The service
                 does not change the error of the repository.
         """
+        types = {a.name: a.type for a in self._repository.list_accounts()}
         exports = self._repository.list_exports()
         transactions = tuple(
             transaction
             for export in exports
-            for transaction in self._stored_reader_for(export).read(
+            for transaction in self._readers[types[export.account]].read(
                 self._repository.export_content(export.sha256), export
             )
         )
@@ -250,32 +280,10 @@ class IngestService:
         self._repository.replace_transfers(pairs)
         return len(pairs)
 
-    def _reader_for(self, content: bytes) -> ExportReader:
-        readers = [
-            reader for reader in self._readers.values() if reader.recognizes(content)
-        ]
-        if not readers:
-            raise InvalidExportError(
-                _UNKNOWN_SOURCE,
-                f"export must be from one of the sources {self._known_sources()},"
-                " got none of them",
-            )
-        if len(readers) > 1:
-            raise RuntimeError(
-                "export must be recognized by one export reader, got the sources"
-                f" {', '.join(reader.source for reader in readers)}"
-            )
-        return readers[0]
-
-    def _stored_reader_for(self, export: IngestedExport) -> ExportReader:
-        reader = self._readers.get(export.source)
-        if reader is None:
-            raise InvalidExportError(
-                export.source,
-                f"source of the export {export.name!r} must be one of the sources"
-                f" {self._known_sources()}, got {export.source!r}",
-            )
-        return reader
-
-    def _known_sources(self) -> str:
-        return ", ".join(self._readers)
+    def _registered_account(self, name: str) -> Account:
+        accounts = {
+            account.name: account for account in self._repository.list_accounts()
+        }
+        if name not in accounts:
+            raise UnknownAccountError(name, tuple(accounts))
+        return accounts[name]

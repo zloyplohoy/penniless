@@ -28,6 +28,8 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
+    Account,
+    AccountType,
     IngestedExport,
     Merchant,
     MerchantList,
@@ -102,13 +104,14 @@ def store(connection: sqlite3.Connection, *descriptions: str) -> None:
     """Store one expense for each description."""
     sha256 = "a" * 64
     lines = range(2, 2 + len(descriptions))
-    SQLiteTransactionRepository(connection).add_export(
+    repository = SQLiteTransactionRepository(connection)
+    repository.add_account(Account("account-a", AccountType.REVOLUT))
+    repository.add_export(
         IngestedExport(
             sha256=sha256,
             name="export.csv",
             ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
             account="account-a",
-            source="Revolut CSV",
         ),
         b"export",
         tuple(

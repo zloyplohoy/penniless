@@ -14,6 +14,8 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
+    Account,
+    AccountType,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -38,6 +40,7 @@ def make_transaction(identity_key: str = "key-1") -> Transaction:
 
 
 CONTENT = b"export"
+ACCOUNT = Account("account-a", AccountType.REVOLUT)
 
 
 def make_export(sha256: str = "a" * 64) -> IngestedExport:
@@ -47,18 +50,21 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
-        source="Revolut CSV",
     )
 
 
 @pytest.fixture
 def repository(connection: sqlite3.Connection) -> TransactionRepository:
-    """Build an empty SQLite repository on a new database in memory."""
-    return SQLiteTransactionRepository(connection)
+    """Build a SQLite repository that has only the registered account ACCOUNT."""
+    repository = SQLiteTransactionRepository(connection)
+    repository.add_account(ACCOUNT)
+    return repository
 
 
-def test_new_repository_is_empty(repository: TransactionRepository) -> None:
+def test_new_repository_is_empty(connection: sqlite3.Connection) -> None:
     """A new repository has no transactions, no exports and no accounts."""
+    repository = SQLiteTransactionRepository(connection)
+
     assert repository.list_all() == ()
     assert repository.list_accounts() == ()
     assert repository.list_exports() == ()
@@ -67,14 +73,30 @@ def test_new_repository_is_empty(repository: TransactionRepository) -> None:
 def test_lists_the_registered_accounts_sorted(
     repository: TransactionRepository,
 ) -> None:
-    """A new account is registered. An account that is registered stays one time."""
+    """A registered account stays as it is, also after an add with another type."""
+    seb_debit = Account("seb", AccountType.SEB_DEBIT)
+    first = Account("a-card", AccountType.SEB_CREDIT)
+
     added = [
         repository.add_account(account)
-        for account in ("seb-debit", "revolut", "seb-debit")
+        for account in (seb_debit, first, Account("seb", AccountType.REVOLUT))
     ]
 
     assert added == [True, True, False]
-    assert repository.list_accounts() == ("revolut", "seb-debit")
+    assert repository.list_accounts() == (first, ACCOUNT, seb_debit)
+
+
+def test_an_export_of_an_account_that_is_not_registered_is_a_bug(
+    repository: TransactionRepository,
+) -> None:
+    """The add raises and stores nothing."""
+    with pytest.raises(sqlite3.IntegrityError):
+        repository.add_export(
+            replace(make_export(), account="unknown"), CONTENT, (make_transaction(),)
+        )
+
+    assert repository.list_exports() == ()
+    assert repository.list_all() == ()
 
 
 def test_lists_added_transactions_in_order(repository: TransactionRepository) -> None:
@@ -279,20 +301,6 @@ def test_keeps_the_export_name_exactly(repository: TransactionRepository) -> Non
     repository.add_export(export, CONTENT, ())
 
     assert repository.list_exports() == (export,)
-
-
-def test_keeps_the_source_of_each_export(repository: TransactionRepository) -> None:
-    """Each export comes back with its own source."""
-    revolut = make_export("a" * 64)
-    seb_debit = replace(make_export("b" * 64), source="SEB debit CSV")
-
-    repository.add_export(revolut, CONTENT, ())
-    repository.add_export(seb_debit, CONTENT, ())
-
-    assert [export.source for export in repository.list_exports()] == [
-        "Revolut CSV",
-        "SEB debit CSV",
-    ]
 
 
 def test_replace_transactions_removes_the_old_and_keeps_the_new_in_order(

@@ -10,13 +10,14 @@ from io import BytesIO, TextIOWrapper
 from penniless.domain import (
     AMOUNT_LIMIT,
     AMOUNT_QUANTUM,
+    AccountType,
     IngestedExport,
     SourceRow,
     Transaction,
 )
 from penniless.ports import InvalidExportError
 
-_SOURCE = "SEB debit CSV"
+_ACCOUNT_TYPE = AccountType.SEB_DEBIT
 _REQUIRED_COLUMNS = (
     "Booking date",
     "Value date",
@@ -64,24 +65,7 @@ class SebDebitExportReader:
     mark before the header is optional.
     """
 
-    source = _SOURCE
-
-    @staticmethod
-    def recognizes(content: bytes) -> bool:
-        """Tell if the export has the header of the SEB debit CSV.
-
-        Args:
-            content: The bytes of the export file. The method reads only the
-                first line.
-
-        Returns:
-            True if ``read`` accepts the header of the export, else False.
-        """
-        try:
-            _checked_header(BytesIO(content))
-        except InvalidExportError:
-            return False
-        return True
+    account_type = _ACCOUNT_TYPE
 
     @staticmethod
     def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
@@ -134,26 +118,30 @@ def _checked_header(export: BytesIO) -> list[str]:
     try:
         header_text = export.readline().decode("utf-8-sig")
     except UnicodeDecodeError as err:
-        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+        raise InvalidExportError(_ACCOUNT_TYPE, "the export must be UTF-8") from err
     if header_text == "":
-        raise InvalidExportError(_SOURCE, "header must be present, got an empty file")
+        raise InvalidExportError(
+            _ACCOUNT_TYPE, "header must be present, got an empty file"
+        )
     try:
         header = next(csv.reader([header_text], delimiter=_DELIMITER))
     except csv.Error as err:
         raise InvalidExportError(
-            _SOURCE, f"header must be valid CSV, got the error {str(err)!r}", line=1
+            _ACCOUNT_TYPE,
+            f"header must be valid CSV, got the error {str(err)!r}",
+            line=1,
         ) from err
     repeated_columns = sorted({column for column in header if header.count(column) > 1})
     if repeated_columns:
         raise InvalidExportError(
-            _SOURCE,
+            _ACCOUNT_TYPE,
             f"header must have each column one time, got {', '.join(repeated_columns)}"
             " two or more times",
         )
     missing_columns = [column for column in _REQUIRED_COLUMNS if column not in header]
     if missing_columns:
         raise InvalidExportError(
-            _SOURCE, f"header must have the columns {', '.join(missing_columns)}"
+            _ACCOUNT_TYPE, f"header must have the columns {', '.join(missing_columns)}"
         )
     return header
 
@@ -170,10 +158,10 @@ def _rows(content: bytes) -> tuple[_Row, ...]:
             if cells
         )
     except UnicodeDecodeError as err:
-        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+        raise InvalidExportError(_ACCOUNT_TYPE, "the export must be UTF-8") from err
     except csv.Error as err:
         raise InvalidExportError(
-            _SOURCE,
+            _ACCOUNT_TYPE,
             f"row must be valid CSV, got the error {str(err)!r}",
             line=csv_reader.line_num + _HEADER_LINE_COUNT,
         ) from err
@@ -182,7 +170,7 @@ def _rows(content: bytes) -> tuple[_Row, ...]:
 def _row(header: list[str], cells: list[str], line: int) -> _Row:
     if len(cells) != len(header):
         raise InvalidExportError(
-            _SOURCE,
+            _ACCOUNT_TYPE,
             f"row must have {len(header)} cells, got {len(cells)}",
             line=line,
         )
@@ -244,7 +232,7 @@ class _Row:
         self._cells = cells
 
     def error(self, problem: str) -> InvalidExportError:
-        return InvalidExportError(_SOURCE, problem, line=self.line)
+        return InvalidExportError(_ACCOUNT_TYPE, problem, line=self.line)
 
     def cell(self, column: str) -> str:
         return self._cells[column]

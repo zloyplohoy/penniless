@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from penniless.domain import MerchantList
+from penniless.domain import AccountType, MerchantList
 from penniless.ports import (
     InvalidExportError,
     InvalidMerchantListError,
@@ -14,7 +14,12 @@ from penniless.ports import (
     UnknownCategoryError,
     UnknownMerchantError,
 )
-from penniless.services.ingest_service import IngestService, UnknownAccountError
+from penniless.services.ingest_service import (
+    AccountTypeError,
+    ExportAccountError,
+    IngestService,
+    UnknownAccountError,
+)
 from penniless.services.list_service import ListService
 from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
@@ -44,7 +49,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Register an account, so that exports of that account can be ingested.",
     )
     add_account.add_argument("account", help="The name of the account.")
-    commands.add_parser("accounts", help="Print the registered accounts.")
+    add_account.add_argument(
+        "--type",
+        required=True,
+        choices=[account_type.value for account_type in AccountType],
+        help="The type of the account. It decides which exports the account"
+        " gets, and it cannot change later.",
+    )
+    commands.add_parser(
+        "accounts", help="Print the registered accounts and their types as a table."
+    )
 
     commands.add_parser(
         "rebuild",
@@ -53,7 +67,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.add_parser("list", help="Print all stored transactions.")
     commands.add_parser(
         "exports",
-        help="Print the ingested exports and their sources as a table.",
+        help="Print the ingested exports and their accounts as a table.",
     )
     add_merchant = commands.add_parser("add-merchant", help="Add a merchant.")
     add_merchant.add_argument("name", help="The name of the merchant.")
@@ -171,7 +185,7 @@ def run(
 
     try:
         if args.command == "add-account":
-            return _add_account(args.account, ingest_service)
+            return _add_account(args.account, AccountType(args.type), ingest_service)
         if args.command == "accounts":
             return _accounts(list_service)
         if args.command == "rebuild":
@@ -218,12 +232,17 @@ def run(
         return 1
 
 
-def _add_account(account: str, ingest_service: IngestService) -> int:
+def _add_account(
+    account: str, account_type: AccountType, ingest_service: IngestService
+) -> int:
     try:
-        added = ingest_service.add_account(account)
+        added = ingest_service.add_account(account, account_type)
     except ValueError as err:
         _print_error(str(err))
         return 2
+    except AccountTypeError as err:
+        _print_error(str(err))
+        return 1
 
     print(
         f"registered the account {account!r}"
@@ -234,11 +253,9 @@ def _add_account(account: str, ingest_service: IngestService) -> int:
 
 
 def _accounts(list_service: ListService) -> int:
-    accounts = list_service.list_accounts()
+    lines = [(account.name, account.type) for account in list_service.list_accounts()]
 
-    for account in accounts:
-        print(account)
-    print(f"listed {_count(len(accounts), 'account')}")
+    print(_table(("account", "type"), lines, left_columns=2))
     return 0
 
 
@@ -274,13 +291,13 @@ def _exports(list_service: ListService) -> int:
         (
             export.ingested_at.isoformat(sep=" ", timespec="seconds"),
             export.sha256[:12],
-            export.source,
+            export.account,
             export.name,
         )
         for export in list_service.list_exports()
     ]
 
-    print(_table(("ingested at", "sha256", "source", "name"), lines, left_columns=4))
+    print(_table(("ingested at", "sha256", "account", "name"), lines, left_columns=4))
     return 0
 
 
@@ -572,8 +589,11 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
         registered = ", ".join(err.registered) or "none"
         _print_error(
             f"failed to ingest {export_path}: {err}. Registered accounts:"
-            f" {registered}. To add one, use: penniless add-account NAME"
+            f" {registered}. To add one, use: penniless add-account NAME --type TYPE"
         )
+        return 1
+    except ExportAccountError as err:
+        _print_error(f"failed to ingest {export_path}: {err}")
         return 1
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")

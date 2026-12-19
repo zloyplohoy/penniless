@@ -202,6 +202,14 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE transactions ADD COLUMN line INTEGER NOT NULL;
     DROP TABLE export_rows;
     """,
+    """
+    -- SQLite rejects each of these columns if its table has a row. Thus the
+    -- migration stops, and does not guess the type of a registered account.
+    ALTER TABLE accounts ADD COLUMN type TEXT NOT NULL;
+    ALTER TABLE exports DROP COLUMN source;
+    ALTER TABLE exports DROP COLUMN account;
+    ALTER TABLE exports ADD COLUMN account TEXT NOT NULL REFERENCES accounts (name);
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

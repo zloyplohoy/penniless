@@ -16,20 +16,29 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
+    Account,
+    AccountType,
     IngestedExport,
     SourceRow,
     Transaction,
     TransferPair,
 )
 from penniless.ports import (
+    ExportReader,
     InvalidExportError,
     StorageError,
     StoredCounts,
     TransactionRepository,
 )
-from penniless.services.ingest_service import IngestService, UnknownAccountError
+from penniless.services.ingest_service import (
+    AccountTypeError,
+    ExportAccountError,
+    IngestService,
+    UnknownAccountError,
+)
 
 ACCOUNT = "revolut-a"
+CARD = Account("seb-credit", AccountType.SEB_CREDIT)
 NAME = "revolut-export.csv"
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -55,29 +64,21 @@ class StubExportReader:
 
     This class implements the `ExportReader` port. A test sets
     `given_transactions` or `error` before it calls the service. The stub
-    recognizes an export that starts with its prefix. It records the bytes of
-    the export, but does not parse them. As the port tells, the source row of
-    each transaction it gives has the sha256 of the export that it gets. The
-    line of the source stays as the test set it.
+    records the bytes of the export, but does not parse them. As the port
+    tells, the source row of each transaction it gives has the sha256 of the
+    export that it gets. The line of the source stays as the test set it.
     """
 
-    def __init__(self, source: str = "Stub CSV", prefix: bytes = b"") -> None:
+    def __init__(self, account_type: AccountType = AccountType.REVOLUT) -> None:
         """Make a stub that gives no transactions.
 
         Args:
-            source: The name of the source.
-            prefix: The first bytes of each export that the stub recognizes.
-                The default recognizes each export.
+            account_type: The type of the accounts of the stub.
         """
-        self.source = source
-        self.prefix = prefix
+        self.account_type = account_type
         self.given_transactions: tuple[Transaction, ...] = ()
         self.error: InvalidExportError | None = None
         self.received: list[tuple[bytes, IngestedExport]] = []
-
-    def recognizes(self, content: bytes) -> bool:
-        """Tell if the export starts with the prefix of the stub."""
-        return content.startswith(self.prefix)
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
         """Record the call. Then raise the error, if set, or give the transactions.
@@ -102,9 +103,27 @@ class StubExportReader:
         )
 
 
+def stub_readers() -> dict[AccountType, StubExportReader]:
+    """Build one stub for each account type."""
+    return {
+        account_type: StubExportReader(account_type) for account_type in AccountType
+    }
+
+
+def make_service(
+    reader: ExportReader, repository: TransactionRepository
+) -> IngestService:
+    """Build the service with this export reader for the Revolut accounts.
+
+    The other account types get a stub. The clock always gives NOW.
+    """
+    readers = {**stub_readers(), reader.account_type: reader}
+    return IngestService(tuple(readers.values()), repository, lambda: NOW)
+
+
 @pytest.fixture
 def reader() -> StubExportReader:
-    """Build a stub export reader that gives no transactions."""
+    """Build a stub export reader for Revolut that gives no transactions."""
     return StubExportReader()
 
 
@@ -115,8 +134,8 @@ def repository(connection: sqlite3.Connection) -> TransactionRepository:
     The accounts are ACCOUNT and "seb-credit".
     """
     repository = SQLiteTransactionRepository(connection)
-    repository.add_account(ACCOUNT)
-    repository.add_account("seb-credit")
+    repository.add_account(Account(ACCOUNT, AccountType.REVOLUT))
+    repository.add_account(CARD)
     return repository
 
 
@@ -128,7 +147,7 @@ def service(
 
     The clock always gives NOW.
     """
-    return IngestService((reader,), repository, lambda: NOW)
+    return make_service(reader, repository)
 
 
 def test_registers_the_export_with_its_hash_name_time_and_account(
@@ -143,7 +162,6 @@ def test_registers_the_export_with_its_hash_name_time_and_account(
             name=NAME,
             ingested_at=NOW,
             account=ACCOUNT,
-            source="Stub CSV",
         ),
     )
 
@@ -191,10 +209,23 @@ def test_add_account_registers_the_account_one_time(
     service: IngestService, repository: TransactionRepository
 ) -> None:
     """The service tells if the account is new. A second add changes nothing."""
-    added = [service.add_account("seb-debit") for _ in range(2)]
+    seb_debit = Account("seb-debit", AccountType.SEB_DEBIT)
+
+    added = [service.add_account(seb_debit.name, seb_debit.type) for _ in range(2)]
 
     assert added == [True, False]
-    assert repository.list_accounts() == (ACCOUNT, "seb-credit", "seb-debit")
+    assert seb_debit in repository.list_accounts()
+    assert len(repository.list_accounts()) == 3
+
+
+def test_add_account_rejects_a_different_type_for_a_registered_account(
+    service: IngestService, repository: TransactionRepository
+) -> None:
+    """The account keeps its type, because its stored exports are of that type."""
+    with pytest.raises(AccountTypeError):
+        service.add_account(CARD.name, AccountType.SEB_DEBIT)
+
+    assert CARD in repository.list_accounts()
 
 
 @pytest.mark.parametrize("account", ["", "  "])
@@ -203,9 +234,9 @@ def test_add_account_rejects_a_blank_account(
 ) -> None:
     """A blank name is not an account. The service registers nothing."""
     with pytest.raises(ValueError, match=r"account must not be blank, got"):
-        service.add_account(account)
+        service.add_account(account, AccountType.REVOLUT)
 
-    assert repository.list_accounts() == (ACCOUNT, "seb-credit")
+    assert len(repository.list_accounts()) == 2
 
 
 def test_bad_export_stores_nothing(
@@ -217,7 +248,7 @@ def test_bad_export_stores_nothing(
 
     The caller gets the error of the export reader, with the same message.
     """
-    error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=3)
+    error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty", line=3)
     reader.error = error
 
     with pytest.raises(InvalidExportError) as excinfo:
@@ -228,88 +259,63 @@ def test_bad_export_stores_nothing(
     assert repository.list_exports() == ()
 
 
-REVOLUT = "Revolut CSV"
-SEB_DEBIT = "SEB debit CSV"
-
-
-def two_readers() -> tuple[StubExportReader, StubExportReader]:
-    """Build a stub for each of two sources. Each one recognizes its own prefix."""
-    return (
-        StubExportReader(REVOLUT, prefix=b"Type,"),
-        StubExportReader(SEB_DEBIT, prefix=b"Booking date;"),
-    )
-
-
-def test_ingest_uses_the_export_reader_that_recognizes_the_export(
+def test_ingest_gives_the_export_to_the_reader_of_the_account_type(
     repository: TransactionRepository,
 ) -> None:
-    """Only the export reader that recognizes the export reads it.
+    """Only the export reader of the type of the account reads the export."""
+    readers = stub_readers()
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
 
-    The register keeps the source of that export reader.
+    service.ingest(io.BytesIO(b"abc"), NAME, "seb-credit")
+
+    assert {
+        account_type: [content for content, _ in reader.received]
+        for account_type, reader in readers.items()
+    } == {
+        AccountType.REVOLUT: [],
+        AccountType.SEB_DEBIT: [],
+        AccountType.SEB_CREDIT: [b"abc"],
+    }
+
+
+def test_the_same_export_for_another_account_changes_nothing(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """An export belongs to one account, so its money does not count two times.
+
+    The error names the account that has the export.
     """
-    revolut, seb_debit = two_readers()
-    service = IngestService((revolut, seb_debit), repository, lambda: NOW)
+    reader.given_transactions = (make_transaction(),)
+    service.add_account("revolut-b", AccountType.REVOLUT)
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+    stored = (repository.list_exports(), repository.list_all())
 
-    service.ingest(io.BytesIO(b"Booking date;Amount"), NAME, ACCOUNT)
+    with pytest.raises(ExportAccountError, match=f"must be '{ACCOUNT}'"):
+        service.ingest(io.BytesIO(b"abc"), "renamed.csv", "revolut-b")
 
-    assert revolut.received == []
-    assert [content for content, _ in seb_debit.received] == [b"Booking date;Amount"]
-    assert [export.source for export in repository.list_exports()] == [SEB_DEBIT]
+    assert (repository.list_exports(), repository.list_all()) == stored
 
 
-def test_ingest_of_an_export_that_no_reader_recognizes_names_the_sources(
-    repository: TransactionRepository,
+@pytest.mark.parametrize(
+    "account_types",
+    [
+        pytest.param([AccountType.REVOLUT, AccountType.SEB_DEBIT], id="one-missing"),
+        pytest.param([*AccountType, AccountType.REVOLUT], id="one-repeated"),
+    ],
+)
+def test_each_account_type_must_have_one_export_reader(
+    repository: TransactionRepository, account_types: list[AccountType]
 ) -> None:
-    """The error tells that the source is unknown, and names the known sources.
+    """Otherwise an ingest for a registered account could have no export reader."""
+    readers = tuple(StubExportReader(account_type) for account_type in account_types)
 
-    The export does not go in the register.
-    """
-    service = IngestService(two_readers(), repository, lambda: NOW)
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        service.ingest(io.BytesIO(b"PK\x03\x04"), NAME, ACCOUNT)
-
-    assert excinfo.value.source == "Unknown source"
-    assert excinfo.value.line is None
-    assert excinfo.value.problem == (
-        "export must be from one of the sources Revolut CSV, SEB debit CSV,"
-        " got none of them"
-    )
-    assert repository.list_exports() == ()
-
-
-def test_ingest_of_an_export_that_two_readers_recognize_is_a_bug(
-    repository: TransactionRepository,
-) -> None:
-    """Two export readers that recognize the same export is a bug, not a bad export."""
-    readers = (StubExportReader(REVOLUT), StubExportReader(SEB_DEBIT))
-    service = IngestService(readers, repository, lambda: NOW)
-
-    with pytest.raises(RuntimeError, match="Revolut CSV, SEB debit CSV"):
-        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert repository.list_exports() == ()
-
-
-def test_two_readers_with_the_same_source_are_rejected(
-    repository: TransactionRepository,
-) -> None:
-    """Each source has one export reader. The error names the repeated source."""
-    readers = (StubExportReader(REVOLUT), StubExportReader(REVOLUT))
-
-    with pytest.raises(ValueError, match="Revolut CSV"):
+    with pytest.raises(ValueError, match="one export reader for each account type"):
         IngestService(readers, repository, lambda: NOW)
 
 
-def make_export(sha256: str, account: str, source: str = "Stub CSV") -> IngestedExport:
-    """Build one ingested export with the given sha256, account and source."""
-    return IngestedExport(
-        sha256=sha256,
-        name=NAME,
-        ingested_at=NOW,
-        account=account,
-        source=source,
-    )
+def make_export(sha256: str, account: str) -> IngestedExport:
+    """Build one ingested export with the given sha256 and account."""
+    return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
 
 
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
@@ -342,7 +348,7 @@ def test_rebuild_with_a_bad_export_raises_and_changes_nothing(
     """
     stored = make_transaction()
     repository.add_export(make_export("a" * 64, ACCOUNT), b"abc", (stored,))
-    error = InvalidExportError("Revolut CSV", "Amount must not be empty", line=2)
+    error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty", line=2)
     reader.error = error
 
     with pytest.raises(InvalidExportError) as excinfo:
@@ -352,50 +358,27 @@ def test_rebuild_with_a_bad_export_raises_and_changes_nothing(
     assert repository.list_all() == (stored,)
 
 
-def test_rebuild_reads_the_stored_bytes_of_each_export_with_the_reader_of_its_source(
+def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
     repository: TransactionRepository,
 ) -> None:
     """Each export gives its own stored bytes and itself to one export reader.
 
-    The stored source of the export, not its content, chooses the export
-    reader. The exports come in the order of the register, so a later export
-    gives the stored values of a transaction that two exports give.
+    The exports come in the order of the register, so a later export gives
+    the stored values of a transaction that two exports give.
     """
-    revolut, seb_debit = two_readers()
-    service = IngestService((revolut, seb_debit), repository, lambda: NOW)
-    first = make_export("a" * 64, "revolut-a", REVOLUT)
-    seb_debit_export = make_export("b" * 64, "seb-debit-a", SEB_DEBIT)
-    later = make_export("c" * 64, "revolut-a", REVOLUT)
+    readers = stub_readers()
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
+    first = make_export("a" * 64, ACCOUNT)
+    card = make_export("b" * 64, "seb-credit")
+    later = make_export("c" * 64, ACCOUNT)
     repository.add_export(first, b"pizza", ())
-    repository.add_export(seb_debit_export, b"coffee", ())
+    repository.add_export(card, b"coffee", ())
     repository.add_export(later, b"tea", ())
 
     service.rebuild()
 
-    assert revolut.received == [(b"pizza", first), (b"tea", later)]
-    assert seb_debit.received == [(b"coffee", seb_debit_export)]
-
-
-def test_rebuild_of_an_export_with_an_unknown_source_raises_and_changes_nothing(
-    service: IngestService, repository: TransactionRepository
-) -> None:
-    """No export reader can read an export of a source that the app does not know.
-
-    The error names that source and the export. The stored transactions stay
-    as they were.
-    """
-    stored = make_transaction()
-    repository.add_export(make_export("a" * 64, ACCOUNT, "Old CSV"), b"abc", (stored,))
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        service.rebuild()
-
-    assert excinfo.value.source == "Old CSV"
-    assert excinfo.value.problem == (
-        f"source of the export {NAME!r} must be one of the sources Stub CSV,"
-        " got 'Old CSV'"
-    )
-    assert repository.list_all() == (stored,)
+    assert readers[AccountType.REVOLUT].received == [(b"pizza", first), (b"tea", later)]
+    assert readers[AccountType.SEB_CREDIT].received == [(b"coffee", card)]
 
 
 class ReplaceFailsRepository(SQLiteTransactionRepository):
@@ -419,7 +402,7 @@ def test_rebuild_storage_error_reaches_the_caller_unchanged(
     reader: StubExportReader, connection: sqlite3.Connection
 ) -> None:
     """The service does not catch, replace or wrap the error of the repository."""
-    service = IngestService((reader,), ReplaceFailsRepository(connection), lambda: NOW)
+    service = make_service(reader, ReplaceFailsRepository(connection))
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()
@@ -442,16 +425,18 @@ def make_top_up() -> TransferPair:
 
 
 def test_ingest_pairs_a_new_transaction_with_a_stored_one(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+    repository: TransactionRepository,
 ) -> None:
     """The second export gives the other side of the top-up.
 
     The ingest stores the pair, and its report counts the stored pairs.
     """
     top_up = make_top_up()
-    reader.given_transactions = (top_up.incoming,)
+    readers = stub_readers()
+    readers[AccountType.REVOLUT].given_transactions = (top_up.incoming,)
+    readers[AccountType.SEB_CREDIT].given_transactions = (top_up.outgoing,)
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
     first = service.ingest(io.BytesIO(b"revolut"), NAME, ACCOUNT)
-    reader.given_transactions = (top_up.outgoing,)
 
     second = service.ingest(io.BytesIO(b"seb credit"), NAME, "seb-credit")
 
@@ -511,8 +496,9 @@ def test_after_a_failed_store_of_the_links_the_next_ingest_stores_them(
     An ingest of the same export again finds the pair and stores the link.
     """
     repository = ReplaceTransfersFailsOnceRepository(connection)
-    repository.add_account(ACCOUNT)
-    service = IngestService((reader,), repository, lambda: NOW)
+    repository.add_account(Account(ACCOUNT, AccountType.REVOLUT))
+    repository.add_account(CARD)
+    service = make_service(reader, repository)
     top_up = make_top_up()
     reader.given_transactions = (top_up.outgoing, top_up.incoming)
 
@@ -533,15 +519,11 @@ class DecodingReader:
     encodings are one export reader before and after a fix in its decoding.
     """
 
-    source = "Stub CSV"
+    account_type = AccountType.REVOLUT
 
     def __init__(self, encoding: str) -> None:
         """Make a reader that decodes each export with the encoding."""
         self._encoding = encoding
-
-    def recognizes(self, content: bytes) -> bool:
-        """Recognize each export."""
-        return True
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
         """Give one transaction with the decoded export as its description."""
@@ -561,9 +543,9 @@ def test_a_rebuild_applies_a_fix_in_the_decoding_to_a_stored_export(
 
     The first reader decodes the export with the wrong encoding.
     """
-    before = IngestService((DecodingReader("latin-1"),), repository, lambda: NOW)
+    before = make_service(DecodingReader("latin-1"), repository)
     before.ingest(io.BytesIO("Café".encode()), NAME, ACCOUNT)
-    after = IngestService((DecodingReader("utf-8"),), repository, lambda: NOW)
+    after = make_service(DecodingReader("utf-8"), repository)
 
     after.rebuild()
 

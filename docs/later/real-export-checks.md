@@ -32,7 +32,7 @@ Read one export through the same code as ingestion, and report what ingestion wo
 
 **Use.**
 - From the CLI: check each new export before it is ingested, for example
-  `penniless ingest --dry-run --source revolut <export>`. The command names are not decided.
+  `penniless ingest --dry-run --account revolut <export>`. The command names are not decided.
 - Later, from a UI: upload an export, see a preview report, then confirm the ingestion.
 
 **Shape.**
@@ -70,5 +70,3 @@ information and stores nothing.
 
 - Is preview a separate command or an `--dry-run` option of `ingest`?
 - Is a UI upload kept in bronze, or kept in a different place, until it is confirmed?
-- Does the CLI choose the reader with an option such as `--source`, or by detecting the export (MVP
-  step 20)?

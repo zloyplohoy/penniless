@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 
 AMOUNT_LIMIT = Decimal("1E+16")
 """The absolute value of an amount must be less than this limit."""
@@ -346,6 +347,42 @@ class MerchantList:
                 )
 
 
+class AccountType(StrEnum):
+    """The type of an account. It decides which exports the account gets.
+
+    The owner gives an account its type when the account is registered, and
+    the type does not change. Each type has one export reader. The value is
+    stored and typed on the command line. It names the kind of account, not
+    the format of its exports, because a bank can change the format.
+    """
+
+    REVOLUT = "revolut"
+    SEB_DEBIT = "seb-debit"
+    SEB_CREDIT = "seb-credit"
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """A registered account of the owner.
+
+    Attributes:
+        name: The name that the owner gives the account.
+        type: The type of the account.
+    """
+
+    name: str
+    type: AccountType
+
+    def __post_init__(self) -> None:
+        """Check the name.
+
+        Raises:
+            ValueError: If the name is blank.
+        """
+        if not self.name.strip():
+            raise ValueError(f"account must not be blank, got {self.name!r}")
+
+
 @dataclass(frozen=True, slots=True)
 class IngestedExport:
     """One export file that the app ingested.
@@ -357,30 +394,26 @@ class IngestedExport:
         name: The name of the export file, without its folder.
         ingested_at: The time of the first ingestion of the export. It has a
             time zone.
-        account: The account that all transactions of the export belong to.
-            The person who ingests the export gives it, because an export does
-            not always name its account.
-        source: The name of the source of the export, for example
-            ``"Revolut CSV"``. It is the source of the export reader that read
-            the export. Only that export reader can read the stored export
-            again.
+        account: The name of the account that all transactions of the export
+            belong to. The person who ingests the export gives it, because an
+            export does not always name its account. The type of the account
+            tells which export reader reads the export.
     """
 
     sha256: str
     name: str
     ingested_at: datetime
     account: str
-    source: str
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
 
         Raises:
-            TypeError: If sha256, name, account or source is not a str, or
-                ingested_at is not a datetime.
+            TypeError: If sha256, name or account is not a str, or ingested_at
+                is not a datetime.
             ValueError: If sha256 is not 64 lowercase hexadecimal characters,
-                the name, the account or the source is blank, or ingested_at
-                has no time zone.
+                the name or the account is blank, or ingested_at has no time
+                zone.
         """
         _check_sha256(self.sha256)
 
@@ -402,11 +435,6 @@ class IngestedExport:
             raise TypeError(f"account must be a str, got {type(self.account).__name__}")
         if self.account.strip() == "":
             raise ValueError(f"account must not be blank, got {self.account!r}")
-
-        if not isinstance(self.source, str):
-            raise TypeError(f"source must be a str, got {type(self.source).__name__}")
-        if self.source.strip() == "":
-            raise ValueError(f"source must not be blank, got {self.source!r}")
 
 
 @dataclass(frozen=True, slots=True)

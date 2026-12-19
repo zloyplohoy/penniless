@@ -143,7 +143,7 @@ def test_merchant_keys_prints_each_key_with_its_merchant(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A key without a merchant has an empty merchant cell."""
-    succeed(["add-account", "revolut-main"], connection, capsys)
+    succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
     succeed(["add-merchant", "Commute"], connection, capsys)
     succeed(["alias", "Commute", "Transit"], connection, capsys)
@@ -165,7 +165,7 @@ def test_categorize_and_uncategorize_change_the_tables(
     A merchant without a category has an empty category cell. The delete of a
     category tells that its merchants stay.
     """
-    succeed(["add-account", "revolut-main"], connection, capsys)
+    succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
     for name, text in (("Commute", "Transit"), ("Pizza", "Pizza Place")):
         succeed(["add-merchant", name], connection, capsys)

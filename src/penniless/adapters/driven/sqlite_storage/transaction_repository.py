@@ -10,6 +10,8 @@ from penniless.adapters.driven.sqlite_storage.database import (
 )
 from penniless.domain import (
     AMOUNT_QUANTUM,
+    Account,
+    AccountType,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -66,11 +68,11 @@ class SQLiteTransactionRepository:
         """Store the export and its transactions in one database transaction.
 
         If the exports table has a row with the same sha256, keep that row.
-        Store the transactions by
-        their account and identity key: insert a new one, update a stored one
-        that has a different value, and skip a stored one that has the same
-        values. An insert and an update store the source row, and a skip keeps
-        the stored one. An update keeps the id, so list_all keeps the order.
+        Store the transactions by their account and identity key: insert a new
+        one, update a stored one that has a different value, and skip a stored
+        one that has the same values. An insert and an update store the source
+        row, and a skip keeps the stored one. An update keeps the id, so
+        list_all keeps the order.
         started_on is stored as ISO text. amount is stored as an integer step
         count. Call add_export only when the connection has no open database
         transaction.
@@ -87,9 +89,10 @@ class SQLiteTransactionRepository:
         Raises:
             StorageError: The connection is closed, or the database is locked.
                 Nothing is stored.
-            sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source row is not in a stored export.
-                Nothing is stored.
+            sqlite3.IntegrityError: A constraint rejects the export, because
+                its account is not registered, or one transaction, for example
+                because its source row is not in a stored export. Nothing is
+                stored.
         """
         with (
             storage_failures("store the export and its transactions"),
@@ -98,8 +101,8 @@ class SQLiteTransactionRepository:
             self._connection.execute(
                 """
                 INSERT INTO exports
-                    (sha256, name, ingested_at, account, source, content)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (sha256, name, ingested_at, account, content)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT (sha256) DO NOTHING
                 """,
                 (
@@ -107,7 +110,6 @@ class SQLiteTransactionRepository:
                     export.name,
                     export.ingested_at.astimezone(UTC).isoformat(),
                     export.account,
-                    export.source,
                     content,
                 ),
             )
@@ -299,11 +301,11 @@ class SQLiteTransactionRepository:
             for columns in result
         )
 
-    def add_account(self, account: str) -> bool:
-        """Insert the account into the accounts table, if it is not there.
+    def add_account(self, account: Account) -> bool:
+        """Insert the account into the accounts table, if its name is not there.
 
         Args:
-            account: The name of the account.
+            account: The account.
 
         Returns:
             True if the account is new, False if it was registered already.
@@ -314,20 +316,20 @@ class SQLiteTransactionRepository:
         with storage_failures("register the account"):
             inserted = self._connection.execute(
                 """
-                INSERT INTO accounts (name)
-                VALUES (?)
+                INSERT INTO accounts (name, type)
+                VALUES (?, ?)
                 ON CONFLICT (name) DO NOTHING
                 RETURNING name
                 """,
-                (account,),
+                (account.name, account.type),
             ).fetchall()
         return bool(inserted)
 
-    def list_accounts(self) -> tuple[str, ...]:
-        """Return the names in the accounts table, sorted.
+    def list_accounts(self) -> tuple[Account, ...]:
+        """Build an Account for each row of the accounts table, sorted by name.
 
         Returns:
-            The names of the registered accounts.
+            The registered accounts.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
@@ -335,12 +337,12 @@ class SQLiteTransactionRepository:
         with storage_failures("read the accounts"):
             result = self._connection.execute(
                 """
-                SELECT name
+                SELECT name, type
                 FROM accounts
                 ORDER BY name
                 """
             ).fetchall()
-        return tuple(name for (name,) in result)
+        return tuple(Account(name, AccountType(type_)) for name, type_ in result)
 
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Build an IngestedExport for each row of the exports table, oldest first.
@@ -356,7 +358,7 @@ class SQLiteTransactionRepository:
         with storage_failures("read the exports"):
             result = self._connection.execute(
                 """
-                SELECT sha256, name, ingested_at, account, source
+                SELECT sha256, name, ingested_at, account
                 FROM exports
                 ORDER BY id
                 """
@@ -367,9 +369,8 @@ class SQLiteTransactionRepository:
                 name=name,
                 ingested_at=datetime.fromisoformat(ingested_at),
                 account=account,
-                source=source,
             )
-            for sha256, name, ingested_at, account, source in result
+            for sha256, name, ingested_at, account in result
         )
 
     def export_content(self, sha256: str) -> bytes:

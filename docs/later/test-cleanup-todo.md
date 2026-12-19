@@ -7,11 +7,11 @@ Nothing in it is decided (`architecture.md`). Some items refer to code that #78 
 ## Code that would let more tests go
 
 - **Share one CSV module between the two CSV readers.** `revolut_export_reader.py` and
-  `seb_debit_export_reader.py` repeat `recognizes`, `_rows`, `_checked_header`, `_row`, and the
+  `seb_debit_export_reader.py` repeat `_rows`, `_checked_header`, `_row`, and the
   `_Row` helpers `error`, `cell`, `non_empty_cell`, and `decimal`. They differ only in the source name, the
   delimiter, the encoding (`utf-8` or `utf-8-sig`), and the columns. With one module, about 11 tests per
   reader become one parametrized set over both readers: header only, blank line, a column two times, cell
-  count, invalid CSV, not UTF-8, extra column, cell text, the two `recognizes` cases, and the long line.
+  count, invalid CSV, not UTF-8, extra column, cell text, and the long line.
   The tests still go through the `ExportReader` port.
 - **Check amounts in one place.** The limit and 0.01 checks are in three readers: `_Row.amount` in SEB
   debit, the cell check in SEB credit, and `_Row.money` in Revolut. Either share one helper, or let each
