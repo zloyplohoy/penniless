@@ -146,6 +146,22 @@ MIGRATIONS: tuple[str, ...] = (
     FROM transactions AS t
     LEFT JOIN merchant_aliases AS a ON a.merchant_key = t.merchant_key;
     """,
+    """
+    CREATE TABLE categories
+    (
+        id   INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE
+    );
+    ALTER TABLE merchants
+        ADD COLUMN category_id INTEGER
+            REFERENCES categories (id) ON DELETE SET NULL;
+    CREATE VIEW transaction_categories AS
+    SELECT
+        tm.transaction_id AS transaction_id,
+        m.category_id     AS category_id
+    FROM transaction_merchants AS tm
+    LEFT JOIN merchants AS m ON m.id = tm.merchant_id;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

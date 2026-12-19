@@ -259,10 +259,14 @@ class Merchant:
             alias is a whole merchant key, so it is not empty and
             ``merchant_key(alias)`` gives the alias again. A merchant can have
             no aliases.
+        category: The name of the category that the owner gives the merchant,
+            or None. It is the category of each transaction of the merchant.
+            MerchantList checks that it is in the list of categories.
     """
 
     name: str
     aliases: frozenset[str] = frozenset()
+    category: str | None = None
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.
@@ -271,12 +275,7 @@ class Merchant:
             ValueError: If the name is blank or has white space at its start or
                 end, or an alias is empty or is not a merchant key.
         """
-        if self.name.strip() == "":
-            raise ValueError(f"name must not be blank, got {self.name!r}")
-        if self.name != self.name.strip():
-            raise ValueError(
-                f"name must not start or end with white space, got {self.name!r}"
-            )
+        _check_name("name", self.name)
 
         for alias in sorted(self.aliases):
             if alias == "":
@@ -288,35 +287,62 @@ class Merchant:
                 )
 
 
-def check_merchant_list(merchants: Iterable[Merchant]) -> None:
-    """Check that the merchants can be stored together as the merchant list.
+@dataclass(frozen=True, slots=True)
+class MerchantList:
+    """The categories and the merchants that the owner keeps.
 
     A merchant key has at most one merchant, so that each transaction has at
-    most one merchant. Storage and the import of a merchant list rely on this
-    check.
+    most one merchant. Storage, and the export and import of a backup file,
+    rely on the checks of this type.
 
-    Args:
-        merchants: The merchants of the list, in any order.
-
-    Raises:
-        ValueError: If two merchants have the same name, or an alias belongs to
-            two merchants. The message names the alias and both merchants.
+    Attributes:
+        categories: The names of the categories. Each name follows the rules
+            for the name of a merchant. A category can have no merchants.
+        merchants: The merchants, sorted by name after construction. Thus two
+            lists with the same merchants are equal, also if the caller gives
+            them in a different order.
     """
-    names: set[str] = set()
-    owners: dict[str, str] = {}
-    for merchant in merchants:
-        if merchant.name in names:
-            raise ValueError(
-                f"name must be different for each merchant, got {merchant.name!r}"
-                " two times"
-            )
-        names.add(merchant.name)
-        for alias in sorted(merchant.aliases):
-            owner = owners.setdefault(alias, merchant.name)
-            if owner != merchant.name:
+
+    categories: frozenset[str] = frozenset()
+    merchants: tuple[Merchant, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Sort the merchants, and check that they can be stored together.
+
+        Raises:
+            ValueError: If the name of a category is blank or has white space
+                at its start or end, two merchants have the same name, an
+                alias belongs to two merchants, or the category of a merchant
+                is not in categories. The message names the alias and both
+                merchants, or the category and its merchant.
+        """
+        for category in sorted(self.categories):
+            _check_name("category", category)
+
+        merchants = tuple(sorted(self.merchants, key=lambda merchant: merchant.name))
+        object.__setattr__(self, "merchants", merchants)
+        names: set[str] = set()
+        owners: dict[str, str] = {}
+        for merchant in merchants:
+            if merchant.name in names:
                 raise ValueError(
-                    f"alias must belong to one merchant, got {alias!r} in"
-                    f" {owner!r} and in {merchant.name!r}"
+                    f"name must be different for each merchant, got {merchant.name!r}"
+                    " two times"
+                )
+            names.add(merchant.name)
+            for alias in sorted(merchant.aliases):
+                owner = owners.setdefault(alias, merchant.name)
+                if owner != merchant.name:
+                    raise ValueError(
+                        f"alias must belong to one merchant, got {alias!r} in"
+                        f" {owner!r} and in {merchant.name!r}"
+                    )
+            if merchant.category is not None and (
+                merchant.category not in self.categories
+            ):
+                raise ValueError(
+                    "category must be in the list of categories, got"
+                    f" {merchant.category!r} in {merchant.name!r}"
                 )
 
 
@@ -446,6 +472,15 @@ class SourceRow:
         """
         _check_sha256(self.sha256)
         _check_line(self.line)
+
+
+def _check_name(field_name: str, name: str) -> None:
+    if name.strip() == "":
+        raise ValueError(f"{field_name} must not be blank, got {name!r}")
+    if name != name.strip():
+        raise ValueError(
+            f"{field_name} must not start or end with white space, got {name!r}"
+        )
 
 
 def _check_sha256(sha256: object) -> None:

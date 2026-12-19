@@ -1,4 +1,4 @@
-"""Read and write the merchants and their aliases in a SQLite database."""
+"""Read and write the merchants, their aliases and categories in a SQLite database."""
 
 import sqlite3
 
@@ -6,17 +6,19 @@ from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     storage_failures,
 )
-from penniless.domain import Merchant
-from penniless.ports import UnknownMerchantError
+from penniless.domain import Merchant, MerchantList
+from penniless.ports import UnknownCategoryError, UnknownMerchantError
 
 
 class SQLiteMerchantRepository:
-    """Keep the merchants and their aliases in a caller-owned SQLite connection.
+    """Keep the merchant list in a caller-owned SQLite connection.
 
-    merchants holds one row for each merchant. Its id stays inside this
-    adapter. merchant_aliases holds one row for each alias, with the id of
-    its merchant, and the delete of a merchant deletes its aliases. A rebuild
-    does not touch these tables.
+    categories holds one row for each category. merchants holds one row for
+    each merchant, with the id of its category or NULL, and the delete of a
+    category sets it to NULL. merchant_aliases holds one row for each alias,
+    with the id of its merchant, and the delete of a merchant deletes its
+    aliases. The ids stay inside this adapter. A rebuild does not touch these
+    tables.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -28,30 +30,47 @@ class SQLiteMerchantRepository:
         """
         self._connection = connection
 
-    def list_merchants(self) -> tuple[Merchant, ...]:
-        """Build a Merchant with its aliases for each row of merchants.
+    def merchant_list(self) -> MerchantList:
+        """Build the merchant list from the rows of the three tables.
+
+        One database transaction reads all rows, so a change of a different
+        process cannot come between the categories and the merchants. Call
+        merchant_list only when the connection has no open database
+        transaction.
 
         Returns:
-            The merchants, sorted by name.
+            The merchant list.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
         """
-        with storage_failures("read the merchants"):
+        with (
+            storage_failures("read the merchant list"),
+            database_transaction(self._connection),
+        ):
+            categories = self._connection.execute(
+                "SELECT name FROM categories"
+            ).fetchall()
             result = self._connection.execute(
                 """
-                SELECT m.name, a.merchant_key
+                SELECT m.name, c.name, a.merchant_key
                 FROM merchants AS m
+                LEFT JOIN categories AS c ON c.id = m.category_id
                 LEFT JOIN merchant_aliases AS a ON a.merchant_id = m.id
-                ORDER BY m.name
                 """
             ).fetchall()
-        aliases: dict[str, set[str]] = {}
-        for name, alias in result:
-            keys = aliases.setdefault(name, set())
+        aliases: dict[tuple[str, str | None], set[str]] = {}
+        for name, category, alias in result:
+            keys = aliases.setdefault((name, category), set())
             if alias is not None:
                 keys.add(alias)
-        return tuple(Merchant(name, frozenset(keys)) for name, keys in aliases.items())
+        return MerchantList(
+            frozenset(name for (name,) in categories),
+            tuple(
+                Merchant(name, frozenset(keys), category)
+                for (name, category), keys in aliases.items()
+            ),
+        )
 
     def add_merchant(self, name: str) -> bool:
         """Insert the merchant into merchants, if no merchant has the name.
@@ -164,31 +183,117 @@ class SQLiteMerchantRepository:
             ).fetchall()
         return bool(deleted)
 
-    def replace_merchants(self, merchants: tuple[Merchant, ...]) -> None:
-        """Delete all merchants and store these, in one database transaction.
+    def add_category(self, name: str) -> bool:
+        """Insert the category into categories, if no category has the name.
 
-        Call replace_merchants only when the connection has no open database
+        Args:
+            name: The name of the category.
+
+        Returns:
+            True if the category is new, False if it was stored already.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("add the category"):
+            inserted = self._connection.execute(
+                """
+                INSERT INTO categories (name)
+                VALUES (?)
+                ON CONFLICT (name) DO NOTHING
+                RETURNING id
+                """,
+                (name,),
+            ).fetchall()
+        return bool(inserted)
+
+    def delete_category(self, name: str) -> bool:
+        """Delete the category. The foreign key takes it from its merchants.
+
+        Args:
+            name: The name of the category.
+
+        Returns:
+            True if a category was deleted, False if no category has the name.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("delete the category"):
+            deleted = self._connection.execute(
+                "DELETE FROM categories WHERE name = ? RETURNING id", (name,)
+            ).fetchall()
+        return bool(deleted)
+
+    def set_category(self, merchant: str, category: str | None) -> None:
+        """Store the category of the merchant, in one database transaction.
+
+        Call set_category only when the connection has no open database
         transaction.
 
         Args:
-            merchants: The new merchant list. The tuple can be empty.
+            merchant: The name of the merchant.
+            category: The name of the category, or None to take the category
+                away.
+
+        Raises:
+            UnknownMerchantError: No merchant has the name. Nothing changes.
+            UnknownCategoryError: No category has the name. Nothing changes.
+            StorageError: The connection is closed, or the database is locked.
+                Nothing changes.
+        """
+        with (
+            storage_failures("set the category"),
+            database_transaction(self._connection),
+        ):
+            # An unknown category gives NULL here. The error rolls it back.
+            updated = self._connection.execute(
+                """
+                UPDATE merchants
+                SET category_id = (SELECT id FROM categories WHERE name = ?)
+                WHERE name = ?
+                RETURNING category_id
+                """,
+                (category, merchant),
+            ).fetchone()
+            if updated is None:
+                raise UnknownMerchantError(merchant)
+            (category_id,) = updated
+            if category is not None and category_id is None:
+                raise UnknownCategoryError(category)
+
+    def replace_merchant_list(self, merchant_list: MerchantList) -> None:
+        """Delete the stored list and store this one, in one database transaction.
+
+        Call replace_merchant_list only when the connection has no open
+        database transaction.
+
+        Args:
+            merchant_list: The new merchant list. It can be empty.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
                 Nothing changes.
-            sqlite3.IntegrityError: A constraint rejects the list, for example
-                because two merchants have one alias. Nothing changes.
         """
         with (
-            storage_failures("replace the merchants"),
+            storage_failures("replace the merchant list"),
             database_transaction(self._connection),
         ):
             self._connection.execute("DELETE FROM merchant_aliases")
             self._connection.execute("DELETE FROM merchants")
-            for merchant in merchants:
+            self._connection.execute("DELETE FROM categories")
+            self._connection.executemany(
+                "INSERT INTO categories (name) VALUES (?)",
+                [(category,) for category in sorted(merchant_list.categories)],
+            )
+            for merchant in merchant_list.merchants:
                 (merchant_id,) = self._connection.execute(
-                    "INSERT INTO merchants (name) VALUES (?) RETURNING id",
-                    (merchant.name,),
+                    """
+                    INSERT INTO merchants (name, category_id)
+                    VALUES (?, (SELECT id FROM categories WHERE name = ?))
+                    RETURNING id
+                    """,
+                    (merchant.name, merchant.category),
                 ).fetchone()
                 self._connection.executemany(
                     """

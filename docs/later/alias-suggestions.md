@@ -81,7 +81,7 @@ is an offline copy.
 ## Owner data this adds
 
 - **Dismissed keys**, so the inbox does not ask again. They are owner data like aliases: a rebuild does not
-  touch them, and the merchant list backup includes them (format version 2).
+  touch them, and the merchant list backup includes them (a new format version).
 
 ## Possible order
 

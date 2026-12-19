@@ -15,8 +15,8 @@ so this document contains no tasks.
 
 ## Goals, non-goals, anti-goals
 
-- **Goals:** two parsers behind one port; idempotent ingestion; transfer matching; a modular categorizer
-  (rules first, swappable later); gold SQL views shown through a CLI.
+- **Goals:** two parsers behind one port; idempotent ingestion; transfer matching; categories
+  that the owner gives to merchants; gold SQL views shown through a CLI.
 - **Non-goals:** a web UI (it comes after the MVP and is optional); PDF/OFX/receipts; planning and
   projections; ML/LLM categorization.
 - **Anti-goals:** real statements committed to git; scaffolding ahead of need; making undecided
@@ -44,8 +44,8 @@ decided at the step that first needs them.
   pair matching only (see step 26). Full double-entry
   (Beancount, GnuCash) is too heavy for this MVP. Matching runs across accounts, after both files are in
   silver.
-- **Categorization:** rules (merchant key → category) first. A later adapter could learn from the owner's own
-  categorized history (the approach of Beancount's `smart_importer`), or use a local LLM.
+- **Categorization:** the owner gives each merchant a category. A later adapter could suggest categories from
+  the owner's own history (the approach of Beancount's `smart_importer`), or with a local LLM.
 
 ## Steps (each ends with its check)
 
@@ -107,10 +107,12 @@ decided at the step that first needs them.
 28. Merchants and their aliases, kept by the owner apart from the data that a rebuild replaces, with export
     and import of the merchant list as a backup. **Check:** two keys aliased to one merchant show as one
     merchant with the sum of their counts; export, delete all merchants, import gives the same list.
-29. A category for each merchant, from the CLI, behind a port; categorizer port + rules adapter.
-    **Check:** unit tests pass.
-30. Re-categorize without re-ingesting. **Check:** after a rule is added, `recategorize` changes
-    the results.
+29. A category for each merchant, from a list that the owner keeps with the CLI and that the backup
+    includes. **Check:** `categories` shows the number of transactions of each category; export, delete all,
+    import gives the same list.
+30. A category change applies to stored transactions without a new ingest. No `recategorize` command is
+    needed, because a view gives the category (decided 2026-12-19). **Check:** a test changes a category
+    and an alias, and the counts of stored transactions change.
 31. Gold: spend per category per month, excluding transfers. **Check:** the table prints.
 32. Gold: uncategorized merchants ranked by spend. **Check:** the table prints.
 

@@ -1,10 +1,11 @@
-"""The service that keeps the merchants of the owner and counts their transactions."""
+"""The service that keeps the merchant list and counts its transactions."""
 
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from penniless.domain import Merchant, merchant_key
+from penniless.domain import Merchant, MerchantList, merchant_key
 from penniless.ports import (
+    CategoryCount,
     MerchantCount,
     MerchantKeyCount,
     MerchantListFormat,
@@ -41,15 +42,17 @@ class RemovedAlias:
 
 
 class MerchantService:
-    """Keep the merchants and their aliases, count their transactions, and back them up.
+    """Keep the merchant list, count its transactions, and back it up.
 
     The owner gives a merchant key to a merchant as an alias. The service
     makes the key from any text with the merchant key rule, so the owner can
-    give a description as it is.
+    give a description as it is. The owner also keeps a list of categories,
+    and gives each merchant at most one of them.
 
     The service uses only the ports. The composition root gives it the
     adapters. The counts come from the report port, because the storage gives
-    the merchant of each transaction from the aliases.
+    the merchant of each transaction from the aliases, and the category of the
+    transaction from its merchant.
     """
 
     def __init__(
@@ -61,8 +64,9 @@ class MerchantService:
         """Make the service with its dependencies.
 
         Args:
-            repository: Keeps the merchants and their aliases.
-            queries: Counts the transactions of each merchant key and merchant.
+            repository: Keeps the merchants, their aliases and the categories.
+            queries: Counts the transactions of each merchant key, merchant and
+                category.
             list_format: Writes and reads the backup file of the merchant list.
         """
         self._repository = repository
@@ -141,8 +145,74 @@ class MerchantService:
         key = _alias(text)
         return RemovedAlias(key, self._repository.remove_alias(key))
 
+    def add_category(self, name: str) -> bool:
+        """Add a category without merchants.
+
+        Args:
+            name: The name of the category.
+
+        Returns:
+            True if the category is new, False if a category has the name
+            already.
+
+        Raises:
+            ValueError: If the name is not valid for a ``MerchantList``.
+            StorageError: If the repository cannot add the category. The
+                service does not change the error of the repository.
+        """
+        (category,) = MerchantList(frozenset({name})).categories
+        return self._repository.add_category(category)
+
+    def delete_category(self, name: str) -> bool:
+        """Delete a category. Its merchants stay, without a category.
+
+        Args:
+            name: The name of the category.
+
+        Returns:
+            True if the category was deleted, False if no category has the
+            name.
+
+        Raises:
+            StorageError: If the repository cannot delete the category. The
+                service does not change the error of the repository.
+        """
+        return self._repository.delete_category(name)
+
+    def set_category(self, merchant: str, category: str | None) -> None:
+        """Give a merchant a category in place of the one that it has.
+
+        Each transaction of the merchant then has this category, also a
+        transaction that is stored already.
+
+        Args:
+            merchant: The name of the merchant.
+            category: The name of the category, or None to take the category
+                away.
+
+        Raises:
+            UnknownMerchantError: If no merchant has the name.
+            UnknownCategoryError: If no category has the name.
+            StorageError: If the repository cannot store the category. The
+                service does not change the error of the repository.
+        """
+        self._repository.set_category(merchant, category)
+
+    def list_categories(self) -> tuple[CategoryCount, ...]:
+        """Return each category with its number of merchants and transactions.
+
+        Returns:
+            One item for each category, sorted by the count of transactions
+            from high to low, then by the name.
+
+        Raises:
+            StorageError: If the storage cannot count. The service does not
+                change the error of the port.
+        """
+        return self._queries.category_counts()
+
     def list_merchants(self) -> tuple[MerchantCount, ...]:
-        """Return each merchant with its number of aliases and transactions.
+        """Return each merchant with its category and its counts.
 
         Returns:
             One item for each merchant, sorted by the count of transactions
@@ -167,45 +237,46 @@ class MerchantService:
         """
         return self._queries.merchant_key_counts()
 
-    def export_merchants(self, stream: BinaryIO) -> tuple[Merchant, ...]:
+    def export_merchants(self, stream: BinaryIO) -> MerchantList:
         """Write the merchant list to a backup file.
 
         Args:
             stream: A binary stream to write to. The caller owns the stream.
 
         Returns:
-            The merchants that the service wrote.
+            The merchant list that the service wrote.
 
         Raises:
-            StorageError: If the repository cannot read the merchants. Then
-                the service writes nothing.
+            StorageError: If the repository cannot read the merchant list.
+                Then the service writes nothing.
         """
-        merchants = self._repository.list_merchants()
-        self._list_format.write(merchants, stream)
-        return merchants
+        merchant_list = self._repository.merchant_list()
+        self._list_format.write(merchant_list, stream)
+        return merchant_list
 
-    def import_merchants(self, stream: BinaryIO) -> tuple[Merchant, ...]:
-        """Replace all merchants and aliases with the merchant list of a backup file.
+    def import_merchants(self, stream: BinaryIO) -> MerchantList:
+        """Replace the whole merchant list with the one of a backup file.
 
-        The service reads the whole file before it changes the merchants.
-        Thus a bad file changes nothing.
+        The service reads the whole file before it changes the stored list.
+        Thus a bad file changes nothing. The categories are part of the list,
+        so a file without categories leaves none.
 
         Args:
             stream: A binary stream at the start of the file. The caller owns
                 the stream.
 
         Returns:
-            The merchants that are stored now.
+            The merchant list that is stored now.
 
         Raises:
             InvalidMerchantListError: If the file is not a valid merchant list.
                 Then nothing changes.
-            StorageError: If the repository cannot replace the merchants. Then
-                nothing changes.
+            StorageError: If the repository cannot replace the merchant list.
+                Then nothing changes.
         """
-        merchants = self._list_format.read(stream)
-        self._repository.replace_merchants(merchants)
-        return merchants
+        merchant_list = self._list_format.read(stream)
+        self._repository.replace_merchant_list(merchant_list)
+        return merchant_list
 
 
 def _alias(text: str) -> str:

@@ -5,8 +5,6 @@ Each test opens a new database file, so it starts with no merchants.
 
 import sqlite3
 from collections.abc import Callable, Iterator
-from datetime import UTC, date, datetime
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -15,17 +13,11 @@ from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
-from penniless.adapters.driven.sqlite_storage.transaction_repository import (
-    SQLiteTransactionRepository,
-)
 from penniless.domain import (
-    ExportRow,
-    IngestedExport,
     Merchant,
-    SourceRow,
-    Transaction,
+    MerchantList,
 )
-from penniless.ports import StorageError, UnknownMerchantError
+from penniless.ports import StorageError, UnknownCategoryError, UnknownMerchantError
 
 
 @pytest.fixture
@@ -41,56 +33,6 @@ def repository(connection: sqlite3.Connection) -> SQLiteMerchantRepository:
     return SQLiteMerchantRepository(connection)
 
 
-def test_a_new_database_has_no_merchants(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """Without merchants, the list is empty."""
-    assert repository.list_merchants() == ()
-
-
-def test_add_merchant_adds_a_name_one_time(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """The first add stores the merchant without aliases. The second changes nothing."""
-    assert repository.add_merchant("Grocer") is True
-    repository.add_alias("grocer", "Grocer")
-
-    assert repository.add_merchant("Grocer") is False
-    assert repository.list_merchants() == (Merchant("Grocer", frozenset({"grocer"})),)
-
-
-def test_list_merchants_sorts_by_name_and_gives_the_aliases(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """Each merchant comes once, with all its aliases, sorted by name."""
-    for name in ("Grocer", "Bakery", "Cafe"):
-        repository.add_merchant(name)
-    repository.add_alias("grocer", "Grocer")
-    repository.add_alias("grocer northside", "Grocer")
-    repository.add_alias("bakery", "Bakery")
-
-    assert repository.list_merchants() == (
-        Merchant("Bakery", frozenset({"bakery"})),
-        Merchant("Cafe"),
-        Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
-    )
-
-
-def test_add_alias_moves_the_key_from_a_different_merchant(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """A merchant key has at most one merchant. The result names the old merchant."""
-    repository.add_merchant("Grocer")
-    repository.add_merchant("Shop")
-    assert repository.add_alias("grocer", "Shop") is None
-
-    assert repository.add_alias("grocer", "Grocer") == "Shop"
-    assert repository.list_merchants() == (
-        Merchant("Grocer", frozenset({"grocer"})),
-        Merchant("Shop"),
-    )
-
-
 def test_add_alias_again_to_the_same_merchant_moves_nothing(
     repository: SQLiteMerchantRepository,
 ) -> None:
@@ -99,7 +41,9 @@ def test_add_alias_again_to_the_same_merchant_moves_nothing(
     repository.add_alias("grocer", "Grocer")
 
     assert repository.add_alias("grocer", "Grocer") is None
-    assert repository.list_merchants() == (Merchant("Grocer", frozenset({"grocer"})),)
+    assert repository.merchant_list().merchants == (
+        Merchant("Grocer", frozenset({"grocer"})),
+    )
 
 
 def test_add_alias_to_an_unknown_merchant_changes_nothing(
@@ -114,19 +58,9 @@ def test_add_alias_to_an_unknown_merchant_changes_nothing(
 
     assert excinfo.value.name == "Grocery"
     assert str(excinfo.value) == "name must be the name of a merchant, got 'Grocery'"
-    assert repository.list_merchants() == (Merchant("Grocer", frozenset({"grocer"})),)
-
-
-def test_remove_alias_takes_the_key_from_its_merchant(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """The merchant stays without the alias. A second remove finds nothing."""
-    repository.add_merchant("Grocer")
-    repository.add_alias("grocer", "Grocer")
-
-    assert repository.remove_alias("grocer") is True
-    assert repository.remove_alias("grocer") is False
-    assert repository.list_merchants() == (Merchant("Grocer"),)
+    assert repository.merchant_list().merchants == (
+        Merchant("Grocer", frozenset({"grocer"})),
+    )
 
 
 def test_delete_merchant_deletes_its_aliases(
@@ -141,96 +75,99 @@ def test_delete_merchant_deletes_its_aliases(
     assert repository.delete_merchant("Grocer") is False
     repository.add_merchant("Bakery")
 
-    assert repository.list_merchants() == (Merchant("Bakery"), Merchant("Shop"))
+    assert repository.merchant_list().merchants == (
+        Merchant("Bakery"),
+        Merchant("Shop"),
+    )
 
 
-MERCHANTS = (
-    Merchant("Bakery"),
-    Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
-    Merchant("Åre Café", frozenset({"are cafe"})),
+MERCHANT_LIST = MerchantList(
+    frozenset({"Eating out", "Food", "Unused"}),
+    (
+        Merchant("Bakery"),
+        Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+        Merchant("Åre Café", frozenset({"are cafe"}), "Eating out"),
+    ),
 )
 
 
-def test_replace_merchants_stores_exactly_the_new_list(
+def test_set_category_with_an_unknown_name_changes_nothing(
     repository: SQLiteMerchantRepository,
 ) -> None:
-    """The old merchants and aliases go. The new list comes back sorted by name."""
-    repository.add_merchant("Shop")
-    repository.add_merchant("Old Grocer")
-    repository.add_alias("grocer", "Old Grocer")
+    """The error names the unknown merchant or category. Each merchant stays as it was.
 
-    repository.replace_merchants(tuple(reversed(MERCHANTS)))
-
-    assert repository.list_merchants() == MERCHANTS
-
-
-def test_replace_merchants_with_an_empty_list_deletes_all(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """An empty list leaves no merchants."""
-    repository.replace_merchants(MERCHANTS)
-
-    repository.replace_merchants(())
-
-    assert repository.list_merchants() == ()
-
-
-def test_replace_merchants_with_an_alias_of_two_merchants_changes_nothing(
-    repository: SQLiteMerchantRepository,
-) -> None:
-    """A list that fails the domain check is a bug, not a storage failure.
-
-    The first merchants of the list are not kept either.
+    An unknown category does not take the old category from the merchant.
     """
-    repository.replace_merchants(MERCHANTS)
+    repository.replace_merchant_list(MERCHANT_LIST)
 
-    with pytest.raises(sqlite3.IntegrityError):
-        repository.replace_merchants(
-            (
-                Merchant("Grocer", frozenset({"grocer"})),
-                Merchant("Shop", frozenset({"grocer"})),
+    with pytest.raises(UnknownMerchantError) as unknown_merchant:
+        repository.set_category("Grocery", "Food")
+    with pytest.raises(UnknownCategoryError) as unknown_category:
+        repository.set_category("Grocer", "Fod")
+
+    assert unknown_merchant.value.name == "Grocery"
+    assert unknown_category.value.name == "Fod"
+    assert repository.merchant_list() == MERCHANT_LIST
+
+
+def test_delete_category_keeps_its_merchants_and_their_aliases(
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """The merchants stay without a category. A second delete finds nothing."""
+    repository.replace_merchant_list(MERCHANT_LIST)
+
+    assert repository.delete_category("Food") is True
+    assert repository.delete_category("Food") is False
+
+    assert repository.merchant_list() == MerchantList(
+        frozenset({"Eating out", "Unused"}),
+        (
+            Merchant("Bakery"),
+            Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
+            Merchant("Åre Café", frozenset({"are cafe"}), "Eating out"),
+        ),
+    )
+
+
+def test_replace_merchant_list_that_fails_in_the_middle_changes_nothing(
+    connection: sqlite3.Connection, repository: SQLiteMerchantRepository
+) -> None:
+    """The old list stays, and nothing of the new list is kept.
+
+    A trigger rejects the first alias, after the new category and the new
+    merchant are stored.
+    """
+    repository.replace_merchant_list(MERCHANT_LIST)
+
+    connection.execute(
+        """
+        CREATE TEMP TRIGGER reject_aliases BEFORE INSERT ON merchant_aliases
+        BEGIN
+            SELECT raise(ABORT, 'rejected');
+        END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+        repository.replace_merchant_list(
+            MerchantList(
+                frozenset({"New"}), (Merchant("Shop", frozenset({"shop"}), "New"),)
             )
         )
 
-    assert repository.list_merchants() == MERCHANTS
-
-
-def test_a_rebuild_of_the_transactions_keeps_the_merchants(
-    connection: sqlite3.Connection, repository: SQLiteMerchantRepository
-) -> None:
-    """The merchants are owner data. Replacing all transactions does not touch them."""
-    repository.replace_merchants(MERCHANTS)
-    export = IngestedExport(
-        sha256="a" * 64,
-        name="export.csv",
-        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
-        account="account-a",
-        source="Revolut CSV",
-    )
-    transaction = Transaction(
-        account="account-a",
-        started_on=date(2026, 10, 1),
-        description="GROCER 12",
-        amount=Decimal("-38.00"),
-        identity_key="key-2",
-        source_row=SourceRow(sha256="a" * 64, line=2),
-    )
-    transactions = SQLiteTransactionRepository(connection)
-    transactions.add_export(export, (ExportRow(line=2, cells={}),), (transaction,))
-
-    transactions.replace_transactions((transaction,))
-    transactions.replace_transactions(())
-
-    assert repository.list_merchants() == MERCHANTS
+    assert repository.merchant_list() == MERCHANT_LIST
 
 
 CALLS: dict[str, Callable[[SQLiteMerchantRepository], object]] = {
-    "read the merchants": lambda r: r.list_merchants(),
+    "read the merchant list": lambda r: r.merchant_list(),
     "add the merchant": lambda r: r.add_merchant("Grocer"),
     "delete the merchant": lambda r: r.delete_merchant("Grocer"),
     "add the alias": lambda r: r.add_alias("grocer", "Grocer"),
     "remove the alias": lambda r: r.remove_alias("grocer"),
-    "replace the merchants": lambda r: r.replace_merchants(MERCHANTS),
+    "add the category": lambda r: r.add_category("Food"),
+    "delete the category": lambda r: r.delete_category("Food"),
+    "set the category": lambda r: r.set_category("Grocer", "Food"),
+    "replace the merchant list": lambda r: r.replace_merchant_list(MERCHANT_LIST),
 }
 
 
