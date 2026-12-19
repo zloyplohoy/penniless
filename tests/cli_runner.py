@@ -25,9 +25,6 @@ from penniless.services.report_service import ReportService
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 """The time of each ingest that run_cli makes."""
 
-STORAGE_FAILURE = "Cannot operate on a closed database."
-"""The end of the message of each StorageError from a closed connection."""
-
 
 def run_cli(
     argv: list[str],

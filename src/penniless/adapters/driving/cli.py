@@ -168,45 +168,49 @@ def run(
     """
     args = _build_parser().parse_args(argv)
 
-    if args.command == "add-account":
-        return _add_account(args.account, ingest_service)
-    if args.command == "accounts":
-        return _accounts(list_service)
-    if args.command == "rebuild":
-        return _rebuild(ingest_service)
-    if args.command == "list":
-        return _list(list_service)
-    if args.command == "exports":
-        return _exports(list_service)
-    if args.command == "add-merchant":
-        return _add_merchant(args.name, merchant_service)
-    if args.command == "delete-merchant":
-        return _delete_merchant(args.name, merchant_service)
-    if args.command == "alias":
-        return _alias(args.name, args.text, merchant_service)
-    if args.command == "unalias":
-        return _unalias(args.text, merchant_service)
-    if args.command == "add-category":
-        return _add_category(args.name, merchant_service)
-    if args.command == "delete-category":
-        return _delete_category(args.name, merchant_service)
-    if args.command == "categorize":
-        return _categorize(args.merchant, args.category, merchant_service)
-    if args.command == "uncategorize":
-        return _categorize(args.merchant, None, merchant_service)
-    if args.command == "categories":
-        return _categories(merchant_service)
-    if args.command == "merchants":
-        return _merchants(merchant_service)
-    if args.command == "merchant-keys":
-        return _merchant_keys(merchant_service)
-    if args.command == "export-merchants":
-        return _export_merchants(args.file, merchant_service)
-    if args.command == "import-merchants":
-        return _import_merchants(args.file, merchant_service)
-    if args.command == "report":
-        return _report_monthly(report_service)
-    return _ingest(args.export, args.account, ingest_service)
+    try:
+        if args.command == "add-account":
+            return _add_account(args.account, ingest_service)
+        if args.command == "accounts":
+            return _accounts(list_service)
+        if args.command == "rebuild":
+            return _rebuild(ingest_service)
+        if args.command == "list":
+            return _list(list_service)
+        if args.command == "exports":
+            return _exports(list_service)
+        if args.command == "add-merchant":
+            return _add_merchant(args.name, merchant_service)
+        if args.command == "delete-merchant":
+            return _delete_merchant(args.name, merchant_service)
+        if args.command == "alias":
+            return _alias(args.name, args.text, merchant_service)
+        if args.command == "unalias":
+            return _unalias(args.text, merchant_service)
+        if args.command == "add-category":
+            return _add_category(args.name, merchant_service)
+        if args.command == "delete-category":
+            return _delete_category(args.name, merchant_service)
+        if args.command == "categorize":
+            return _categorize(args.merchant, args.category, merchant_service)
+        if args.command == "uncategorize":
+            return _categorize(args.merchant, None, merchant_service)
+        if args.command == "categories":
+            return _categories(merchant_service)
+        if args.command == "merchants":
+            return _merchants(merchant_service)
+        if args.command == "merchant-keys":
+            return _merchant_keys(merchant_service)
+        if args.command == "export-merchants":
+            return _export_merchants(args.file, merchant_service)
+        if args.command == "import-merchants":
+            return _import_merchants(args.file, merchant_service)
+        if args.command == "report":
+            return _report_monthly(report_service)
+        return _ingest(args.export, args.account, ingest_service)
+    except StorageError as err:
+        _print_error(str(err))
+        return 1
 
 
 def _add_account(account: str, ingest_service: IngestService) -> int:
@@ -215,9 +219,6 @@ def _add_account(account: str, ingest_service: IngestService) -> int:
     except ValueError as err:
         _print_error(str(err))
         return 2
-    except StorageError as err:
-        _print_error(f"failed to register the account: {err}")
-        return 1
 
     print(
         f"registered the account {account!r}"
@@ -228,11 +229,7 @@ def _add_account(account: str, ingest_service: IngestService) -> int:
 
 
 def _accounts(list_service: ListService) -> int:
-    try:
-        accounts = list_service.list_accounts()
-    except StorageError as err:
-        _print_error(f"failed to list the accounts: {err}")
-        return 1
+    accounts = list_service.list_accounts()
 
     for account in accounts:
         print(account)
@@ -243,7 +240,7 @@ def _accounts(list_service: ListService) -> int:
 def _rebuild(ingest_service: IngestService) -> int:
     try:
         report = ingest_service.rebuild()
-    except (InvalidExportError, StorageError) as err:
+    except InvalidExportError as err:
         _print_error(f"failed to rebuild the transactions: {err}")
         return 1
 
@@ -256,11 +253,7 @@ def _rebuild(ingest_service: IngestService) -> int:
 
 
 def _list(list_service: ListService) -> int:
-    try:
-        transactions = list_service.list_transactions()
-    except StorageError as err:
-        _print_error(f"failed to list the transactions: {err}")
-        return 1
+    transactions = list_service.list_transactions()
 
     for transaction in transactions:
         print(
@@ -272,20 +265,16 @@ def _list(list_service: ListService) -> int:
 
 
 def _exports(list_service: ListService) -> int:
-    try:
-        lines = [
-            (
-                export.ingested_at.isoformat(sep=" ", timespec="seconds"),
-                export.sha256[:12],
-                export.source,
-                export.name,
-                str(len(list_service.list_rows(export.sha256))),
-            )
-            for export in list_service.list_exports()
-        ]
-    except StorageError as err:
-        _print_error(f"failed to list the exports: {err}")
-        return 1
+    lines = [
+        (
+            export.ingested_at.isoformat(sep=" ", timespec="seconds"),
+            export.sha256[:12],
+            export.source,
+            export.name,
+            str(len(list_service.list_rows(export.sha256))),
+        )
+        for export in list_service.list_exports()
+    ]
 
     print(
         _table(
@@ -301,9 +290,6 @@ def _add_merchant(name: str, merchant_service: MerchantService) -> int:
     except ValueError as err:
         _print_error(str(err))
         return 2
-    except StorageError as err:
-        _print_error(f"failed to add the merchant: {err}")
-        return 1
 
     print(
         f"added the merchant {name!r}"
@@ -314,11 +300,7 @@ def _add_merchant(name: str, merchant_service: MerchantService) -> int:
 
 
 def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
-    try:
-        deleted = merchant_service.delete_merchant(name)
-    except StorageError as err:
-        _print_error(f"failed to delete the merchant: {err}")
-        return 1
+    deleted = merchant_service.delete_merchant(name)
 
     if not deleted:
         _print_error(
@@ -341,9 +323,6 @@ def _alias(name: str, text: str, merchant_service: MerchantService) -> int:
             " penniless add-merchant NAME"
         )
         return 1
-    except StorageError as err:
-        _print_error(f"failed to add the alias: {err}")
-        return 1
 
     moved = "" if added.moved_from is None else f", moved from {added.moved_from!r}"
     print(f"gave the merchant key {added.merchant_key!r} to {name!r}{moved}")
@@ -356,9 +335,6 @@ def _unalias(text: str, merchant_service: MerchantService) -> int:
     except ValueError as err:
         _print_error(str(err))
         return 2
-    except StorageError as err:
-        _print_error(f"failed to remove the alias: {err}")
-        return 1
 
     if not removed.removed:
         _print_error(
@@ -376,9 +352,6 @@ def _add_category(name: str, merchant_service: MerchantService) -> int:
     except ValueError as err:
         _print_error(str(err))
         return 2
-    except StorageError as err:
-        _print_error(f"failed to add the category: {err}")
-        return 1
 
     print(
         f"added the category {name!r}"
@@ -389,11 +362,7 @@ def _add_category(name: str, merchant_service: MerchantService) -> int:
 
 
 def _delete_category(name: str, merchant_service: MerchantService) -> int:
-    try:
-        deleted = merchant_service.delete_category(name)
-    except StorageError as err:
-        _print_error(f"failed to delete the category: {err}")
-        return 1
+    deleted = merchant_service.delete_category(name)
 
     if not deleted:
         _print_error(
@@ -416,9 +385,6 @@ def _categorize(
             f" penniless add-{noun} NAME"
         )
         return 1
-    except StorageError as err:
-        _print_error(f"failed to set the category: {err}")
-        return 1
 
     print(
         f"the merchant {merchant!r} has no category now"
@@ -429,11 +395,7 @@ def _categorize(
 
 
 def _categories(merchant_service: MerchantService) -> int:
-    try:
-        categories = merchant_service.list_categories()
-    except StorageError as err:
-        _print_error(f"failed to list the categories: {err}")
-        return 1
+    categories = merchant_service.list_categories()
 
     rows = [
         (item.category, str(item.merchants), str(item.transactions))
@@ -444,11 +406,7 @@ def _categories(merchant_service: MerchantService) -> int:
 
 
 def _merchants(merchant_service: MerchantService) -> int:
-    try:
-        merchants = merchant_service.list_merchants()
-    except StorageError as err:
-        _print_error(f"failed to list the merchants: {err}")
-        return 1
+    merchants = merchant_service.list_merchants()
 
     rows = [
         (
@@ -468,11 +426,7 @@ def _merchants(merchant_service: MerchantService) -> int:
 
 
 def _merchant_keys(merchant_service: MerchantService) -> int:
-    try:
-        merchant_keys = merchant_service.list_merchant_keys()
-    except StorageError as err:
-        _print_error(f"failed to list the merchant keys: {err}")
-        return 1
+    merchant_keys = merchant_service.list_merchant_keys()
 
     rows = [
         (item.merchant_key, item.merchant or "", str(item.transactions))
@@ -486,11 +440,7 @@ def _export_merchants(path: Path, merchant_service: MerchantService) -> int:
     # The file is written only after the service gives the whole list, so a
     # storage failure does not empty an earlier backup.
     content = io.BytesIO()
-    try:
-        merchant_list = merchant_service.export_merchants(content)
-    except StorageError as err:
-        _print_error(f"failed to export the merchants: {err}")
-        return 1
+    merchant_list = merchant_service.export_merchants(content)
     try:
         path.write_bytes(content.getvalue())
     except OSError as err:
@@ -511,7 +461,7 @@ def _import_merchants(path: Path, merchant_service: MerchantService) -> int:
     try:
         with merchant_file:
             merchant_list = merchant_service.import_merchants(merchant_file)
-    except (InvalidMerchantListError, StorageError) as err:
+    except InvalidMerchantListError as err:
         _print_error(f"failed to import {path}: {err}")
         return 1
 
@@ -535,11 +485,7 @@ def _count(number: int, noun: str, plural: str | None = None) -> str:
 
 
 def _report_monthly(report_service: ReportService) -> int:
-    try:
-        monthly_totals = report_service.monthly_totals()
-    except StorageError as err:
-        _print_error(f"failed to make the monthly report: {err}")
-        return 1
+    monthly_totals = report_service.monthly_totals()
 
     rows = [
         (
@@ -594,9 +540,6 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
         return 1
     except InvalidExportError as err:
         _print_error(f"failed to load {export_path}: {err}")
-        return 1
-    except StorageError as err:
-        _print_error(f"failed to ingest {export_path}: {err}")
         return 1
 
     print(

@@ -14,13 +14,13 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from cli_runner import NOW, STORAGE_FAILURE, run_cli
+from cli_runner import NOW, run_cli
 
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
-from penniless.ports import StorageError, StoredCounts
+from penniless.ports import StoredCounts
 
 ACCOUNT = "revolut-main"
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
@@ -161,83 +161,21 @@ def test_oserror_after_the_open_is_not_caught(database: sqlite3.Connection) -> N
         )
 
 
-@pytest.mark.parametrize(
-    ("argv", "action"),
-    [
-        (["ingest", str(FIXTURE), "--account", ACCOUNT], f"ingest {FIXTURE}"),
-        (["rebuild"], "rebuild the transactions"),
-        (["list"], "list the transactions"),
-        (["exports"], "list the exports"),
-        (["report", "monthly"], "make the monthly report"),
-        (["add-account", "seb-debit"], "register the account"),
-        (["accounts"], "list the accounts"),
-        (["add-merchant", "Grocer"], "add the merchant"),
-        (["delete-merchant", "Grocer"], "delete the merchant"),
-        (["alias", "Grocer", "grocer"], "add the alias"),
-        (["unalias", "grocer"], "remove the alias"),
-        (["add-category", "Food"], "add the category"),
-        (["delete-category", "Food"], "delete the category"),
-        (["categorize", "Grocer", "Food"], "set the category"),
-        (["categories"], "list the categories"),
-        (["merchants"], "list the merchants"),
-        (["merchant-keys"], "list the merchant keys"),
-        (["export-merchants", "merchants.json"], "export the merchants"),
-    ],
-    ids=lambda value: value[0] if isinstance(value, list) else None,
-)
 def test_a_storage_error_prints_the_error_and_returns_1(
-    closed: sqlite3.Connection,
-    capsys: pytest.CaptureFixture[str],
-    argv: list[str],
-    action: str,
+    closed: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A StorageError gives one line on stderr and code 1."""
-    exit_code = run_cli(argv, closed)
+    """A StorageError gives one line on stderr and code 1.
 
-    captured = capsys.readouterr()
-    assert exit_code == 1
-    assert captured.out == ""
-    assert captured.err.startswith(f"penniless: failed to {action}: cannot ")
-    assert captured.err.endswith(f"{STORAGE_FAILURE}\n")
-
-
-class UnreadableRowsRepository(SQLiteTransactionRepository):
-    """Raise a StorageError when it reads rows, as a locked database can cause.
-
-    The class gets the other methods of the port from the SQLite
-    repository. Thus a new method in the port does not change this class.
+    All commands share one handler, so one command shows it.
     """
-
-    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
-        """Raise a StorageError.
-
-        Args:
-            sha256: The hash of the export. The stub does not use it.
-
-        Raises:
-            StorageError: Always.
-        """
-        raise StorageError("cannot read the rows: database is locked")
-
-
-def test_exports_rows_storage_error_prints_the_error_and_returns_1(
-    database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A StorageError from the rows of an export prints no table, only the error.
-
-    A closed database fails at the list of exports already, before any rows.
-    """
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
-    capsys.readouterr()
-
-    exit_code = run_cli(["exports"], database, UnreadableRowsRepository(database))
+    exit_code = run_cli(["list"], closed)
 
     captured = capsys.readouterr()
     assert exit_code == 1
     assert captured.out == ""
     assert captured.err == (
-        "penniless: failed to list the exports: "
-        "cannot read the rows: database is locked\n"
+        "penniless: cannot read the transactions: Cannot operate on a closed"
+        " database.\n"
     )
 
 

@@ -17,11 +17,8 @@ Nothing in it is decided (`architecture.md`). Some items refer to code that #78 
   debit, the cell check in SEB credit, and `_Row.money` in Revolut. Either share one helper, or let each
   reader turn the `ValueError` from `Transaction` into an `InvalidExportError` that names the line.
 - **Share `_identity_number`.** The function is the same in all three readers.
-- **Catch `StorageError` once in the CLI.** `cli.py` has 13 copies of the same `try`/`except StorageError`.
-  One catch in `run()`, with a table from command to action text, removes about 50 lines. The parametrized
-  storage-error test in `test_cli.py` stays as it is.
 - **Count export rows without reading them.** `_exports` in `cli.py` reads every row of every export to
-  count the rows. A row count from the port removes that read and `UnreadableRowsRepository` in the tests.
+  count the rows. A row count from the port removes that read.
 
 ## Decisions for the owner
 

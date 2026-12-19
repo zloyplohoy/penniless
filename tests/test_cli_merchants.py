@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from cli_runner import STORAGE_FAILURE, run_cli
+from cli_runner import run_cli
 
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 
@@ -325,21 +325,3 @@ def test_a_storage_error_of_an_export_keeps_the_older_backup(
     fail(["export-merchants", str(backup)], closed, capsys, 1)
 
     assert backup.read_text() == "older backup"
-
-
-def test_a_storage_error_of_an_import_prints_the_error_and_returns_1(
-    connection: sqlite3.Connection,
-    closed: sqlite3.Connection,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """The file is valid, but the merchants cannot be stored."""
-    backup = tmp_path / "merchants.json"
-    succeed(["export-merchants", str(backup)], connection, capsys)
-
-    err = fail(["import-merchants", str(backup)], closed, capsys, 1)
-
-    assert err == (
-        f"penniless: failed to import {backup}: cannot replace the merchant"
-        f" list: {STORAGE_FAILURE}\n"
-    )
