@@ -195,6 +195,12 @@ def test_categorize_and_uncategorize_change_the_tables(
         "2026-10  Travel       0.00   -76.00   -76.00\n"
         "2026-10            5000.00  -391.74  4608.26\n"
     )
+    assert succeed(["report", "uncategorized"], connection, capsys) == (
+        "merchant  merchant key  transactions    total\n"
+        "Pizza                              1  -237.00\n"
+        "          software co              1  -154.74\n"
+        "          top up by                1  5000.00\n"
+    )
     assert succeed(["delete-category", "Travel"], connection, capsys) == (
         "deleted the category 'Travel'. Its merchants stay, without a category\n"
     )

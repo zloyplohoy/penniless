@@ -569,6 +569,25 @@ class CategoryTotals:
         return self.income + self.expense
 
 
+@dataclass(frozen=True, slots=True)
+class UncategorizedTotal:
+    """The total of one merchant without a category, or of one unassigned key.
+
+    Attributes:
+        merchant: The name of the merchant, or None for a merchant key that no
+            merchant has.
+        merchant_key: The merchant key that no merchant has, or None for a
+            merchant.
+        transactions: The number of transactions, without transfers.
+        total: The sum of their amounts. A refund offsets an expense.
+    """
+
+    merchant: str | None
+    merchant_key: str | None
+    transactions: int
+    total: Decimal
+
+
 class ReportQueries(Protocol):
     """Give reports that the storage calculates from the stored transactions.
 
@@ -597,6 +616,21 @@ class ReportQueries(Protocol):
             not a transfer, ordered by month, then by the total from the
             largest expense up, then by the category. The item without a
             category is the last one of its month.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def uncategorized_totals(self) -> tuple[UncategorizedTotal, ...]:
+        """Return the totals of what the owner can still give a category.
+
+        Returns:
+            One item for each merchant without a category, and one for each
+            merchant key without a merchant, that has a transaction that is not
+            a transfer. They are ordered by the total from the largest spend
+            up, then by the merchant or the merchant key.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,

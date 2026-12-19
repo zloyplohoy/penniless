@@ -125,10 +125,12 @@ def _build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
         "report",
-        choices=["monthly", "categories"],
+        choices=["monthly", "categories", "uncategorized"],
         help="monthly: the income, the expense and the transfers of each account"
         " in each month. categories: the income, the expense and their total for"
-        " each category in each month, without transfers.",
+        " each category in each month, without transfers. uncategorized: the"
+        " merchants without a category and the merchant keys without a merchant,"
+        " the largest spend first, without transfers.",
     )
     return parser
 
@@ -208,6 +210,8 @@ def run(
             return _import_merchants(args.file, merchant_service)
         if args.command == "report" and args.report == "categories":
             return _report_categories(report_service)
+        if args.command == "report" and args.report == "uncategorized":
+            return _report_uncategorized(report_service)
         if args.command == "report":
             return _report_monthly(report_service)
         return _ingest(args.export, args.account, ingest_service)
@@ -524,6 +528,24 @@ def _report_categories(report_service: ReportService) -> int:
     print(
         _table(
             ("month", "category", "income", "expense", "total"), rows, left_columns=2
+        )
+    )
+    return 0
+
+
+def _report_uncategorized(report_service: ReportService) -> int:
+    rows = [
+        (
+            item.merchant or "",
+            item.merchant_key or "",
+            str(item.transactions),
+            str(item.total),
+        )
+        for item in report_service.uncategorized_totals()
+    ]
+    print(
+        _table(
+            ("merchant", "merchant key", "transactions", "total"), rows, left_columns=2
         )
     )
     return 0

@@ -176,6 +176,21 @@ MIGRATIONS: tuple[str, ...] = (
     WHERE k.kind <> 'transfer'
     GROUP BY month, c.id;
     """,
+    """
+    CREATE VIEW uncategorized_totals AS
+    SELECT
+        m.name                                         AS merchant,
+        CASE WHEN m.id IS NULL THEN t.merchant_key END AS unassigned_key,
+        count(*)                                       AS transactions,
+        sum(t.amount)                                  AS total
+    FROM transactions AS t
+    JOIN transaction_kinds AS k ON k.transaction_id = t.id
+    JOIN transaction_categories AS tc ON tc.transaction_id = t.id
+    JOIN transaction_merchants AS tm ON tm.transaction_id = t.id
+    LEFT JOIN merchants AS m ON m.id = tm.merchant_id
+    WHERE k.kind <> 'transfer' AND tc.category_id IS NULL
+    GROUP BY m.id, unassigned_key;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
