@@ -25,6 +25,7 @@ depends on something still Open, it is marked **(provisional)**.
 | **merchant** | A shop or a counterparty that the owner adds by name. Its aliases tell which transactions are its transactions. It is not stored on a transaction. | payee, vendor, store, description (the text the source gives) |
 | **alias** | A merchant key that the owner gives to one merchant. Each transaction with that merchant key is a transaction of that merchant. | mapping, rename rule, pattern |
 | **category** | A label that the owner keeps in a list and gives to merchants, such as groceries or rent. A merchant has at most one category, and it is the category of each transaction of that merchant. It is not stored on a transaction. | tag, group, kind (income, expense or transfer), budget |
+| **ledger** | All transactions, each with its kind, its merchant and its category. The core makes it from the stored transactions, the transfer links and the merchant list each time, and makes every report from it. It is not stored. | journal, gold (in code), view |
 | **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. Its backup file holds all of it, and an import replaces all of it. | rules, mapping |
 | **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
 

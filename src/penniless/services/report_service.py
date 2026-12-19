@@ -1,67 +1,56 @@
 """The service that gives reports about the stored transactions."""
 
-from penniless.ports import (
-    CategoryTotals,
-    MonthlyTotals,
-    ReportQueries,
-    UncategorizedTotal,
-)
+from penniless import ledger
+from penniless.ports import MerchantRepository, TransactionRepository
 
 
 class ReportService:
-    """Give reports about the stored transactions.
+    """Load the ledger from the storage, and give reports of it.
 
-    The service uses only the report port. The composition root gives it the
-    adapter, so the service does not know the type of storage.
+    The core makes the reports, in ``penniless.ledger``. Each function there
+    tells what its report has, and in which order. Each method raises the
+    ``StorageError`` of a repository that cannot read its data.
     """
 
-    def __init__(self, queries: ReportQueries) -> None:
-        """Make the service with its dependency.
+    def __init__(
+        self, transactions: TransactionRepository, merchants: MerchantRepository
+    ) -> None:
+        """Make the service with its dependencies.
 
         Args:
-            queries: Gives the reports.
+            transactions: Gives the transactions and the transfer pairs.
+            merchants: Gives the categories and the merchants.
         """
-        self._queries = queries
+        self._transactions = transactions
+        self._merchants = merchants
 
-    def monthly_totals(self) -> tuple[MonthlyTotals, ...]:
-        """Return the income, the expense and the transfers of each account and month.
+    def monthly_totals(self) -> tuple[ledger.MonthlyTotals, ...]:
+        """Return the income, expense and transfers of each account and month."""
+        return ledger.monthly_totals(self._ledger())
 
-        Returns:
-            One item for each account and month that has a transaction,
-            ordered by month, then by account.
+    def category_totals(self) -> tuple[ledger.CategoryTotals, ...]:
+        """Return the income and the expense of each category and month."""
+        return ledger.category_totals(self._ledger())
 
-        Raises:
-            StorageError: If the storage cannot read the report. The service
-                does not change the error of the port.
-        """
-        return self._queries.monthly_totals()
+    def uncategorized_totals(self) -> tuple[ledger.UncategorizedTotal, ...]:
+        """Return the totals of what the owner can still give a category."""
+        return ledger.uncategorized_totals(self._ledger())
 
-    def category_totals(self) -> tuple[CategoryTotals, ...]:
-        """Return the income and the expense of each category and month.
+    def merchant_key_counts(self) -> tuple[ledger.MerchantKeyCount, ...]:
+        """Return each merchant key with its merchant and its count."""
+        return ledger.merchant_key_counts(self._ledger())
 
-        Returns:
-            One item for each category and month that has a transaction that is
-            not a transfer, ordered by month, then by the total from the
-            largest expense up, then by the category. The item without a
-            category is the last one of its month.
+    def merchant_counts(self) -> tuple[ledger.MerchantCount, ...]:
+        """Return each merchant with its category and its counts."""
+        return ledger.merchant_counts(self._ledger())
 
-        Raises:
-            StorageError: If the storage cannot read the report. The service
-                does not change the error of the port.
-        """
-        return self._queries.category_totals()
+    def category_counts(self) -> tuple[ledger.CategoryCount, ...]:
+        """Return each category with its number of merchants and transactions."""
+        return ledger.category_counts(self._ledger())
 
-    def uncategorized_totals(self) -> tuple[UncategorizedTotal, ...]:
-        """Return the totals of what the owner can still give a category.
-
-        Returns:
-            One item for each merchant without a category, and one for each
-            merchant key without a merchant, that has a transaction that is not
-            a transfer. They are ordered by the total from the largest spend
-            up, then by the merchant or the merchant key.
-
-        Raises:
-            StorageError: If the storage cannot read the report. The service
-                does not change the error of the port.
-        """
-        return self._queries.uncategorized_totals()
+    def _ledger(self) -> ledger.Ledger:
+        return ledger.Ledger(
+            self._transactions.list_all(),
+            self._transactions.list_transfers(),
+            self._merchants.merchant_list(),
+        )

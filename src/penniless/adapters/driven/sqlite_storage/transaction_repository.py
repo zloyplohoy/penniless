@@ -16,7 +16,6 @@ from penniless.domain import (
     SourceRow,
     Transaction,
     TransferPair,
-    merchant_key,
 )
 
 _STORED_TRANSACTIONS = """
@@ -42,12 +41,9 @@ class SQLiteTransactionRepository:
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
     transaction amount. export_id and line hold the source row of the
-    transaction. merchant_key holds the merchant
-    key of the description, written with each insert, so the
-    merchant views can join the aliases on it. ingested_at holds ISO 8601 text in
-    UTC. content holds the bytes of the export file.
-    transfers holds the ids of the outgoing and the incoming transaction of
-    each transfer link.
+    transaction. ingested_at holds ISO 8601 text in UTC. content holds the
+    bytes of the export file. transfers holds the ids of the outgoing and the
+    incoming transaction of each transfer link.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -194,9 +190,9 @@ class SQLiteTransactionRepository:
         self._connection.executemany(
             """
             INSERT INTO transactions
-                (account, identity_key, started_on, description, merchant_key,
-                 amount, export_id, line)
-            VALUES (?, ?, ?, ?, ?, ?, (
+                (account, identity_key, started_on, description, amount,
+                 export_id, line)
+            VALUES (?, ?, ?, ?, ?, (
                 SELECT id FROM exports WHERE sha256 = ?
             ), ?)
             """,
@@ -206,7 +202,6 @@ class SQLiteTransactionRepository:
                     transaction.identity_key,
                     transaction.started_on.isoformat(),
                     transaction.description,
-                    merchant_key(transaction.description),
                     int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
                     transaction.source_row.sha256,
                     transaction.source_row.line,

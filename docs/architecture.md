@@ -93,8 +93,8 @@ Open item is decided, remove it from Open.
   change with each link, and a kind from an export reader would put transfer rules in every reader.
 - **Means:** no table stores a kind, and no export reader sets one. A transaction that a transfer link names
   is a transfer. Each other transaction is income if its amount is zero or more, and expense if its amount is
-  less than zero. Thus a refund is income until categories net it against the purchase. One SQL view gives the
-  kind of each transaction, and the gold views read the kind from that view.
+  less than zero. Thus a refund is income until categories net it against the purchase. The ledger in
+  the core gives the kind of each transaction, and every report reads the kind from it.
 
 ### D16 — A transfer pairs exactly opposite amounts on the same day  (2026-12-18)
 - **Why:** in the owner's exports, both sides of each transfer between own accounts (card bills and Revolut
@@ -118,27 +118,18 @@ Open item is decided, remove it from Open.
 - **Means:** the core makes a merchant key from each description with one rule for all sources. Export readers
   do not clean descriptions. The owner keeps merchants and their aliases, each alias a merchant key, as owner
   data that a rebuild does not touch. A merchant key has at most one merchant, and an alias matches the whole
-  key only. No transaction stores its merchant: one SQL view gives the merchant of each transaction from its
-  merchant key and the aliases, so a change to the aliases applies to old and new transactions alike. A key
-  without an alias has no merchant.
+  key only. No transaction stores its merchant: the ledger in the core gives the merchant of each transaction
+  from its merchant key and the aliases, so a change to the aliases applies to old and new transactions alike.
+  A key without an alias has no merchant.
 
 ### D18 — The category of a transaction is the category of its merchant  (2026-12-19)
 - **Why:** the owner decides what a merchant is, so one decision for each merchant covers all its
   transactions. A category stored on a transaction would go stale each time the owner changed the category of
   a merchant or an alias. It would then need a command to categorize again, after each ingest and rebuild too.
 - **Means:** the owner keeps a list of categories, as owner data that a rebuild does not touch, and gives each
-  merchant at most one of them. No transaction stores its category: one SQL view gives the category of each
-  transaction from its merchant, and the gold views read it from that view. A transaction without a merchant,
-  or whose merchant has no category, has no category. The core has no categorizer port.
-
-### D19 — Medallion data layout, bronze as the export file  (2026-12-19)
-- **Why:** a fix in any part of an export reader, including decoding and splitting into rows, must reach
-  exports that are already ingested, without uploading them again; trace every transaction to its source file;
-  a clear step where deduplication happens.
-- **Means:** **bronze** = the bytes of each export exactly as received, plus source-file tracking. Parsed rows
-  are not stored: an export reader makes transactions from the bytes each time. **silver** = typed, deduplicated
-  transactions that services work with. **gold** = plain SQL views over silver, added when a screen needs one; no
-  materialized gold tables unless a view gets slow or a frozen snapshot is needed.
+  merchant at most one of them. No transaction stores its category: the ledger in the core gives the category
+  of each transaction from its merchant, and every report reads it from there. A transaction without a
+  merchant, or whose merchant has no category, has no category. The core has no categorizer port.
 
 ### D20 — An account has one type, and the type decides its export reader  (2026-12-19)
 - **Why:** an export stored under the wrong kind of account gives wrong transactions, and a source stored on
@@ -146,6 +137,14 @@ Open item is decided, remove it from Open.
 - **Means:** the core lists the account types. An account gets its type when it is registered and keeps it. Each
   type has one export reader, which reads every format that its bank has used, because a rebuild reads old
   exports again. An export belongs to one account and stores no type of its own.
+
+### D21 — Medallion data layout, gold made by the core  (2026-12-19)
+- **Why:** a fix in any part of an export reader must reach exports that are already ingested. Report rules in
+  SQL would have to be repeated for each type of storage, and changing one means a migration.
+- **Means:** **bronze** = the bytes of each export exactly as received, plus source-file tracking. Parsed rows
+  are not stored. **silver** = typed, deduplicated transactions and transfer links, which a rebuild makes
+  again. **gold** = reports that pure functions in the core make from the ledger. No report is stored, and no
+  SQL calculates one.
 
 ## Leaning
 

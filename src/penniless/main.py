@@ -16,9 +16,6 @@ from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
-from penniless.adapters.driven.sqlite_storage.report_queries import (
-    SQLiteReportQueries,
-)
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -65,11 +62,9 @@ def main(
         )
         ingest_service = IngestService(export_readers, transaction_repository, _now)
         list_service = ListService(transaction_repository)
-        report_queries = SQLiteReportQueries(connection)
-        report_service = ReportService(report_queries)
-        merchant_service = MerchantService(
-            SQLiteMerchantRepository(connection), report_queries, JsonMerchantList()
-        )
+        merchant_repository = SQLiteMerchantRepository(connection)
+        report_service = ReportService(transaction_repository, merchant_repository)
+        merchant_service = MerchantService(merchant_repository, JsonMerchantList())
 
         return cli.run(
             argv,

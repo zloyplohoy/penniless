@@ -173,7 +173,7 @@ same result as ingesting it under the right account from the start.
 
 **Architecture.** D20.
 
-### 4. Move the rules from SQL views into the core
+### 4. Move the rules from SQL views into the core (done)
 
 **Problem.** The rules for kind, merchant, category and totals live in views inside migrations. Another storage
 adapter would have to repeat them, and changing one means writing the whole view again. `monthly_totals` exists
@@ -200,7 +200,7 @@ delete it. `ReportService` loads the ledger and calls these functions.
 
 **Done when.** No view is left in the schema, and every report prints the same text as before for the same data.
 
-**Architecture.** Replaces the gold part of D19, and "one SQL view" in D15, D17 and D18. The rest of D17 and D18 stays.
+**Architecture.** D21 replaced D19. D15, D17 and D18 name the ledger in place of the SQL views.
 
 ### 5. Give each category a kind
 
