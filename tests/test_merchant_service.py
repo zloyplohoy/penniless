@@ -216,13 +216,14 @@ def test_add_alias_to_an_unknown_merchant_raises(service: MerchantService) -> No
 
 
 def test_remove_alias_makes_the_key_from_the_text(service: MerchantService) -> None:
-    """The removed key is the merchant key of the text."""
+    """Only the merchant key of the text is removed. The other alias stays."""
     service.add_merchant("Grocer")
     service.add_alias("Grocer", "grocer")
+    service.add_alias("Grocer", "grocer northside")
 
     assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", True)
     assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", False)
-    assert service.list_merchants() == (MerchantCount("Grocer", None, 0, 0),)
+    assert service.list_merchants() == (MerchantCount("Grocer", None, 1, 0),)
 
 
 MERCHANT_LIST = MerchantList(

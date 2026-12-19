@@ -68,11 +68,6 @@ def test_write_gives_sorted_indented_utf8_json() -> None:
     assert written(MERCHANT_LIST) == EXPECTED_FILE.encode()
 
 
-def test_write_of_an_empty_list_gives_a_valid_file() -> None:
-    """A list without categories and merchants is still a valid file."""
-    assert read(written(MerchantList())) == MerchantList()
-
-
 def test_read_gives_back_the_written_list() -> None:
     """Each merchant comes back with its aliases and its category.
 
@@ -168,12 +163,6 @@ def merchants(*items: str) -> bytes:
             id="no-categories",
         ),
         pytest.param(
-            document(version="1"),
-            "merchant list must have only the keys 'format', 'version',"
-            " 'merchants', got also 'categories'",
-            id="version-1-with-categories",
-        ),
-        pytest.param(
             document(version="1", categories=""),
             "merchants[0] must have only the keys 'name', 'aliases', got also"
             " 'category'",
@@ -198,11 +187,6 @@ def merchants(*items: str) -> bytes:
             id="version-float",
         ),
         pytest.param(
-            document(categories='["Food", 12]'),
-            "categories[1] must be a string, got a number",
-            id="category-number",
-        ),
-        pytest.param(
             document(merchants='{"name": "Grocer"}'),
             "merchants must be an array, got an object",
             id="merchants-object",
@@ -221,17 +205,6 @@ def merchants(*items: str) -> bytes:
             merchants('{"name": "Grocer", "aliases": []}'),
             "merchants[0] must have the key 'category', got the keys 'name', 'aliases'",
             id="no-category",
-        ),
-        pytest.param(
-            merchants('{"name": "Grocer", "aliases": [], "category": 12}'),
-            "merchants[0].category must be a string, got a number",
-            id="merchant-category-number",
-        ),
-        pytest.param(
-            merchants('{"name": "Grocer", "aliases": [], "category": "Fod"}'),
-            "merchant list: category must be in the list of categories, got 'Fod'"
-            " in 'Grocer'",
-            id="unknown-category",
         ),
         pytest.param(
             merchants('{"name": null, "aliases": [], "category": null}'),

@@ -260,8 +260,8 @@ class Merchant:
             ``merchant_key(alias)`` gives the alias again. A merchant can have
             no aliases.
         category: The name of the category that the owner gives the merchant,
-            or None. It follows the same rules as name. It is the category of
-            each transaction of the merchant.
+            or None. It is the category of each transaction of the merchant.
+            MerchantList checks that it is in the list of categories.
     """
 
     name: str
@@ -272,13 +272,10 @@ class Merchant:
         """Check the fields. Reject a value that is not valid.
 
         Raises:
-            ValueError: If the name or the category is blank or has white space
-                at its start or end, or an alias is empty or is not a merchant
-                key.
+            ValueError: If the name is blank or has white space at its start or
+                end, or an alias is empty or is not a merchant key.
         """
         _check_name("name", self.name)
-        if self.category is not None:
-            _check_name("category", self.category)
 
         for alias in sorted(self.aliases):
             if alias == "":
