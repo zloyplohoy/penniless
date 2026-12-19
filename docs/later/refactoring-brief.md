@@ -86,7 +86,7 @@ The kind of a transaction, first match wins:
 
 ## Steps
 
-### 1. Build transactions in one way
+### 1. Build transactions in one way (done)
 
 **Problem.** `ingest` updates stored transactions one by one, so the export loaded last wins. `rebuild` replaces
 all of them in the order of first ingestion. The two disagree, which breaks D7:

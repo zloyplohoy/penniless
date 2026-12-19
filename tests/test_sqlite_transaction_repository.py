@@ -72,7 +72,7 @@ def test_the_stored_values_survive_reopening_the_database(tmp_path: Path) -> Non
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
         repository.add_account(ACCOUNT)
-        repository.add_export(export, CONTENT, stored)
+        repository.add_export(export, CONTENT, stored, ())
 
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
@@ -137,10 +137,11 @@ def test_a_database_with_accounts_from_before_the_types_is_rejected(
 
 
 CALLS: dict[str, Callable[[SQLiteTransactionRepository], object]] = {
-    "store the export and its transactions": lambda r: r.add_export(EXPORT, b"", ()),
-    "replace the transactions": lambda r: r.replace_transactions(()),
+    "store the export and its transactions": lambda r: r.add_export(
+        EXPORT, b"", (), ()
+    ),
+    "replace the transactions": lambda r: r.replace_transactions((), ()),
     "read the transactions": lambda r: r.list_all(),
-    "replace the transfers": lambda r: r.replace_transfers(()),
     "read the transfers": lambda r: r.list_transfers(),
     "register the account": lambda r: r.add_account(ACCOUNT),
     "read the accounts": lambda r: r.list_accounts(),
@@ -183,13 +184,13 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
             with pytest.raises(
                 StorageError, match="cannot store the export"
             ) as excinfo:
-                repository.add_export(EXPORT, CONTENT, (transit,))
+                repository.add_export(EXPORT, CONTENT, (transit,), ())
             cause = excinfo.value.__cause__
         finally:
             other.close()
 
         assert isinstance(cause, sqlite3.OperationalError)
-        repository.add_export(EXPORT, CONTENT, (transit,))
+        repository.add_export(EXPORT, CONTENT, (transit,), ())
         assert repository.list_all() == (transit,)
         assert repository.list_exports() == (EXPORT,)
 

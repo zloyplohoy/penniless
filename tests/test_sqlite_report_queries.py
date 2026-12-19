@@ -75,7 +75,7 @@ def store(
     )
     repository = SQLiteTransactionRepository(connection)
     repository.add_account(Account(EXPORT.account, AccountType.REVOLUT))
-    repository.add_export(EXPORT, b"export", transactions)
+    repository.add_export(EXPORT, b"export", transactions, ())
     return transactions
 
 
@@ -83,8 +83,9 @@ def link(
     connection: sqlite3.Connection, outgoing: Transaction, incoming: Transaction
 ) -> None:
     """Store a transfer link from the outgoing to the incoming transaction."""
-    SQLiteTransactionRepository(connection).replace_transfers(
-        (TransferPair(outgoing=outgoing, incoming=incoming),)
+    repository = SQLiteTransactionRepository(connection)
+    repository.replace_transactions(
+        repository.list_all(), (TransferPair(outgoing=outgoing, incoming=incoming),)
     )
 
 
@@ -443,7 +444,7 @@ def test_a_category_applies_to_the_transactions_stored_before_it(
     )
     assert queries.category_counts() == after_the_alias
 
-    SQLiteTransactionRepository(connection).replace_transactions(transactions)
+    SQLiteTransactionRepository(connection).replace_transactions(transactions, ())
     assert queries.category_counts() == after_the_alias
 
 
@@ -472,11 +473,11 @@ def test_merchant_and_category_counts_include_transfers(
 def test_a_new_description_gives_the_transaction_a_new_merchant_key(
     connection: sqlite3.Connection,
 ) -> None:
-    """A reload that changes a description changes the merchant key too."""
+    """A rebuild that changes a description changes the merchant key too."""
     (transaction,) = store(connection, on_one_day("Grocer"))
 
-    SQLiteTransactionRepository(connection).add_export(
-        EXPORT, b"export", (replace(transaction, description="Bakery 4"),)
+    SQLiteTransactionRepository(connection).replace_transactions(
+        (replace(transaction, description="Bakery 4"),), ()
     )
 
     assert SQLiteReportQueries(connection).merchant_key_counts() == (

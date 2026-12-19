@@ -25,8 +25,8 @@ from penniless.domain import (
     IngestedExport,
     SourceRow,
     Transaction,
+    TransferPair,
 )
-from penniless.ports import StoredCounts
 
 ACCOUNT = "revolut-main"
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
@@ -142,13 +142,15 @@ class FailingRepository(SQLiteTransactionRepository):
         export: IngestedExport,
         content: bytes,
         transactions: tuple[Transaction, ...],
-    ) -> StoredCounts:
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
         """Raise an OSError.
 
         Args:
             export: The export. The stub does not store it.
             content: The bytes. The stub does not store them.
             transactions: The transactions. The stub does not store them.
+            pairs: The pairs. The stub does not store them.
 
         Raises:
             OSError: Always.
@@ -216,6 +218,7 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
         ),
         FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
         (),
+        (),
     )
 
     exit_code = run_cli(["rebuild"], database)
@@ -225,7 +228,8 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
     assert captured.out == ""
     assert captured.err == (
         "penniless: failed to rebuild the transactions:"
-        " revolut, line 2: Amount must be a number, got 'abc'\n"
+        " cannot read the stored export 'export.csv': revolut,"
+        " line 2: Amount must be a number, got 'abc'\n"
     )
 
 
@@ -259,6 +263,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 source_row=SourceRow(sha256="a" * 64, line=3),
             ),
         ),
+        (),
     )
 
     exit_code = run_cli(["list"], database)

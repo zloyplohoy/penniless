@@ -1,14 +1,25 @@
 """The service that ingests exports and reads the stored exports again."""
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import BinaryIO
 
-from penniless.domain import Account, AccountType, IngestedExport, match_transfers
-from penniless.ports import ExportReader, TransactionRepository
+from penniless.domain import (
+    Account,
+    AccountType,
+    IngestedExport,
+    Transaction,
+    deduplicate,
+    match_transfers,
+)
+from penniless.ports import (
+    ExportReader,
+    InvalidExportError,
+    TransactionRepository,
+)
 
 
 class UnknownAccountError(Exception):
@@ -63,6 +74,19 @@ class ExportAccountError(Exception):
         )
 
 
+class StoredExportError(Exception):
+    """Tell that an export reader cannot read a stored export."""
+
+    def __init__(self, export: IngestedExport, error: InvalidExportError) -> None:
+        """Make the error for one export.
+
+        Args:
+            export: The stored export.
+            error: The error of the export reader.
+        """
+        super().__init__(f"cannot read the stored export {export.name!r}: {error}")
+
+
 @dataclass(frozen=True, slots=True)
 class IngestReport:
     """Tell what one ingest did.
@@ -70,7 +94,8 @@ class IngestReport:
     Attributes:
         inserted: The number of new transactions that the ingest stored.
         updated: The number of stored transactions that got new values from
-            the export.
+            the export. If a fix in an export reader also changes transactions
+            of other exports, the report does not count them.
         skipped: The number of transactions of the export that were stored
             already, with the same values.
         total: The sum of the amounts of all transactions in the export. It
@@ -106,17 +131,12 @@ class RebuildReport:
 class IngestService:
     """Read an export, and store its bytes, its transactions and a register entry.
 
-    The service can also make all stored transactions again from the stored
-    exports. Thus a fix in an export reader applies to exports that are already
-    ingested.
-
-    After each ingest and rebuild, the service finds the transfer pairs in
-    all stored transactions, and replaces the stored transfer links with
-    them. A new export can give the other side of a transfer whose first side
-    is already stored, so the service examines all transactions, not only
-    the new ones. Each step gives the same result when it runs again. Thus if
-    the process stops after the transactions are stored and before the links
-    are stored, the next ingest or rebuild stores the correct links.
+    The transactions and the transfer pairs are derived data. An ingest and a
+    rebuild make all of them again from all exports, in the same way, and
+    store them in one step. Thus the stored transactions always agree with the
+    stored exports. A fix in an export reader applies to the exports that are
+    already ingested at the next rebuild or at the next ingest of a new
+    export.
 
     The service uses only the ports. The composition root gives it the
     adapters, so the service does not know the format of a source or the
@@ -184,10 +204,13 @@ class IngestService:
         The type of the account tells which export reader reads the export.
         An export belongs to one account.
 
-        The service reads the whole export before it stores anything. Thus a
-        bad export stores no transactions, and does not go in the register of
-        ingested exports. The register identifies the export by the SHA-256
-        hash of its bytes.
+        The service reads all exports before it stores anything. Thus a bad
+        export changes nothing. The register identifies the export by the
+        SHA-256 hash of its bytes. An ingest of a stored export changes
+        nothing.
+
+        If two exports give the same transaction with different values, the
+        export that is later in the register gives the stored values.
 
         Args:
             export: The export as a binary stream. The caller owns the stream:
@@ -199,9 +222,7 @@ class IngestService:
 
         Returns:
             The report of this ingest. It counts only the transactions of this
-            export. A transaction that is stored already is updated or
-            skipped, not stored a second time. Thus an ingest of the same
-            export again inserts nothing.
+            export. If the export is stored already, all of them are skipped.
 
         Raises:
             UnknownAccountError: If the account is not registered. Then the
@@ -211,33 +232,41 @@ class IngestService:
             InvalidExportError: If the export is bad, or is not an export of
                 the type of the account. The service does not change the
                 error of the export reader.
-            StorageError: If the repository cannot store the export and its
-                transactions. Then it stores none of them. Also if the
-                repository cannot read the transactions or store the transfer
-                links. Then the export and its transactions stay stored, and
-                the stored links do not change. The service does not change
-                the error of the repository.
+            StoredExportError: If an export reader cannot read an export that
+                is stored already. Then the service changes nothing.
+            StorageError: If the repository cannot read or store the data.
+                Then nothing changes. The service does not change the error
+                of the repository.
         """
         reader = self._readers[self._registered_account(account).type]
         content = export.read()
+        sha256 = hashlib.sha256(content).hexdigest()
+        stored_exports = self._repository.list_exports()
+        for stored in stored_exports:
+            if stored.sha256 == sha256:
+                if stored.account != account:
+                    raise ExportAccountError(stored, account)
+                return self._report_stored(reader.read(content, stored))
+
         ingested_export = IngestedExport(
-            sha256=hashlib.sha256(content).hexdigest(),
-            name=name,
-            ingested_at=self._clock(),
-            account=account,
+            sha256=sha256, name=name, ingested_at=self._clock(), account=account
         )
-        for stored in self._repository.list_exports():
-            if stored.sha256 == ingested_export.sha256 and stored.account != account:
-                raise ExportAccountError(stored, account)
-        transactions = reader.read(content, ingested_export)
-        total = sum((t.amount for t in transactions), start=Decimal(0))
-        counts = self._repository.add_export(ingested_export, content, transactions)
+        from_export = reader.read(content, ingested_export)
+        transactions = deduplicate((*self._read_stored(stored_exports), *from_export))
+        pairs = match_transfers(transactions)
+        before = {t.identity: t for t in self._repository.list_all()}
+        self._repository.add_export(ingested_export, content, transactions, pairs)
+
+        # The new export is the last one, so it gives the stored values.
+        after = {t.identity: t for t in from_export}
+        inserted = len(after.keys() - before.keys())
+        updated = sum(before[key] != after[key] for key in after.keys() & before.keys())
         return IngestReport(
-            inserted=counts.inserted,
-            updated=counts.updated,
-            skipped=counts.skipped,
-            total=total,
-            transfers=self._store_transfers(),
+            inserted=inserted,
+            updated=updated,
+            skipped=len(from_export) - inserted - updated,
+            total=_total(from_export),
+            transfers=len(pairs),
         )
 
     def rebuild(self) -> RebuildReport:
@@ -252,33 +281,41 @@ class IngestService:
             The report of this rebuild.
 
         Raises:
-            InvalidExportError: If an export reader cannot read a stored
-                export. The service does not change the error of the export
-                reader.
-            StorageError: If the repository cannot read the exports, replace
-                the transactions, or store the transfer links. The service
-                does not change the error of the repository.
+            StoredExportError: If an export reader cannot read a stored
+                export.
+            StorageError: If the repository cannot read the exports, or
+                replace the transactions. The service does not change the
+                error of the repository.
         """
-        types = {a.name: a.type for a in self._repository.list_accounts()}
         exports = self._repository.list_exports()
-        transactions = tuple(
-            transaction
-            for export in exports
-            for transaction in self._readers[types[export.account]].read(
-                self._repository.export_content(export.sha256), export
-            )
-        )
-        counts = self._repository.replace_transactions(transactions)
+        transactions = deduplicate(self._read_stored(exports))
+        pairs = match_transfers(transactions)
+        self._repository.replace_transactions(transactions, pairs)
         return RebuildReport(
             exports=len(exports),
-            transactions=counts.inserted,
-            transfers=self._store_transfers(),
+            transactions=len(transactions),
+            transfers=len(pairs),
         )
 
-    def _store_transfers(self) -> int:
-        pairs = match_transfers(self._repository.list_all())
-        self._repository.replace_transfers(pairs)
-        return len(pairs)
+    def _read_stored(
+        self, exports: tuple[IngestedExport, ...]
+    ) -> Iterator[Transaction]:
+        types = {a.name: a.type for a in self._repository.list_accounts()}
+        for export in exports:
+            content = self._repository.export_content(export.sha256)
+            try:
+                yield from self._readers[types[export.account]].read(content, export)
+            except InvalidExportError as err:
+                raise StoredExportError(export, err) from err
+
+    def _report_stored(self, transactions: tuple[Transaction, ...]) -> IngestReport:
+        return IngestReport(
+            inserted=0,
+            updated=0,
+            skipped=len(transactions),
+            total=_total(transactions),
+            transfers=len(self._repository.list_transfers()),
+        )
 
     def _registered_account(self, name: str) -> Account:
         accounts = {
@@ -287,3 +324,7 @@ class IngestService:
         if name not in accounts:
             raise UnknownAccountError(name, tuple(accounts))
         return accounts[name]
+
+
+def _total(transactions: tuple[Transaction, ...]) -> Decimal:
+    return sum((t.amount for t in transactions), start=Decimal(0))

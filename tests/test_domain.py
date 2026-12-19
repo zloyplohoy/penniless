@@ -16,6 +16,7 @@ from penniless.domain import (
     SourceRow,
     Transaction,
     TransferPair,
+    deduplicate,
     match_transfers,
     merchant_key,
 )
@@ -134,6 +135,41 @@ def make_export() -> IngestedExport:
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="revolut-a",
     )
+
+
+def test_deduplicate_keeps_the_last_values_in_the_first_place() -> None:
+    """Two transactions are the same if the account and the identity key are.
+
+    Equal values keep the first source row. New values bring their own.
+    """
+
+    def transaction(
+        line: int, key: str, description: str, account: str = "a"
+    ) -> Transaction:
+        return Transaction(
+            account=account,
+            started_on=date(2026, 10, 1),
+            description=description,
+            amount=Decimal("-38.00"),
+            identity_key=key,
+            source_row=SourceRow(sha256="a" * 64, line=line),
+        )
+
+    result = deduplicate(
+        (
+            transaction(1, "key-1", "Transit"),
+            transaction(2, "key-2", "Coffee"),
+            transaction(3, "key-1", "SL Transit"),
+            transaction(4, "key-2", "Coffee"),
+            transaction(5, "key-1", "Rent", account="b"),
+        )
+    )
+
+    assert [(t.description, t.source_row.line) for t in result] == [
+        ("SL Transit", 3),
+        ("Coffee", 2),
+        ("Rent", 5),
+    ]
 
 
 @pytest.mark.parametrize(

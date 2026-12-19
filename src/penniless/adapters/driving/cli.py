@@ -18,6 +18,7 @@ from penniless.services.ingest_service import (
     AccountTypeError,
     ExportAccountError,
     IngestService,
+    StoredExportError,
     UnknownAccountError,
 )
 from penniless.services.list_service import ListService
@@ -262,7 +263,7 @@ def _accounts(list_service: ListService) -> int:
 def _rebuild(ingest_service: IngestService) -> int:
     try:
         report = ingest_service.rebuild()
-    except InvalidExportError as err:
+    except StoredExportError as err:
         _print_error(f"failed to rebuild the transactions: {err}")
         return 1
 
@@ -592,7 +593,7 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
             f" {registered}. To add one, use: penniless add-account NAME --type TYPE"
         )
         return 1
-    except ExportAccountError as err:
+    except (ExportAccountError, StoredExportError) as err:
         _print_error(f"failed to ingest {export_path}: {err}")
         return 1
     except InvalidExportError as err:

@@ -18,7 +18,6 @@ from penniless.domain import (
     TransferPair,
     merchant_key,
 )
-from penniless.ports import StoredCounts
 
 _STORED_TRANSACTIONS = """
     stored_transactions AS (
@@ -44,7 +43,7 @@ class SQLiteTransactionRepository:
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
     transaction amount. export_id and line hold the source row of the
     transaction. merchant_key holds the merchant
-    key of the description, written with each insert and update, so the
+    key of the description, written with each insert, so the
     merchant views can join the aliases on it. ingested_at holds ISO 8601 text in
     UTC. content holds the bytes of the export file.
     transfers holds the ids of the outgoing and the incoming transaction of
@@ -64,35 +63,24 @@ class SQLiteTransactionRepository:
         export: IngestedExport,
         content: bytes,
         transactions: tuple[Transaction, ...],
-    ) -> StoredCounts:
-        """Store the export and its transactions in one database transaction.
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Insert the export and replace the rest, in one database transaction.
 
-        If the exports table has a row with the same sha256, keep that row.
-        Store the transactions by their account and identity key: insert a new
-        one, update a stored one that has a different value, and skip a stored
-        one that has the same values. An insert and an update store the source
-        row, and a skip keeps the stored one. An update keeps the id, so
-        list_all keeps the order.
-        started_on is stored as ISO text. amount is stored as an integer step
-        count. Call add_export only when the connection has no open database
+        Call add_export only when the connection has no open database
         transaction.
 
         Args:
-            export: The export that the transactions came from.
+            export: The new export.
             content: The bytes of the export file.
-            transactions: Transactions in the order to store them. The tuple
-                can be empty.
-
-        Returns:
-            The number of transactions that were inserted, updated and skipped.
+            transactions: All transactions, in the order to store them.
+            pairs: All transfer pairs in these transactions.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
-                Nothing is stored.
-            sqlite3.IntegrityError: A constraint rejects the export, because
-                its account is not registered, or one transaction, for example
-                because its source row is not in a stored export. Nothing is
-                stored.
+                Nothing changes.
+            sqlite3.IntegrityError: A constraint rejects the export, a
+                transaction or a pair. Nothing changes.
         """
         with (
             storage_failures("store the export and its transactions"),
@@ -103,7 +91,6 @@ class SQLiteTransactionRepository:
                 INSERT INTO exports
                     (sha256, name, ingested_at, account, content)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (sha256) DO NOTHING
                 """,
                 (
                     export.sha256,
@@ -113,45 +100,37 @@ class SQLiteTransactionRepository:
                     content,
                 ),
             )
-            return self._store_transactions(transactions)
+            self._replace_transactions(transactions, pairs)
 
     def replace_transactions(
-        self, transactions: tuple[Transaction, ...]
-    ) -> StoredCounts:
-        """Delete all transactions and store these, in one database transaction.
+        self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
+    ) -> None:
+        """Replace all transactions and links, in one database transaction.
 
-        Store the transactions by their account and identity key, as
-        add_export does. The exports table does not change.
-        The delete of the transactions also deletes all transfer links.
         Call replace_transactions only when the connection has no open
         database transaction.
 
         Args:
-            transactions: Transactions in the order to store them. The tuple
-                can be empty.
-
-        Returns:
-            The number of transactions that were inserted, updated and skipped.
+            transactions: All transactions, in the order to store them.
+            pairs: All transfer pairs in these transactions.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
-                The transactions table does not change.
-            sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source row is not in a stored export. The
-                transactions table does not change.
+                Nothing changes.
+            sqlite3.IntegrityError: A constraint rejects a transaction or a
+                pair. Nothing changes.
         """
         with (
             storage_failures("replace the transactions"),
             database_transaction(self._connection),
         ):
-            self._connection.execute("DELETE FROM transactions")
-            return self._store_transactions(transactions)
+            self._replace_transactions(transactions, pairs)
 
-    def _store_transactions(
-        self, transactions: tuple[Transaction, ...]
-    ) -> StoredCounts:
-        count_before = self._count_transactions()
-        changes_before = self._connection.total_changes
+    def _replace_transactions(
+        self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
+    ) -> None:
+        # The delete of a transaction also deletes its links.
+        self._connection.execute("DELETE FROM transactions")
         # sqlite3 has no Decimal binding. Its default date adapter warns, and
         # pytest treats that warning as an error.
         self._connection.executemany(
@@ -162,15 +141,6 @@ class SQLiteTransactionRepository:
             VALUES (?, ?, ?, ?, ?, ?, (
                 SELECT id FROM exports WHERE sha256 = ?
             ), ?)
-            ON CONFLICT (account, identity_key) DO UPDATE
-            SET started_on    = excluded.started_on,
-                description   = excluded.description,
-                merchant_key  = excluded.merchant_key,
-                amount        = excluded.amount,
-                export_id     = excluded.export_id,
-                line          = excluded.line
-            WHERE (started_on, description, amount)
-                IS NOT (excluded.started_on, excluded.description, excluded.amount)
             """,
             [
                 (
@@ -186,19 +156,26 @@ class SQLiteTransactionRepository:
                 for transaction in transactions
             ],
         )
-        changed = self._connection.total_changes - changes_before
-        inserted = self._count_transactions() - count_before
-        return StoredCounts(
-            inserted=inserted,
-            updated=changed - inserted,
-            skipped=len(transactions) - changed,
+        self._connection.executemany(
+            """
+            INSERT INTO transfers (outgoing_id, incoming_id)
+            VALUES (
+                (SELECT id FROM transactions
+                 WHERE account = ? AND identity_key = ?),
+                (SELECT id FROM transactions
+                 WHERE account = ? AND identity_key = ?)
+            )
+            """,
+            [
+                (
+                    pair.outgoing.account,
+                    pair.outgoing.identity_key,
+                    pair.incoming.account,
+                    pair.incoming.identity_key,
+                )
+                for pair in pairs
+            ],
         )
-
-    def _count_transactions(self) -> int:
-        (count,) = self._connection.execute(
-            "SELECT count(*) FROM transactions"
-        ).fetchone()
-        return count
 
     def list_all(self) -> tuple[Transaction, ...]:
         """Build a Transaction for each stored transaction, oldest first.
@@ -207,7 +184,7 @@ class SQLiteTransactionRepository:
         step count. source_row comes back from the stored line and its export.
 
         Returns:
-            The stored transactions, in the order of their first insert.
+            The stored transactions, in the order of their insert.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
@@ -224,49 +201,6 @@ class SQLiteTransactionRepository:
                 """
             ).fetchall()
         return tuple(_transaction(*columns) for columns in result)
-
-    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
-        """Delete all transfer links and store these, in one database transaction.
-
-        Each link stores the ids of the two stored transactions that have the
-        account and the identity key of the pair. Call replace_transfers only
-        when the connection has no open database transaction.
-
-        Args:
-            pairs: All transfer pairs to store. The tuple can be empty.
-
-        Raises:
-            StorageError: The connection is closed, or the database is locked.
-                The links do not change.
-            sqlite3.IntegrityError: A constraint rejects one pair, for example
-                because it names a transaction that is not stored. The links
-                do not change.
-        """
-        with (
-            storage_failures("replace the transfers"),
-            database_transaction(self._connection),
-        ):
-            self._connection.execute("DELETE FROM transfers")
-            self._connection.executemany(
-                """
-                INSERT INTO transfers (outgoing_id, incoming_id)
-                VALUES (
-                    (SELECT id FROM transactions
-                     WHERE account = ? AND identity_key = ?),
-                    (SELECT id FROM transactions
-                     WHERE account = ? AND identity_key = ?)
-                )
-                """,
-                [
-                    (
-                        pair.outgoing.account,
-                        pair.outgoing.identity_key,
-                        pair.incoming.account,
-                        pair.incoming.identity_key,
-                    )
-                    for pair in pairs
-                ],
-            )
 
     def list_transfers(self) -> tuple[TransferPair, ...]:
         """Build a TransferPair with the stored transactions for each link.
