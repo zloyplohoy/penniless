@@ -59,7 +59,7 @@ Do not change them as a side effect:
 - Ports and adapters (D3), errors defined by the core (D10), one money convention (D11), SQLite (D13).
 - The export reader makes the identity key (D14). Repeated transactions in the 8 exports were all recognized.
 - The transfer matching rule (D16). A search for pairs 1 to 4 days apart found none that it missed.
-- No transaction stores its kind, merchant or category (the principle of D15, D17 and D18).
+- No transaction stores its kind, merchant or category (the principle of D17, D18 and D22).
 - **Merchants, aliases and categories stay in SQLite tables, with a JSON backup.** The owner rejected moving them
   to a file that is edited by hand. Do not propose it again.
 - Readers reject what they do not know, and check balances and totals.
@@ -202,7 +202,11 @@ delete it. `ReportService` loads the ledger and calls these functions.
 
 **Architecture.** D21 replaced D19. D15, D17 and D18 name the ledger in place of the SQL views.
 
-### 5. Give each category a kind
+### 5. Give each category a kind (done)
+
+Two choices of the owner differ from the text below. There is no default kind: `add-category` requires `--kind`,
+because each default is wrong for some categories. A backup file of version 2 is rejected, because its categories
+have no kind. `set-kind` changes the kind of a category.
 
 **Problem.** A refund counts as income, and so does a top-up whose other side was never ingested. In the real
 exports, 31 of the 48 income transactions are such top-ups, and 7 more look like refunds.
@@ -221,7 +225,7 @@ exports, 31 of the 48 income transactions are such top-ups, and 7 more look like
 **Done when.** Tests cover a refund in an expense category, an unpaired top-up in a transfer category, a paired
 transaction in an expense category (it stays a transfer), and the import of each older version.
 
-**Architecture.** Replaces D15. Roadmap step 26 is affected: a transfer with one side can now be marked by its category.
+**Architecture.** D22 replaced D15. Roadmap step 26 is affected: a transfer with one side can now be marked by its category.
 
 ### 6. Store the alias as the owner typed it
 

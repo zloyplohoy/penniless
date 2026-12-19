@@ -3,8 +3,24 @@
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from penniless.domain import Merchant, MerchantList, merchant_key
+from penniless.domain import Category, Kind, Merchant, MerchantList, merchant_key
 from penniless.ports import MerchantListFormat, MerchantRepository
+
+
+class CategoryKindError(Exception):
+    """Tell that a stored category has a different kind."""
+
+    def __init__(self, stored: Category, kind: Kind) -> None:
+        """Make the error for one category.
+
+        Args:
+            stored: The category as it is stored.
+            kind: The kind that the caller gave.
+        """
+        super().__init__(
+            f"the category {stored.name!r} exists already with the kind"
+            f" {stored.kind.value!r}, got {kind.value!r}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,23 +146,50 @@ class MerchantService:
         key = _alias(text)
         return RemovedAlias(key, self._repository.remove_alias(key))
 
-    def add_category(self, name: str) -> bool:
+    def add_category(self, name: str, kind: Kind) -> bool:
         """Add a category without merchants.
 
         Args:
             name: The name of the category.
+            kind: The kind of the category.
 
         Returns:
             True if the category is new, False if a category has the name
             already.
 
         Raises:
-            ValueError: If the name is not valid for a ``MerchantList``.
+            ValueError: If the name is not valid for a ``Category``.
+            CategoryKindError: If the category exists with a different kind.
+                Then it keeps that kind.
             StorageError: If the repository cannot add the category. The
                 service does not change the error of the repository.
         """
-        (category,) = MerchantList(frozenset({name})).categories
-        return self._repository.add_category(category)
+        added = self._repository.add_category(Category(name, kind))
+        (stored,) = (
+            category
+            for category in self._repository.merchant_list().categories
+            if category.name == name
+        )
+        if stored.kind is not kind:
+            raise CategoryKindError(stored, kind)
+        return added
+
+    def set_category_kind(self, name: str, kind: Kind) -> None:
+        """Give a category a kind in place of the one that it has.
+
+        The reports then use the new kind for each transaction of the
+        category, also for a transaction that is stored already.
+
+        Args:
+            name: The name of the category.
+            kind: The new kind.
+
+        Raises:
+            UnknownCategoryError: If no category has the name.
+            StorageError: If the repository cannot store the kind. The service
+                does not change the error of the repository.
+        """
+        self._repository.set_category_kind(name, kind)
 
     def delete_category(self, name: str) -> bool:
         """Delete a category. Its merchants stay, without a category.

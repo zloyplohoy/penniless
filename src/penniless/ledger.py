@@ -9,9 +9,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from enum import Enum, auto
 
 from penniless.domain import (
+    Kind,
     Merchant,
     MerchantList,
     Transaction,
@@ -22,22 +22,15 @@ from penniless.domain import (
 _ZERO = Decimal("0.00")
 
 
-class Kind(Enum):
-    """The kind of a transaction. Each transaction has exactly one."""
-
-    INCOME = auto()
-    EXPENSE = auto()
-    TRANSFER = auto()
-
-
 @dataclass(frozen=True, slots=True)
 class LedgerEntry:
     """One transaction with the facts that other data gives it.
 
     Attributes:
         transaction: The transaction.
-        kind: Transfer if a transfer pair names the transaction. Else income
-            if the amount is zero or more, and expense if it is less.
+        kind: Transfer if a transfer pair names the transaction. Else the kind
+            of its category. Without a category, income if the amount is zero
+            or more, and expense if it is less.
         merchant_key: The merchant key of the description.
         merchant: The merchant that has the key as an alias, or None.
     """
@@ -87,21 +80,29 @@ class Ledger:
             for merchant in merchant_list.merchants
             for alias in merchant.aliases
         }
+        kinds = {category.name: category.kind for category in merchant_list.categories}
         self.merchant_list = merchant_list
-        self.entries = tuple(
-            LedgerEntry(
-                transaction=transaction,
-                kind=_kind(transaction, in_transfer),
-                merchant_key=(key := merchant_key(transaction.description)),
-                merchant=merchants.get(key),
+        entries: list[LedgerEntry] = []
+        for transaction in transactions:
+            key = merchant_key(transaction.description)
+            merchant = merchants.get(key)
+            category = None if merchant is None else merchant.category
+            kind = _kind(
+                transaction,
+                in_transfer=transaction.identity in in_transfer,
+                category_kind=None if category is None else kinds[category],
             )
-            for transaction in transactions
-        )
+            entries.append(LedgerEntry(transaction, kind, key, merchant))
+        self.entries = tuple(entries)
 
 
-def _kind(transaction: Transaction, in_transfer: set[tuple[str, str]]) -> Kind:
-    if transaction.identity in in_transfer:
+def _kind(
+    transaction: Transaction, *, in_transfer: bool, category_kind: Kind | None
+) -> Kind:
+    if in_transfer:
         return Kind.TRANSFER
+    if category_kind is not None:
+        return category_kind
     return Kind.INCOME if transaction.amount >= 0 else Kind.EXPENSE
 
 
@@ -147,12 +148,14 @@ class CategoryCount:
 
     Attributes:
         category: The name of the category.
+        kind: The kind of the category.
         merchants: The number of merchants with this category.
         transactions: The number of transactions whose merchant has
             this category. Transfers are counted too.
     """
 
     category: str
+    kind: Kind
     merchants: int
     transactions: int
 
@@ -165,10 +168,10 @@ class MonthlyTotals:
         account: The account.
         month: The first day of the month. The month of a transaction is the
             month of its started-on date.
-        income: The sum of the amounts of the income transactions. It is 0 or
-            more.
-        expense: The sum of the amounts of the expense transactions. It is 0
-            or less.
+        income: The sum of the amounts of the income transactions.
+        expense: The sum of the amounts of the expense transactions. It is
+            more than 0 if the refunds of the month are larger than the
+            purchases.
         transfer: The sum of the amounts of the transfer transactions. A
             transfer out of the account makes it smaller, and a transfer in to
             the account makes it larger.
@@ -190,10 +193,10 @@ class CategoryTotals:
             without a category.
         month: The first day of the month. The month of a transaction is the
             month of its started-on date.
-        income: The sum of the amounts of the income transactions, such as
-            refunds. It is 0 or more.
+        income: The sum of the amounts of the income transactions. It is 0 for
+            an expense category, also if the category has refunds.
         expense: The sum of the amounts of the expense transactions. It is 0
-            or less.
+            for an income category.
     """
 
     category: str | None
@@ -203,7 +206,7 @@ class CategoryTotals:
 
     @property
     def total(self) -> Decimal:
-        """The sum of the income and the expense. A refund offsets an expense."""
+        """The sum of the income and the expense."""
         return self.income + self.expense
 
 
@@ -400,9 +403,10 @@ def category_counts(ledger: Ledger) -> tuple[CategoryCount, ...]:
     )
     items = [
         CategoryCount(
-            category=category,
-            merchants=merchants[category],
-            transactions=transactions[category],
+            category=category.name,
+            kind=category.kind,
+            merchants=merchants[category.name],
+            transactions=transactions[category.name],
         )
         for category in ledger.merchant_list.categories
     ]

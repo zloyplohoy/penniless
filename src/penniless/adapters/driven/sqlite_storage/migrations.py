@@ -219,6 +219,11 @@ MIGRATIONS: tuple[str, ...] = (
     DROP VIEW transaction_kinds;
     ALTER TABLE transactions DROP COLUMN merchant_key;
     """,
+    """
+    -- SQLite rejects this column if the table has a row. Thus the migration
+    -- stops, and does not guess the kind of a category.
+    ALTER TABLE categories ADD COLUMN kind TEXT NOT NULL;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

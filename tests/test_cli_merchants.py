@@ -42,30 +42,39 @@ def fail(
     return captured.err
 
 
-@pytest.mark.parametrize("noun", ["merchant", "category"])
+@pytest.mark.parametrize(
+    ("noun", "options"), [("merchant", []), ("category", ["--kind", "expense"])]
+)
 def test_add_adds_the_name_one_time(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], noun: str
+    connection: sqlite3.Connection,
+    capsys: pytest.CaptureFixture[str],
+    noun: str,
+    options: list[str],
 ) -> None:
     """The second add tells that the name exists, and succeeds."""
-    assert succeed([f"add-{noun}", "Grocer"], connection, capsys) == (
+    assert succeed([f"add-{noun}", "Grocer", *options], connection, capsys) == (
         f"added the {noun} 'Grocer'\n"
     )
-    assert succeed([f"add-{noun}", "Grocer"], connection, capsys) == (
+    assert succeed([f"add-{noun}", "Grocer", *options], connection, capsys) == (
         f"the {noun} 'Grocer' exists already\n"
     )
 
 
 @pytest.mark.parametrize(
-    ("command", "field"), [("add-merchant", "name"), ("add-category", "category")]
+    ("command", "field"),
+    [
+        (["add-merchant", " "], "name"),
+        (["add-category", " ", "--kind", "expense"], "category"),
+    ],
 )
 def test_add_with_a_blank_name_is_a_usage_error(
     connection: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
-    command: str,
+    command: list[str],
     field: str,
 ) -> None:
     """A blank name gives the rule on stderr and code 2."""
-    assert fail([command, " "], connection, capsys, 2) == (
+    assert fail(command, connection, capsys, 2) == (
         f"penniless: {field} must not be blank, got ' '\n"
     )
 
@@ -171,7 +180,7 @@ def test_categorize_and_uncategorize_change_the_tables(
         succeed(["add-merchant", name], connection, capsys)
         succeed(["alias", name, text], connection, capsys)
     for name in ("Eating out", "Travel"):
-        succeed(["add-category", name], connection, capsys)
+        succeed(["add-category", name, "--kind", "expense"], connection, capsys)
 
     assert succeed(["categorize", "Commute", "Travel"], connection, capsys) == (
         "gave the category 'Travel' to 'Commute'\n"
@@ -186,9 +195,9 @@ def test_categorize_and_uncategorize_change_the_tables(
         "Pizza                     1             1\n"
     )
     assert succeed(["categories"], connection, capsys) == (
-        "category    merchants  transactions\n"
-        "Travel              1             2\n"
-        "Eating out          0             0\n"
+        "category    kind     merchants  transactions\n"
+        "Travel      expense          1             2\n"
+        "Eating out  expense          0             0\n"
     )
     assert succeed(["report", "categories"], connection, capsys) == (
         "month    category   income  expense    total\n"
@@ -205,7 +214,8 @@ def test_categorize_and_uncategorize_change_the_tables(
         "deleted the category 'Travel'. Its merchants stay, without a category\n"
     )
     assert succeed(["categories"], connection, capsys) == (
-        "category    merchants  transactions\nEating out          0             0\n"
+        "category    kind     merchants  transactions\n"
+        "Eating out  expense          0             0\n"
     )
 
 
@@ -217,7 +227,7 @@ def test_an_unknown_merchant_or_category_tells_how_to_add_it(
         "penniless: failed to set the category: name must be the name of a merchant,"
         " got 'Grocer'. To add the merchant, use: penniless add-merchant NAME\n"
     )
-    succeed(["add-category", "Food"], connection, capsys)
+    succeed(["add-category", "Food", "--kind", "expense"], connection, capsys)
     assert fail(["categorize", "Grocer", "Food"], connection, capsys, 1) == (
         unknown_merchant
     )
@@ -227,7 +237,64 @@ def test_an_unknown_merchant_or_category_tells_how_to_add_it(
     assert fail(["categorize", "Grocer", "Fod"], connection, capsys, 1) == (
         "penniless: failed to set the category: category must be the name of a"
         " category, got 'Fod'. To add the category, use: penniless add-category"
-        " NAME\n"
+        " NAME --kind KIND\n"
+    )
+
+
+def test_add_category_without_a_kind_names_the_kinds(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The app does not guess a kind. A bad kind gives the three choices."""
+    with pytest.raises(SystemExit, match="2"):
+        run_cli(["add-category", "Salary"], connection)
+    assert "required: --kind" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit, match="2"):
+        run_cli(["add-category", "Salary", "--kind", "spend"], connection)
+    error = capsys.readouterr().err
+    assert all(kind in error for kind in ("income", "expense", "transfer"))
+
+
+def test_set_kind_corrects_the_reports_of_stored_transactions(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The top-up has no other side, so first it counts as an expense by mistake.
+
+    A second add with the right kind tells which command corrects it.
+    """
+    succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
+    succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
+    succeed(["add-merchant", "Bank"], connection, capsys)
+    succeed(["alias", "Bank", "Top-up by"], connection, capsys)
+    succeed(["add-category", "Own", "--kind", "expense"], connection, capsys)
+    succeed(["categorize", "Bank", "Own"], connection, capsys)
+    header = "month    account       income  expense  transfer\n"
+    assert succeed(["report", "monthly"], connection, capsys) == (
+        f"{header}2026-10  revolut-main    0.00  4532.26      0.00\n"
+    )
+
+    add_again = ["add-category", "Own", "--kind", "transfer"]
+    assert fail(add_again, connection, capsys, 1) == (
+        "penniless: the category 'Own' exists already with the kind 'expense', got"
+        " 'transfer'. To change it, use: penniless set-kind CATEGORY KIND\n"
+    )
+    assert succeed(["set-kind", "Own", "transfer"], connection, capsys) == (
+        "gave the kind 'transfer' to the category 'Own'\n"
+    )
+
+    assert succeed(["report", "monthly"], connection, capsys) == (
+        f"{header}2026-10  revolut-main    0.00  -467.74   5000.00\n"
+    )
+
+
+def test_set_kind_of_an_unknown_category_tells_how_to_add_it(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unknown name gives code 1 and the command that adds it."""
+    assert fail(["set-kind", "Food", "expense"], connection, capsys, 1) == (
+        "penniless: failed to set the kind: category must be the name of a category,"
+        " got 'Food'. To add the category, use: penniless add-category NAME --kind"
+        " KIND\n"
     )
 
 
@@ -248,7 +315,7 @@ def test_the_lists_of_an_empty_database_print_only_the_header(
         "merchant  category  aliases  transactions\n"
     )
     assert succeed(["categories"], connection, capsys) == (
-        "category  merchants  transactions\n"
+        "category  kind  merchants  transactions\n"
     )
     assert succeed(["merchant-keys"], connection, capsys) == (
         "merchant key  merchant  transactions\n"
@@ -282,7 +349,7 @@ def test_a_count_of_one_takes_the_singular_noun(
 ) -> None:
     """One of each reads "1 category and 1 merchant with 1 alias"."""
     backup = tmp_path / "merchants.json"
-    succeed(["add-category", "Food"], connection, capsys)
+    succeed(["add-category", "Food", "--kind", "expense"], connection, capsys)
     succeed(["add-merchant", "Grocer"], connection, capsys)
     succeed(["alias", "Grocer", "grocer"], connection, capsys)
 

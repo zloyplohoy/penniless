@@ -3,7 +3,11 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from penniless.domain import (
+    Category,
+    Kind,
     Merchant,
     MerchantList,
     SourceRow,
@@ -13,7 +17,6 @@ from penniless.domain import (
 from penniless.ledger import (
     CategoryCount,
     CategoryTotals,
-    Kind,
     Ledger,
     MerchantCount,
     MerchantKeyCount,
@@ -50,7 +53,7 @@ def make_ledger(
 
 
 def test_monthly_totals_sums_income_and_expense_per_account_and_month() -> None:
-    """Positive amounts sum to income, negative amounts to expense.
+    """Without categories, positive amounts are income and negative are expense.
 
     Items come ordered by month, then by account, whatever the insert order.
     """
@@ -149,7 +152,7 @@ def test_monthly_totals_without_transactions_are_empty() -> None:
 
 
 def test_category_totals_net_refunds_and_leave_transfers_out() -> None:
-    """A refund offsets the expenses of its category in the month of the refund.
+    """A refund makes the expense of its category smaller, and is not income.
 
     The bill is a transfer, so its category has no item. Kiosk has no category
     and Salary has no merchant, so they share the item without a category. It
@@ -167,7 +170,11 @@ def test_category_totals_net_refunds_and_leave_transfers_out() -> None:
         ("revolut", date(2026, 10, 25), "Salary", Decimal("25000.00")),
     )
     merchant_list = MerchantList(
-        frozenset({"Bills", "Clothes", "Food"}),
+        (
+            Category("Bills", Kind.TRANSFER),
+            Category("Clothes", Kind.EXPENSE),
+            Category("Food", Kind.EXPENSE),
+        ),
         (
             Merchant("Bank", frozenset({"card bill", "payment"}), "Bills"),
             Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
@@ -185,10 +192,10 @@ def test_category_totals_net_refunds_and_leave_transfers_out() -> None:
     assert totals == (
         CategoryTotals("Clothes", september, Decimal(0), Decimal("-300.00")),
         CategoryTotals("Food", october, Decimal(0), Decimal("-120.00")),
-        CategoryTotals("Clothes", october, Decimal("100.00"), Decimal("-120.50")),
+        CategoryTotals("Clothes", october, Decimal(0), Decimal("-20.50")),
         CategoryTotals(None, october, Decimal("25000.00"), Decimal("-900.00")),
     )
-    assert totals[2].total == Decimal("-20.50")
+    assert totals[3].total == Decimal("24100.00")
 
 
 def test_uncategorized_totals_list_merchants_and_unassigned_keys_by_spend() -> None:
@@ -214,7 +221,7 @@ def test_uncategorized_totals_list_merchants_and_unassigned_keys_by_spend() -> N
         ("revolut", day, "Tailor", Decimal("-150.00")),
     )
     merchant_list = MerchantList(
-        frozenset({"Food"}),
+        (Category("Food", Kind.EXPENSE),),
         (
             Merchant("Cafe", frozenset({"cafe"})),
             Merchant("Grocer", frozenset({"grocer"}), "Food"),
@@ -268,7 +275,7 @@ def test_merchant_counts_sum_the_counts_of_the_aliases() -> None:
     """
     values = on_one_day("GROCER 12", "Grocer", "Grocer Northside", "Cafe", "Zoo")
     merchant_list = MerchantList(
-        frozenset({"Food"}),
+        (Category("Food", Kind.EXPENSE),),
         (
             Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
             Merchant("Cafe", frozenset({"cafe"})),
@@ -296,7 +303,11 @@ def test_category_counts_sum_the_counts_of_the_merchants() -> None:
         "GROCER 12", "Grocer", "Grocer Northside", "Bakery", "Kiosk", "Zoo"
     )
     merchant_list = MerchantList(
-        frozenset({"Clothes", "Food", "Books"}),
+        (
+            Category("Clothes", Kind.EXPENSE),
+            Category("Food", Kind.EXPENSE),
+            Category("Books", Kind.EXPENSE),
+        ),
         (
             Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
             Merchant("Bakery", frozenset({"bakery", "bread"}), "Food"),
@@ -306,9 +317,9 @@ def test_category_counts_sum_the_counts_of_the_merchants() -> None:
     )
 
     assert category_counts(make_ledger(values, merchant_list)) == (
-        CategoryCount("Food", merchants=2, transactions=4),
-        CategoryCount("Books", merchants=0, transactions=0),
-        CategoryCount("Clothes", merchants=1, transactions=0),
+        CategoryCount("Food", Kind.EXPENSE, merchants=2, transactions=4),
+        CategoryCount("Books", Kind.EXPENSE, merchants=0, transactions=0),
+        CategoryCount("Clothes", Kind.EXPENSE, merchants=1, transactions=0),
     )
 
 
@@ -317,7 +328,7 @@ def test_merchant_and_category_counts_include_transfers() -> None:
     revolut = Merchant("Revolut", frozenset({"revolut", "top up by"}), "Own accounts")
     ledger = make_ledger(
         TOP_UP,
-        MerchantList(frozenset({"Own accounts"}), (revolut,)),
+        MerchantList((Category("Own accounts", Kind.TRANSFER),), (revolut,)),
         first_two_are_a_transfer=True,
     )
 
@@ -325,7 +336,7 @@ def test_merchant_and_category_counts_include_transfers() -> None:
         MerchantCount("Revolut", "Own accounts", aliases=2, transactions=2),
     )
     assert category_counts(ledger) == (
-        CategoryCount("Own accounts", merchants=1, transactions=2),
+        CategoryCount("Own accounts", Kind.TRANSFER, merchants=1, transactions=2),
     )
 
 
@@ -352,6 +363,89 @@ def test_uncategorized_totals_order_equal_totals_by_name_without_the_case() -> N
         (None, "zoo"),
         ("Öst", None),
     ]
+
+
+DAY = date(2026, 10, 1)
+
+
+@pytest.mark.parametrize("category_kind", [None, *Kind])
+@pytest.mark.parametrize("in_transfer", [True, False])
+@pytest.mark.parametrize("amount", ["-10.00", "0.00", "10.00"])
+def test_the_kind_comes_from_the_pair_then_the_category_then_the_sign(
+    amount: str, in_transfer: bool, category_kind: Kind | None
+) -> None:
+    """The first rule that applies wins. The kind of a category ignores the sign."""
+    merchant_list = MerchantList()
+    if category_kind is not None:
+        merchant_list = MerchantList(
+            (Category("Label", category_kind),),
+            (Merchant("Shop", frozenset({"shop"}), "Label"),),
+        )
+    shop = ("revolut", DAY, "Shop", Decimal(amount))
+    other = ("seb-credit", DAY, "Other side", -Decimal(amount))
+
+    ledger = make_ledger(
+        (shop, other), merchant_list, first_two_are_a_transfer=in_transfer
+    )
+
+    sign_kind = Kind.EXPENSE if amount == "-10.00" else Kind.INCOME
+    expected = Kind.TRANSFER if in_transfer else category_kind or sign_kind
+    assert ledger.entries[0].kind is expected
+
+
+def test_the_kind_of_a_category_moves_its_transactions_in_the_reports() -> None:
+    """A refund lowers the expense, and a top-up without its pair is no income.
+
+    The refund of November is larger than the purchases of November, so the
+    expense of that month is more than zero. A merchant without a category
+    keeps the sign rule.
+    """
+    november = date(2026, 11, 1)
+    values = (
+        ("revolut", DAY, "Tailor", Decimal("-800.00")),
+        ("revolut", DAY, "Tailor", Decimal("300.00")),
+        ("revolut", november, "Tailor", Decimal("50.00")),
+        ("revolut", DAY, "Employer", Decimal("25000.00")),
+        ("revolut", DAY, "Top-up by *1111", Decimal("5000.00")),
+        ("revolut", DAY, "Kiosk", Decimal("20.00")),
+    )
+    merchant_list = MerchantList(
+        (
+            Category("Clothes", Kind.EXPENSE),
+            Category("Own accounts", Kind.TRANSFER),
+            Category("Salary", Kind.INCOME),
+        ),
+        (
+            Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
+            Merchant("Bank", frozenset({"top up by"}), "Own accounts"),
+            Merchant("Employer", frozenset({"employer"}), "Salary"),
+            Merchant("Kiosk", frozenset({"kiosk"})),
+        ),
+    )
+    ledger = make_ledger(values, merchant_list)
+
+    assert monthly_totals(ledger) == (
+        MonthlyTotals(
+            "revolut",
+            DAY,
+            income=Decimal("25020.00"),
+            expense=Decimal("-500.00"),
+            transfer=Decimal("5000.00"),
+        ),
+        MonthlyTotals(
+            "revolut",
+            november,
+            income=Decimal(0),
+            expense=Decimal("50.00"),
+            transfer=Decimal(0),
+        ),
+    )
+    assert category_totals(ledger) == (
+        CategoryTotals("Clothes", DAY, Decimal(0), Decimal("-500.00")),
+        CategoryTotals("Salary", DAY, Decimal("25000.00"), Decimal(0)),
+        CategoryTotals(None, DAY, Decimal("20.00"), Decimal(0)),
+        CategoryTotals("Clothes", november, Decimal(0), Decimal("50.00")),
+    )
 
 
 def test_the_monthly_totals_add_up_to_the_sum_of_all_transactions() -> None:

@@ -10,7 +10,9 @@ from itertools import permutations
 import pytest
 
 from penniless.domain import (
+    Category,
     IngestedExport,
+    Kind,
     Merchant,
     MerchantList,
     SourceRow,
@@ -542,4 +544,15 @@ def test_merchant_list_rejects_a_merchant_with_an_unknown_category() -> None:
         ValueError,
         match=r"^category must be in the list of categories, got 'Fod' in 'Grocer'$",
     ):
-        MerchantList(frozenset({"Food"}), (Merchant("Grocer", category="Fod"),))
+        MerchantList(
+            (Category("Food", Kind.EXPENSE),), (Merchant("Grocer", category="Fod"),)
+        )
+
+
+def test_merchant_list_rejects_a_category_name_two_times() -> None:
+    """One name with two kinds would give a transaction two kinds."""
+    with pytest.raises(
+        ValueError,
+        match=r"^category must be different for each category, got 'Food' two times$",
+    ):
+        MerchantList((Category("Food", Kind.EXPENSE), Category("Food", Kind.INCOME)))

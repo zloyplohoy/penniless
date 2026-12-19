@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from penniless.domain import AccountType, MerchantList
+from penniless.domain import AccountType, Kind, MerchantList
 from penniless.ports import (
     InvalidExportError,
     InvalidMerchantListError,
@@ -23,8 +23,10 @@ from penniless.services.ingest_service import (
     UnknownExportError,
 )
 from penniless.services.list_service import ListService
-from penniless.services.merchant_service import MerchantService
+from penniless.services.merchant_service import CategoryKindError, MerchantService
 from penniless.services.report_service import ReportService
+
+_ADD_CATEGORY = "To add the category, use: penniless add-category NAME --kind KIND"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -106,6 +108,23 @@ def _build_parser() -> argparse.ArgumentParser:
     unalias.add_argument("text", help="A description or a merchant key.")
     add_category = commands.add_parser("add-category", help="Add a category.")
     add_category.add_argument("name", help="The name of the category.")
+    add_category.add_argument(
+        "--kind",
+        required=True,
+        choices=[kind.value for kind in Kind],
+        help="The kind of the transactions of the category. A refund in an expense"
+        " category makes the expense smaller.",
+    )
+    set_kind = commands.add_parser(
+        "set-kind",
+        help="Give a category a kind. It replaces the kind that the category has.",
+    )
+    set_kind.add_argument("category", help="The name of the category.")
+    set_kind.add_argument(
+        "kind",
+        choices=[kind.value for kind in Kind],
+        help="The kind of the transactions of the category.",
+    )
     delete_category = commands.add_parser(
         "delete-category",
         help="Delete a category. Its merchants stay, without a category.",
@@ -226,7 +245,9 @@ def run(
         if args.command == "unalias":
             return _unalias(args.text, merchant_service)
         if args.command == "add-category":
-            return _add_category(args.name, merchant_service)
+            return _add_category(args.name, Kind(args.kind), merchant_service)
+        if args.command == "set-kind":
+            return _set_kind(args.category, Kind(args.kind), merchant_service)
         if args.command == "delete-category":
             return _delete_category(args.name, merchant_service)
         if args.command == "categorize":
@@ -419,18 +440,32 @@ def _unalias(text: str, merchant_service: MerchantService) -> int:
     return 0
 
 
-def _add_category(name: str, merchant_service: MerchantService) -> int:
+def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> int:
     try:
-        added = merchant_service.add_category(name)
+        added = merchant_service.add_category(name, kind)
     except ValueError as err:
         _print_error(str(err))
         return 2
+    except CategoryKindError as err:
+        _print_error(f"{err}. To change it, use: penniless set-kind CATEGORY KIND")
+        return 1
 
     print(
         f"added the category {name!r}"
         if added
         else f"the category {name!r} exists already"
     )
+    return 0
+
+
+def _set_kind(name: str, kind: Kind, merchant_service: MerchantService) -> int:
+    try:
+        merchant_service.set_category_kind(name, kind)
+    except UnknownCategoryError as err:
+        _print_error(f"failed to set the kind: {err}. {_ADD_CATEGORY}")
+        return 1
+
+    print(f"gave the kind {kind.value!r} to the category {name!r}")
     return 0
 
 
@@ -451,12 +486,14 @@ def _categorize(
 ) -> int:
     try:
         merchant_service.set_category(merchant, category)
-    except (UnknownMerchantError, UnknownCategoryError) as err:
-        noun = "merchant" if isinstance(err, UnknownMerchantError) else "category"
+    except UnknownMerchantError as err:
         _print_error(
-            f"failed to set the category: {err}. To add the {noun}, use:"
-            f" penniless add-{noun} NAME"
+            f"failed to set the category: {err}. To add the merchant, use:"
+            " penniless add-merchant NAME"
         )
+        return 1
+    except UnknownCategoryError as err:
+        _print_error(f"failed to set the category: {err}. {_ADD_CATEGORY}")
         return 1
 
     print(
@@ -471,10 +508,12 @@ def _categories(report_service: ReportService) -> int:
     categories = report_service.category_counts()
 
     rows = [
-        (item.category, str(item.merchants), str(item.transactions))
+        (item.category, item.kind, str(item.merchants), str(item.transactions))
         for item in categories
     ]
-    print(_table(("category", "merchants", "transactions"), rows, left_columns=1))
+    print(
+        _table(("category", "kind", "merchants", "transactions"), rows, left_columns=2)
+    )
     return 0
 
 

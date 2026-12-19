@@ -87,15 +87,6 @@ Open item is decided, remove it from Open.
   whole text, for example to put transactions in a fixed order. When the key rules of a reader change, a
   rebuild applies the new keys to all stored transactions.
 
-### D15 — The kind of a transaction is derived, not stored  (2026-12-18)
-- **Why:** a transfer is a fact about two transactions on two own accounts, so one row cannot tell it.
-  The link between the two transactions can change when the matching changes. A stored kind would have to
-  change with each link, and a kind from an export reader would put transfer rules in every reader.
-- **Means:** no table stores a kind, and no export reader sets one. A transaction that a transfer link names
-  is a transfer. Each other transaction is income if its amount is zero or more, and expense if its amount is
-  less than zero. Thus a refund is income until categories net it against the purchase. The ledger in
-  the core gives the kind of each transaction, and every report reads the kind from it.
-
 ### D16 — A transfer pairs exactly opposite amounts on the same day  (2026-12-18)
 - **Why:** in the owner's exports, both sides of each transfer between own accounts (card bills and Revolut
   top-ups) have the same started-on date and exactly opposite amounts. A wider date window found no more
@@ -145,6 +136,15 @@ Open item is decided, remove it from Open.
   are not stored. **silver** = typed, deduplicated transactions and transfer links, which a rebuild makes
   again. **gold** = reports that pure functions in the core make from the ledger. No report is stored, and no
   SQL calculates one.
+
+### D22 — The kind of a transaction is derived, and its category can decide it  (2026-12-19)
+- **Why:** a transfer is a fact about two transactions, and the link between them can change. The sign alone
+  counts a refund as income, and also a transfer whose other side was never ingested. A stored kind would go
+  stale with each change of a link, an alias or a category.
+- **Means:** no table stores the kind of a transaction, and no export reader sets one. The ledger in the core
+  gives it, and every report reads it from there. The first that applies wins: transfer if a transfer link
+  names the transaction, the kind of its category, the sign of the amount. The owner gives each category its
+  kind, and the app never guesses one. A refund in an expense category makes the expense smaller.
 
 ## Leaning
 

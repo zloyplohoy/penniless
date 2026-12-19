@@ -6,19 +6,19 @@ from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     storage_failures,
 )
-from penniless.domain import Merchant, MerchantList
+from penniless.domain import Category, Kind, Merchant, MerchantList
 from penniless.ports import UnknownCategoryError, UnknownMerchantError
 
 
 class SQLiteMerchantRepository:
     """Keep the merchant list in a caller-owned SQLite connection.
 
-    categories holds one row for each category. merchants holds one row for
-    each merchant, with the id of its category or NULL, and the delete of a
-    category sets it to NULL. merchant_aliases holds one row for each alias,
-    with the id of its merchant, and the delete of a merchant deletes its
-    aliases. The ids stay inside this adapter. A rebuild does not touch these
-    tables.
+    categories holds one row for each category, with its kind. merchants holds
+    one row for each merchant, with the id of its category or NULL, and the
+    delete of a category sets it to NULL. merchant_aliases holds one row for
+    each alias, with the id of its merchant, and the delete of a merchant
+    deletes its aliases. The ids stay inside this adapter. A rebuild does not
+    touch these tables.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -49,7 +49,7 @@ class SQLiteMerchantRepository:
             database_transaction(self._connection),
         ):
             categories = self._connection.execute(
-                "SELECT name FROM categories"
+                "SELECT name, kind FROM categories"
             ).fetchall()
             result = self._connection.execute(
                 """
@@ -65,7 +65,7 @@ class SQLiteMerchantRepository:
             if alias is not None:
                 keys.add(alias)
         return MerchantList(
-            frozenset(name for (name,) in categories),
+            tuple(Category(name, Kind(kind)) for name, kind in categories),
             tuple(
                 Merchant(name, frozenset(keys), category)
                 for (name, category), keys in aliases.items()
@@ -183,11 +183,11 @@ class SQLiteMerchantRepository:
             ).fetchall()
         return bool(deleted)
 
-    def add_category(self, name: str) -> bool:
+    def add_category(self, category: Category) -> bool:
         """Insert the category into categories, if no category has the name.
 
         Args:
-            name: The name of the category.
+            category: The category.
 
         Returns:
             True if the category is new, False if it was stored already.
@@ -198,14 +198,33 @@ class SQLiteMerchantRepository:
         with storage_failures("add the category"):
             inserted = self._connection.execute(
                 """
-                INSERT INTO categories (name)
-                VALUES (?)
+                INSERT INTO categories (name, kind)
+                VALUES (?, ?)
                 ON CONFLICT (name) DO NOTHING
                 RETURNING id
                 """,
-                (name,),
+                (category.name, category.kind),
             ).fetchall()
         return bool(inserted)
+
+    def set_category_kind(self, name: str, kind: Kind) -> None:
+        """Store the kind of the category.
+
+        Args:
+            name: The name of the category.
+            kind: The new kind.
+
+        Raises:
+            UnknownCategoryError: No category has the name. Nothing changes.
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("set the kind of the category"):
+            updated = self._connection.execute(
+                "UPDATE categories SET kind = ? WHERE name = ? RETURNING id",
+                (kind, name),
+            ).fetchall()
+        if not updated:
+            raise UnknownCategoryError(name)
 
     def delete_category(self, name: str) -> bool:
         """Delete the category. The foreign key takes it from its merchants.
@@ -283,8 +302,8 @@ class SQLiteMerchantRepository:
             self._connection.execute("DELETE FROM merchants")
             self._connection.execute("DELETE FROM categories")
             self._connection.executemany(
-                "INSERT INTO categories (name) VALUES (?)",
-                [(category,) for category in sorted(merchant_list.categories)],
+                "INSERT INTO categories (name, kind) VALUES (?, ?)",
+                [(c.name, c.kind) for c in merchant_list.categories],
             )
             for merchant in merchant_list.merchants:
                 (merchant_id,) = self._connection.execute(
