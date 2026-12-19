@@ -162,6 +162,20 @@ MIGRATIONS: tuple[str, ...] = (
     FROM transaction_merchants AS tm
     LEFT JOIN merchants AS m ON m.id = tm.merchant_id;
     """,
+    """
+    CREATE VIEW category_totals AS
+    SELECT
+        substr(t.started_on, 1, 7)                                  AS month,
+        c.name                                                      AS category,
+        sum(CASE WHEN k.kind = 'income' THEN t.amount ELSE 0 END)   AS income,
+        sum(CASE WHEN k.kind = 'expense' THEN t.amount ELSE 0 END)  AS expense
+    FROM transactions AS t
+    JOIN transaction_kinds AS k ON k.transaction_id = t.id
+    JOIN transaction_categories AS tc ON tc.transaction_id = t.id
+    LEFT JOIN categories AS c ON c.id = tc.category_id
+    WHERE k.kind <> 'transfer'
+    GROUP BY month, c.id;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
