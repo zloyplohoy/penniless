@@ -1,6 +1,6 @@
 """The service that gives the stored transactions and ingested exports."""
 
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import Account, IngestedExport, Transaction
 from penniless.ports import TransactionRepository
 
 
@@ -31,11 +31,11 @@ class ListService:
         """
         return self._repository.list_all()
 
-    def list_accounts(self) -> tuple[str, ...]:
-        """Return the names of the registered accounts, sorted.
+    def list_accounts(self) -> tuple[Account, ...]:
+        """Return the registered accounts, sorted by name.
 
         Returns:
-            The names of the registered accounts.
+            The registered accounts.
 
         Raises:
             StorageError: If the repository cannot read the accounts. The

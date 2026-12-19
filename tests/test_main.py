@@ -3,8 +3,8 @@
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored data stays in the database file
 between runs, that rebuild makes the transactions again from the stored exports,
-that the report and the merchant commands read them, that main chooses the
-export reader for each export, and that main reads the arguments of the
+that the report and the merchant commands read them, that main has an
+export reader for each account type, and that main reads the arguments of the
 process when the caller gives none.
 """
 
@@ -29,10 +29,11 @@ OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.c
 SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
 
 
-def add_accounts(database_path: Path, *accounts: str) -> None:
-    """Register the accounts, so that the test can ingest exports of them."""
-    for account in accounts:
-        assert main(["add-account", account], database_path=database_path) == 0
+def add_accounts(database_path: Path, *account_types: str) -> None:
+    """Register one account for each type. The type is also its name."""
+    for name in account_types:
+        command = ["add-account", name, "--type", name]
+        assert main(command, database_path=database_path) == 0
 
 
 def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
@@ -44,10 +45,10 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     both exports again and stores 7 transactions, the same as the ingests.
     """
     database_path = tmp_path / "penniless.sqlite"
-    add_accounts(database_path, "revolut-main")
+    add_accounts(database_path, "revolut")
     for export in (FIXTURE, OVERLAP_FIXTURE, FIXTURE):
         main(
-            ["ingest", str(export), "--account", "revolut-main"],
+            ["ingest", str(export), "--account", "revolut"],
             database_path=database_path,
         )
     main(["list"], database_path=database_path)
@@ -79,7 +80,7 @@ def run_commands(
         assert main(list(argv), database_path=database_path) == 0
         return capsys.readouterr().out
 
-    run_command("add-account", "revolut-main")
+    run_command("add-account", "revolut-main", "--type", "revolut")
     run_command("ingest", str(FIXTURE), "--account", "revolut-main")
     return run_command
 
@@ -138,14 +139,13 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     assert second_backup.read_bytes() == backup.read_bytes()
 
 
-def test_report_monthly_shows_the_account_of_each_source(
+def test_report_monthly_shows_the_account_of_each_type(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A Revolut, an SEB debit and an SEB credit export give three accounts.
 
-    The ingest command does not name the source. Main chooses the export
-    reader for each export. A rebuild converts each export again with the
-    export reader of its source, and the report stays the same. The SEB
+    The type of the account chooses the export reader for each export, also
+    in a rebuild, so the report stays the same. The SEB
     credit export has a payment, a refund and purchases in October 2026. The
     SEB debit account pays the card bill on the same day, so the payment is a
     transfer and not income.

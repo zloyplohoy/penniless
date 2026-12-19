@@ -8,7 +8,8 @@ depends on something still Open, it is marked **(provisional)**.
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. An account must be registered (`add-account`) before an export of it can be ingested. | wallet, card (for the account), source |
+| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. An account must be registered with its account type (`add-account`) before an export of it can be ingested. | wallet, card (for the account), source |
+| **account type** | Revolut, SEB debit or SEB credit. It decides which export reader reads the exports of an account. The owner gives it when the account is registered, and it does not change. It names the kind of account, not a file format. | source (for the type in code), kind (kind is income, expense or transfer) |
 | **card** | A payment card of an account. One account can have several cards, for example one SEB credit card for each cardholder. A transaction belongs to the account, not to the card. | account (for the card) |
 | **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment, database transaction (a group of database changes) |
 | **amount** | The change to the balance of the account the transaction belongs to. Negative = money out, positive = money in. Fees are included. Exact decimal, never a float. Always in SEK. | value, sum, total (a total is a sum of amounts) |
@@ -31,10 +32,10 @@ depends on something still Open, it is marked **(provisional)**.
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **source** | A kind of file or system that data comes from, such as the Revolut CSV or the SEB debit CSV. | provider, bank (a bank can offer several sources) |
+| **source** | The system that the exports of one account type come from, such as Revolut or SEB debit. Code names it with the account type. | provider, bank (a bank can offer several sources) |
 | **export** | One file taken from a source at one time. Exports of the same source can overlap. | statement, dump, download |
 | **row** | One line in an export, in the source's own format and sign rule. | transaction (until the export reader has converted it) |
-| **export reader** | A driven adapter that reads the exports of one source and turns each row into a transaction in the core convention. The core never sees source rules. | reader (alone, for this meaning), parser, importer, converter |
+| **export reader** | A driven adapter that reads the exports of one account type, in each format that the bank has used, and turns each row into a transaction in the core convention. The core never sees source rules. | reader (alone, for this meaning), parser, importer, converter |
 | **ingestion** | Reading exports, converting rows to transactions, and storing them. It reports inserted, updated and skipped counts. | import, load, sync |
 | **source row** (`source_row`) | The row of an ingested export that gave the stored values of a transaction. It is the export's SHA-256 hash and the line of the row. After an update, it is the row that gave the new values. | origin, lineage (in code), source (alone, for this meaning: a source is a kind of file) |
 | **rebuild** | Reading the stored bytes of all exports again, and replacing all stored transactions with the result. The stored exports do not change. A fix in an export reader then applies to exports that are already ingested. | reprocess, replay, re-ingest (ingestion reads the export file again) |

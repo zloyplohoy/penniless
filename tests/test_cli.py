@@ -19,7 +19,13 @@ from cli_runner import NOW, run_cli
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import IngestedExport, SourceRow, Transaction
+from penniless.domain import (
+    Account,
+    AccountType,
+    IngestedExport,
+    SourceRow,
+    Transaction,
+)
 from penniless.ports import StoredCounts
 
 ACCOUNT = "revolut-main"
@@ -30,7 +36,9 @@ OVERLAP_FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export-overlap.c
 @pytest.fixture
 def database(connection: sqlite3.Connection) -> sqlite3.Connection:
     """Give a database in memory that has only the registered ACCOUNT."""
-    SQLiteTransactionRepository(connection).add_account(ACCOUNT)
+    SQLiteTransactionRepository(connection).add_account(
+        Account(ACCOUNT, AccountType.REVOLUT)
+    )
     return connection
 
 
@@ -94,8 +102,9 @@ def test_bad_export_prints_the_error_and_returns_1(
     assert exit_code == 1
     assert captured.out == ""
     assert captured.err == (
-        f"penniless: failed to load {export_path}: Unknown source: export must be"
-        " from one of the sources Revolut CSV, SEB debit CSV, got none of them\n"
+        f"penniless: failed to load {export_path}: revolut: header must have the"
+        " columns Started Date, Completed Date, Description, Amount, Fee, Currency,"
+        " State, Balance\n"
     )
 
 
@@ -204,7 +213,6 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
             name="export.csv",
             ingested_at=NOW,
             account=ACCOUNT,
-            source="Revolut CSV",
         ),
         FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
         (),
@@ -217,7 +225,7 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
     assert captured.out == ""
     assert captured.err == (
         "penniless: failed to rebuild the transactions:"
-        " Revolut CSV, line 2: Amount must be a number, got 'abc'\n"
+        " revolut, line 2: Amount must be a number, got 'abc'\n"
     )
 
 
@@ -231,7 +239,6 @@ def test_list_prints_each_stored_transaction_and_the_count(
             name="export.csv",
             ingested_at=NOW,
             account=ACCOUNT,
-            source="Revolut CSV",
         ),
         b"export",
         (
@@ -269,7 +276,7 @@ def test_exports_prints_each_ingested_file_once(
 ) -> None:
     """The table of exports has one line for each export, in the order of ingestion.
 
-    The line has the time, the start of the hash, the source and the file
+    The line has the time, the start of the hash, the account and the file
     name. The name is the file name without its folder.
     """
     hashes = [
@@ -284,9 +291,9 @@ def test_exports_prints_each_ingested_file_once(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        source       name\n"
-        f"2026-12-17 10:00:00+00:00  {hashes[0]}  Revolut CSV  revolut-export.csv\n"
-        f"2026-12-17 10:00:00+00:00  {hashes[1]}  Revolut CSV"
+        "ingested at                sha256        account       name\n"
+        f"2026-12-17 10:00:00+00:00  {hashes[0]}  {ACCOUNT}  revolut-export.csv\n"
+        f"2026-12-17 10:00:00+00:00  {hashes[1]}  {ACCOUNT}"
         "  revolut-export-overlap.csv\n"
     )
 
@@ -306,7 +313,9 @@ def test_add_account_registers_the_account_one_time(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The second add of the same account tells that it is registered already."""
-    exit_codes = [run_cli(["add-account", "seb-debit"], connection) for _ in range(2)]
+    command = ["add-account", "seb-debit", "--type", "seb-debit"]
+
+    exit_codes = [run_cli(command, connection) for _ in range(2)]
 
     assert exit_codes == [0, 0]
     assert capsys.readouterr().out == (
@@ -319,7 +328,7 @@ def test_add_account_with_a_blank_name_is_a_usage_error(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A blank name prints the rule of the service and returns 2."""
-    exit_code = run_cli(["add-account", " "], connection)
+    exit_code = run_cli(["add-account", " ", "--type", "revolut"], connection)
 
     assert exit_code == 2
     assert capsys.readouterr().err == (
@@ -327,17 +336,62 @@ def test_add_account_with_a_blank_name_is_a_usage_error(
     )
 
 
-def test_accounts_prints_each_registered_account_and_the_count(
+def test_accounts_prints_each_registered_account_and_its_type(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The accounts command prints one name on each line, sorted."""
-    run_cli(["add-account", "seb-debit"], database)
+    """The table has one line for each account with its type, sorted by name."""
+    run_cli(["add-account", "seb", "--type", "seb-debit"], database)
     capsys.readouterr()
 
     exit_code = run_cli(["accounts"], database)
 
     assert exit_code == 0
-    assert capsys.readouterr().out == (f"{ACCOUNT}\nseb-debit\nlisted 2 accounts\n")
+    assert capsys.readouterr().out == (
+        "account       type\nrevolut-main  revolut\nseb           seb-debit\n"
+    )
+
+
+def test_add_account_with_a_different_type_prints_the_error_and_returns_1(
+    database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The type of a registered account does not change."""
+    exit_code = run_cli(["add-account", ACCOUNT, "--type", "seb-debit"], database)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err == (
+        "penniless: type of the account 'revolut-main' must stay 'revolut',"
+        " got 'seb-debit'\n"
+    )
+
+
+def test_add_account_with_an_unknown_type_names_the_types(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Argparse rejects a type that is not known, with code 2."""
+    with pytest.raises(SystemExit) as excinfo:
+        run_cli(["add-account", "x", "--type", "swedbank"], connection)
+
+    assert excinfo.value.code == 2
+    error = capsys.readouterr().err
+    assert all(account_type.value in error for account_type in AccountType)
+
+
+def test_ingest_of_an_export_of_another_account_prints_that_account(
+    database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The error tells which account has the export already."""
+    run_cli(["add-account", "revolut-b", "--type", "revolut"], database)
+    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    capsys.readouterr()
+
+    exit_code = run_cli(["ingest", str(FIXTURE), "--account", "revolut-b"], database)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err == (
+        f"penniless: failed to ingest {FIXTURE}: account must be 'revolut-main',"
+        " because the same export was ingested for it as 'revolut-export.csv',"
+        " got 'revolut-b'\n"
+    )
 
 
 def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
@@ -350,7 +404,7 @@ def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
     assert capsys.readouterr().err == (
         f"penniless: failed to ingest {FIXTURE}: account must be a registered"
         f" account, got 'revolut-mian'. Registered accounts: {ACCOUNT}. To add"
-        " one, use: penniless add-account NAME\n"
+        " one, use: penniless add-account NAME --type TYPE\n"
     )
 
 

@@ -6,6 +6,8 @@ from decimal import Decimal
 from typing import BinaryIO, Protocol
 
 from penniless.domain import (
+    Account,
+    AccountType,
     IngestedExport,
     MerchantList,
     Transaction,
@@ -75,7 +77,8 @@ class TransactionRepository(Protocol):
 
         The source row of each transaction must be in this export or in a
         stored export. A different source row is a bug. Then the method raises
-        an error that is not a ``StorageError``, and stores nothing.
+        an error that is not a ``StorageError``, and stores nothing. The same
+        applies to an export whose account is not registered.
 
         Args:
             export: The export that the transactions came from.
@@ -211,16 +214,18 @@ class TransactionRepository(Protocol):
         """
         ...
 
-    def add_account(self, account: str) -> bool:
+    def add_account(self, account: Account) -> bool:
         """Register an account, so that exports of that account can be ingested.
 
-        An account that is registered already stays as it is.
+        If an account with this name is registered already, it stays as it is,
+        also if its type is different.
 
         Args:
-            account: The name of the account. It is not blank.
+            account: The account.
 
         Returns:
-            True if the account is new, False if it was registered already.
+            True if the account is new, False if its name was registered
+            already.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -228,11 +233,11 @@ class TransactionRepository(Protocol):
         """
         ...
 
-    def list_accounts(self) -> tuple[str, ...]:
-        """Return the names of the registered accounts.
+    def list_accounts(self) -> tuple[Account, ...]:
+        """Return the registered accounts.
 
         Returns:
-            The names, sorted.
+            The accounts, sorted by name.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -697,56 +702,22 @@ class StorageError(Exception):
 
 
 class ExportReader(Protocol):
-    """Read an export from one source and give its transactions.
+    """Read the exports of one account type and give their transactions.
 
-    The core uses only this port. Each source, such as the Revolut CSV,
-    has its own adapter. The adapter knows the rules of the source (encoding,
-    columns, signs, fees and row states) and converts each row to the core
-    convention.
+    The core uses only this port. Each account type has its own adapter. The
+    adapter knows the rules of the source (encoding, columns, signs, fees and
+    row states) and converts each row to the core convention.
 
     The core keeps the bytes of each export and reads them again in a rebuild.
     Thus a fix in any part of the adapter applies to exports that are already
-    ingested.
-
-    The core can have an export reader for each of several sources. It uses
-    ``recognizes`` to find the export reader for a new export, and
-    ``source`` to find it again for a stored export.
+    ingested. If a bank changes the format of its exports, the adapter must
+    read the new format and also each earlier format. The same transaction
+    must get the same identity key from each format.
     """
 
     @property
-    def source(self) -> str:
-        """The name of the source, for example ``"Revolut CSV"``.
-
-        Each export reader has a different name. The core stores the name
-        with each export. A rebuild uses the name to find the export reader
-        that reads the stored export again.
-        """
-        ...
-
-    def recognizes(self, content: bytes) -> bool:
-        """Tell if the export comes from the source of this export reader.
-
-        The person who ingests an export does not tell its source. The file
-        name does not tell it reliably. Only the content of the export can
-        tell it, and only the adapter knows the format of its source. Thus
-        the core asks each export reader, and the core does not know the
-        format.
-
-        The method reads only as much of the export as it needs, for example
-        the header of a CSV file or the title of a sheet. It uses the same
-        rule that ``read`` uses for the start of the export. Thus if the
-        method returns True, ``read`` does not reject the start of the export.
-
-        Args:
-            content: The bytes of the export file.
-
-        Returns:
-            True if the start of the export has the format of this source,
-            for example its header or its title. False for any
-            other content, for example an empty export, an export of a
-            different source, text in a different encoding, or a binary
-            file. The method does not raise for such content.
-        """
+    def account_type(self) -> AccountType:
+        """The type of the accounts whose exports this export reader reads."""
         ...
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
@@ -776,11 +747,10 @@ class ExportReader(Protocol):
 
         Raises:
             InvalidExportError: If the export is bad, for example: the
-                encoding is wrong, the export is not valid in the format of
-                the source, the header does not have the columns of the
-                source, or a cell is not valid. If one row is bad, the error
-                gives the line of that row. Then the method returns no
-                transactions.
+                encoding is wrong, the export is from a different source, the
+                header does not have the columns of the source, or a cell is
+                not valid. If one row is bad, the error gives the line of that
+                row. Then the method returns no transactions.
         """
         ...
 
@@ -794,12 +764,12 @@ class InvalidExportError(Exception):
     stays available as ``__cause__``. Callers catch this error and not the
     errors of the libraries.
 
-    ``str(error)`` is ``"<source>, line <line>: <problem>"``, or
-    ``"<source>: <problem>"`` if the problem is not on one line.
+    ``str(error)`` is ``"<account type>, line <line>: <problem>"``, or
+    ``"<account type>: <problem>"`` if the problem is not on one line.
 
     Attributes:
-        source: The name of the source, for example ``"Revolut CSV"``, or
-            ``"Unknown source"`` if no export reader recognizes the export.
+        account_type: The account type of the export reader that read the
+            export.
         problem: What is wrong, for example
             ``"header must be present, got an empty file"``.
         line: The line in the export file where the problem is. The first
@@ -807,18 +777,20 @@ class InvalidExportError(Exception):
             whole export, for example a wrong header or a wrong encoding.
     """
 
-    def __init__(self, source: str, problem: str, line: int | None = None) -> None:
+    def __init__(
+        self, account_type: AccountType, problem: str, line: int | None = None
+    ) -> None:
         """Make the error and its message.
 
         Args:
-            source: The name of the source, for example ``"Revolut CSV"``.
+            account_type: The account type of the export reader.
             problem: What is wrong.
             line: The line in the export file where the problem is, or
                 ``None`` if the problem is in the whole export.
         """
-        location = source if line is None else f"{source}, line {line}"
+        location = account_type if line is None else f"{account_type}, line {line}"
         super().__init__(f"{location}: {problem}")
-        self.source = source
+        self.account_type = account_type
         self.problem = problem
         self.line = line
 

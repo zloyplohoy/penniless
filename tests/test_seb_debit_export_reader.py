@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
-from penniless.domain import IngestedExport, SourceRow, Transaction
+from penniless.domain import AccountType, IngestedExport, SourceRow, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "seb-debit-a"
@@ -22,7 +22,6 @@ EXPORT = IngestedExport(
     name="kontoutdrag 20261101-0900.csv",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
-    source="SEB debit CSV",
 )
 HEADER = "Booking date;Value date;Voucher number;Text;Amount;Balance"
 BOM = "﻿"
@@ -55,7 +54,7 @@ def assert_line_error(
     The format of str(err) is tested once, in test_ports.py. These tests check
     only what the adapter decides, so a change to the format does not break them.
     """
-    assert err.source == "SEB debit CSV"
+    assert err.account_type is AccountType.SEB_DEBIT
     assert err.line == line
     assert err.problem.startswith(f"{field} ")
     assert rest in err.problem
@@ -280,10 +279,12 @@ def test_the_text_and_the_voucher_number_keep_their_text(reader: ExportReader) -
 def test_a_column_that_is_not_an_seb_debit_column_does_not_stop_the_read(
     reader: ExportReader,
 ) -> None:
-    """A new column in the export changes no transaction."""
+    """A new column changes no transaction. The lines end with CRLF here."""
     with_note = export_of(row() + ";Lunch", header=HEADER + ";Note")
 
-    assert read(reader, with_note) == read(reader, export_of(row()))
+    assert read(reader, with_note.replace(b"\n", b"\r\n")) == read(
+        reader, export_of(row())
+    )
 
 
 def test_a_blank_line_is_not_a_row(reader: ExportReader) -> None:
@@ -477,24 +478,6 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
 @pytest.mark.parametrize(
     "content",
     [
-        pytest.param(HEADER.encode(), id="no-bom"),
-        pytest.param(f"{BOM}{HEADER};Note\r\n".encode(), id="extra-column-crlf"),
-        pytest.param(
-            "\n".join([HEADER, row(text="LÖN")]).encode("latin-1"),
-            id="later-line-not-utf8",
-        ),
-    ],
-)
-def test_recognizes_a_header_that_read_accepts(
-    reader: ExportReader, content: bytes
-) -> None:
-    """Only the header decides. A bad later line is an error of read."""
-    assert reader.recognizes(content) is True
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
         pytest.param(b"", id="empty"),
         pytest.param(BOM.encode(), id="only-bom"),
         pytest.param(HEADER.replace(";Text", "").encode(), id="missing-column"),
@@ -503,6 +486,7 @@ def test_recognizes_a_header_that_read_accepts(
         pytest.param(b"x" * (csv.field_size_limit() + 1), id="too-long-line"),
     ],
 )
-def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
-    """Content without the SEB debit header gives False and no error."""
-    assert reader.recognizes(content) is False
+def test_rejects_other_content(reader: ExportReader, content: bytes) -> None:
+    """Content without the SEB debit header is not an export of this account type."""
+    with pytest.raises(InvalidExportError):
+        read(reader, content)

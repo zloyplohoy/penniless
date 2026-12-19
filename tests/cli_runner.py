@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
+from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
@@ -48,7 +49,9 @@ def run_cli(
     return cli.run(
         argv,
         ingest_service=IngestService(
-            (RevolutExportReader(), SebDebitExportReader()), transactions, lambda: NOW
+            (RevolutExportReader(), SebDebitExportReader(), SebCreditExportReader()),
+            transactions,
+            lambda: NOW,
         ),
         list_service=ListService(transactions),
         report_service=ReportService(queries),

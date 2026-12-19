@@ -24,6 +24,8 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
+    Account,
+    AccountType,
     IngestedExport,
     Merchant,
     MerchantList,
@@ -54,7 +56,6 @@ EXPORT = IngestedExport(
     name="export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account="account-a",
-    source="Revolut CSV",
 )
 
 
@@ -72,7 +73,9 @@ def store(
         Transaction(*value, f"key-{line}", SourceRow(EXPORT.sha256, line))
         for value, line in zip(values, lines, strict=True)
     )
-    SQLiteTransactionRepository(connection).add_export(EXPORT, b"export", transactions)
+    repository = SQLiteTransactionRepository(connection)
+    repository.add_account(Account(EXPORT.account, AccountType.REVOLUT))
+    repository.add_export(EXPORT, b"export", transactions)
     return transactions
 
 

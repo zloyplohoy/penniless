@@ -29,7 +29,6 @@ class Source:
     """
 
     reader: ExportReader
-    name: str
     export: bytes
     bad_number: bytes
 
@@ -45,19 +44,16 @@ def seb_credit_with_text_belopp() -> bytes:
 SOURCES = {
     "revolut": Source(
         RevolutExportReader(),
-        "Revolut CSV",
         REVOLUT_EXPORT,
         REVOLUT_EXPORT.replace(b"-237.00", b"abc"),
     ),
     "seb-debit": Source(
         SebDebitExportReader(),
-        "SEB debit CSV",
         SEB_DEBIT_EXPORT,
         SEB_DEBIT_EXPORT.replace(b"-849.000", b"abc"),
     ),
     "seb-credit": Source(
         SebCreditExportReader(),
-        "SEB credit XLSX",
         xlsx(FIXTURE_ROWS),
         seb_credit_with_text_belopp(),
     ),
@@ -67,35 +63,19 @@ each_source = pytest.mark.parametrize(
 )
 
 
-def export_from(source: Source) -> IngestedExport:
-    """Build the register entry of an export from the source."""
-    return IngestedExport(
-        sha256="d" * 64,
-        name="export",
-        ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
-        account="account",
-        source=source.name,
-    )
-
-
-@each_source
-def test_source_is_the_source_of_its_errors(source: Source) -> None:
-    """The name of the source is the name that the errors of the adapter give.
-
-    An empty export has no header, so the error has no line.
-    """
-    with pytest.raises(InvalidExportError) as excinfo:
-        source.reader.read(b"", export_from(source))
-
-    assert source.reader.source == excinfo.value.source == source.name
-    assert excinfo.value.line is None
+EXPORT = IngestedExport(
+    sha256="d" * 64,
+    name="export",
+    ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    account="account",
+)
 
 
 @each_source
 def test_keeps_library_error_as_cause(source: Source) -> None:
     """The adapter raises with "from err", so a traceback shows the first error."""
     with pytest.raises(InvalidExportError) as excinfo:
-        source.reader.read(source.bad_number, export_from(source))
+        source.reader.read(source.bad_number, EXPORT)
 
     assert excinfo.value.__cause__ is not None
 
@@ -107,8 +87,16 @@ def test_keeps_library_error_as_cause(source: Source) -> None:
         for own, other in permutations(SOURCES, 2)
     ],
 )
-def test_does_not_recognize_an_export_of_another_source(
+def test_rejects_an_export_of_another_account_type(
     source: Source, other: Source
 ) -> None:
-    """Each reader gives False for the exports of the other sources."""
-    assert source.reader.recognizes(other.export) is False
+    """Thus an export cannot go to an account of the wrong type.
+
+    The error names the account type of the reader. The problem is not on one
+    line.
+    """
+    with pytest.raises(InvalidExportError) as excinfo:
+        source.reader.read(other.export, EXPORT)
+
+    assert excinfo.value.account_type is source.reader.account_type
+    assert excinfo.value.line is None

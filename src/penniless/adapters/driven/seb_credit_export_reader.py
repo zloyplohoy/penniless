@@ -16,13 +16,14 @@ from openpyxl.utils import get_column_letter
 from penniless.domain import (
     AMOUNT_LIMIT,
     AMOUNT_QUANTUM,
+    AccountType,
     IngestedExport,
     SourceRow,
     Transaction,
 )
 from penniless.ports import InvalidExportError
 
-_SOURCE = "SEB credit XLSX"
+_ACCOUNT_TYPE = AccountType.SEB_CREDIT
 _SHEET_NAMES = ("Transaktioner", "Transactions")
 _TITLES = ("Transaktionsexport", "Transactions Export")
 _DATA_COLUMNS = "ABCDEFG"
@@ -101,25 +102,7 @@ class SebCreditExportReader:
     in the language of its web page, and the reader accepts both languages.
     """
 
-    source = _SOURCE
-
-    @staticmethod
-    def recognizes(content: bytes) -> bool:
-        """Tell if the export has the first sheet and the title of the SEB credit XLSX.
-
-        Args:
-            content: The bytes of the export file. The method reads only the
-                list of sheets and the first row of the first sheet.
-
-        Returns:
-            True if ``read`` accepts the first sheet and its title, else
-            False.
-        """
-        try:
-            _check_title(_sheet_rows(content, max_row=1))
-        except InvalidExportError:
-            return False
-        return True
+    account_type = _ACCOUNT_TYPE
 
     @staticmethod
     def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
@@ -208,16 +191,14 @@ def _rows(content: bytes) -> tuple[_Row, ...]:
     )
 
 
-def _sheet_rows(
-    content: bytes, max_row: int | None = None
-) -> list[tuple[int, dict[str, object]]]:
+def _sheet_rows(content: bytes) -> list[tuple[int, dict[str, object]]]:
     try:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
         try:
             sheet_name = workbook.sheetnames[0]
             if sheet_name not in _SHEET_NAMES:
                 raise InvalidExportError(
-                    _SOURCE,
+                    _ACCOUNT_TYPE,
                     f"first sheet must be named {' or '.join(map(repr, _SHEET_NAMES))},"
                     f" got {sheet_name!r}",
                 )
@@ -228,9 +209,7 @@ def _sheet_rows(
             # openpyxl gives an empty row for each row that the file does not
             # have. Thus the count is the row number in the sheet.
             sheet_rows = []
-            for line, values in enumerate(
-                sheet.iter_rows(max_row=max_row, values_only=True), start=1
-            ):
+            for line, values in enumerate(sheet.iter_rows(values_only=True), start=1):
                 cells = {
                     get_column_letter(column): value
                     for column, value in enumerate(values, start=1)
@@ -243,7 +222,8 @@ def _sheet_rows(
             workbook.close()
     except _WORKBOOK_ERRORS as err:
         raise InvalidExportError(
-            _SOURCE, f"export must be an XLSX workbook, got the error {str(err)!r}"
+            _ACCOUNT_TYPE,
+            f"export must be an XLSX workbook, got the error {str(err)!r}",
         ) from err
 
 
@@ -252,7 +232,7 @@ def _check_title(sheet_rows: list[tuple[int, dict[str, object]]]) -> None:
     title = first_cells.get("A", "") if first_line == 1 else ""
     if title not in _TITLES:
         raise InvalidExportError(
-            _SOURCE,
+            _ACCOUNT_TYPE,
             f"cell A1 must be {' or '.join(map(repr, _TITLES))}, got {title!r}",
         )
 
@@ -263,7 +243,7 @@ def _cell_text(value: object, line: int, column: str) -> str:
     if isinstance(value, datetime):
         if value.time() != time.min:
             raise InvalidExportError(
-                _SOURCE,
+                _ACCOUNT_TYPE,
                 f"cell {column} must be a date without a time, got"
                 f" {value.isoformat(sep=' ')!r}",
                 line=line,
@@ -272,7 +252,7 @@ def _cell_text(value: object, line: int, column: str) -> str:
     if isinstance(value, int | float):
         return repr(value)
     raise InvalidExportError(
-        _SOURCE,
+        _ACCOUNT_TYPE,
         f"cell {column} must be text, a number or a date, got {type(value).__name__}",
         line=line,
     )
@@ -363,7 +343,8 @@ class _Walk:
     def take(self, kind: _Kind) -> _Row:
         if self.at_end():
             raise InvalidExportError(
-                _SOURCE, f"export must continue with {kind.value}, got no more rows"
+                _ACCOUNT_TYPE,
+                f"export must continue with {kind.value}, got no more rows",
             )
         row = self._rows[self._next]
         found = self._kinds[self._next]
@@ -411,7 +392,7 @@ class _Row:
         self.cells = cells
 
     def error(self, problem: str) -> InvalidExportError:
-        return InvalidExportError(_SOURCE, problem, line=self.line)
+        return InvalidExportError(_ACCOUNT_TYPE, problem, line=self.line)
 
     def data_row(self, section: str) -> _DataRow:
         extra_columns = [column for column in self.cells if column not in _COLUMN_NAMES]

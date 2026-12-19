@@ -140,6 +140,13 @@ Open item is decided, remove it from Open.
   transactions that services work with. **gold** = plain SQL views over silver, added when a screen needs one; no
   materialized gold tables unless a view gets slow or a frozen snapshot is needed.
 
+### D20 — An account has one type, and the type decides its export reader  (2026-12-19)
+- **Why:** an export stored under the wrong kind of account gives wrong transactions, and a source stored on
+  each export can disagree with its account.
+- **Means:** the core lists the account types. An account gets its type when it is registered and keeps it. Each
+  type has one export reader, which reads every format that its bank has used, because a rebuild reads old
+  exports again. An export belongs to one account and stores no type of its own.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin

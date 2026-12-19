@@ -40,7 +40,7 @@ from seb_credit_workbook import (
 )
 
 from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
-from penniless.domain import IngestedExport, Transaction
+from penniless.domain import AccountType, IngestedExport, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "seb-credit"
@@ -49,7 +49,6 @@ EXPORT = IngestedExport(
     name="transactions-2026-11-22-to-2026-10-01.xlsx",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
-    source="SEB credit XLSX",
 )
 SHEET = "xl/worksheets/sheet1.xml"
 
@@ -100,7 +99,7 @@ def assert_line_error(
 
     The format of str(err) is tested once, in test_ports.py.
     """
-    assert err.source == "SEB credit XLSX"
+    assert err.account_type is AccountType.SEB_CREDIT
     assert err.line == line
     assert err.problem.startswith(f"{field} ")
     assert rest in err.problem
@@ -520,27 +519,6 @@ def test_rejects_a_sheet_without_the_title_in_a1(
 
 
 @pytest.mark.parametrize(
-    "export",
-    [
-        pytest.param(export_of(FIXTURE_ROWS), id="swedish"),
-        pytest.param(
-            export_of(in_english(FIXTURE_ROWS), sheet_name="Transactions"),
-            id="english",
-        ),
-        pytest.param(changed_cell(13, 0, time(12, 30)), id="bad-later-cell"),
-    ],
-)
-def test_recognizes_the_first_sheet_and_its_title(
-    reader: ExportReader, export: bytes
-) -> None:
-    """Only the name of the first sheet and cell A1 decide.
-
-    A bad cell after the title is an error of read.
-    """
-    assert reader.recognizes(export) is True
-
-
-@pytest.mark.parametrize(
     "content",
     [
         pytest.param(b"", id="empty"),
@@ -551,6 +529,7 @@ def test_recognizes_the_first_sheet_and_its_title(
         pytest.param(xlsx([BLANK, *FIXTURE_ROWS]), id="title-in-row-2"),
     ],
 )
-def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
-    """Content without the sheet and the title of the SEB credit XLSX gives False."""
-    assert reader.recognizes(content) is False
+def test_rejects_other_content(reader: ExportReader, content: bytes) -> None:
+    """An export must have the sheet and the title of the SEB credit XLSX."""
+    with pytest.raises(InvalidExportError):
+        read(reader, content)
