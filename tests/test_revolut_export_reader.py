@@ -6,16 +6,14 @@ data row is line 2.
 """
 
 import csv
-import io
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import IngestedExport, SourceRow, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "revolut-a"
@@ -61,9 +59,9 @@ def row(
     )
 
 
-def export_of(*rows: str, header: str = HEADER) -> io.BytesIO:
+def export_of(*rows: str, header: str = HEADER) -> bytes:
     """Make an export from text lines."""
-    return io.BytesIO("\n".join([header, *rows]).encode("utf-8"))
+    return "\n".join([header, *rows]).encode("utf-8")
 
 
 def assert_line_error(
@@ -80,12 +78,9 @@ def assert_line_error(
     assert rest in err.problem
 
 
-def read(reader: ExportReader, export: BinaryIO) -> tuple[Transaction, ...]:
-    """Split the export into rows and convert the rows, as the ingest service does.
-
-    The rows come from EXPORT.
-    """
-    return reader.transactions(reader.rows(export), EXPORT)
+def read(reader: ExportReader, export: bytes) -> tuple[Transaction, ...]:
+    """Read the export with the register entry EXPORT."""
+    return reader.read(export, EXPORT)
 
 
 @pytest.fixture
@@ -184,7 +179,7 @@ def test_source_of_each_transaction_is_the_line_of_its_row(
     ]
 
 
-def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
+def keys(reader: ExportReader, export: bytes) -> list[str]:
     """Read the export and give the identity key of each transaction."""
     return [t.identity_key for t in read(reader, export)]
 
@@ -274,65 +269,40 @@ def test_an_overlapping_export_gives_the_same_keys(reader: ExportReader) -> None
     assert overlapping[1] not in first
 
 
-def test_rows_of_the_fixture_are_its_lines_after_the_header(
+def test_the_description_keeps_its_text_after_csv_unquoting(
     reader: ExportReader,
 ) -> None:
-    """Each line after the header gives one row, also a reverted or pending row.
+    """The quotes and the comma inside a quoted cell are part of its text."""
+    (only,) = read(reader, export_of(row(description='"Café ""Ö"", Söder"')))
 
-    The fixture has no quoted cells, so a split on commas gives the cells.
-    """
-    header, *lines = FIXTURE.read_text(encoding="utf-8").splitlines()
-    expected = tuple(
-        ExportRow(
-            line=number,
-            cells=dict(zip(header.split(","), line.split(","), strict=True)),
-        )
-        for number, line in enumerate(lines, start=2)
-    )
-
-    with FIXTURE.open("rb") as export:
-        rows = reader.rows(export)
-
-    assert rows == expected
-    assert {row.cells["State"] for row in rows} == {"COMPLETED", "REVERTED", "PENDING"}
+    assert only.description == 'Café "Ö", Söder'
 
 
-def test_rows_keep_the_text_of_each_cell(reader: ExportReader) -> None:
-    """A cell keeps its text after CSV unquoting. A number is not changed."""
-    export = export_of(row(description='"Café ""Ö"", Söder"', amount="-237.0"))
-
-    (only,) = reader.rows(export)
-
-    assert only.cells["Description"] == 'Café "Ö", Söder'
-    assert only.cells["Amount"] == "-237.0"
-
-
-def test_rows_keep_a_column_that_is_not_a_revolut_column(
+def test_a_column_that_is_not_a_revolut_column_does_not_stop_the_read(
     reader: ExportReader,
 ) -> None:
-    """A new column in the export stays in the rows and does not stop the read."""
-    rows = reader.rows(export_of(row() + ",Lunch", header=HEADER + ",Note"))
+    """A new column in the export changes no transaction."""
+    with_note = export_of(row() + ",Lunch", header=HEADER + ",Note")
 
-    assert list(rows[0].cells.items())[-1] == ("Note", "Lunch")
-    assert len(reader.transactions(rows, EXPORT)) == 1
+    assert read(reader, with_note) == read(reader, export_of(row()))
 
 
 def test_a_blank_line_is_not_a_row(reader: ExportReader) -> None:
     """A blank line gives no row. The next row keeps its own line."""
-    rows = reader.rows(export_of(row(), "", row(state="PENDING")))
+    result = read(reader, export_of(row(), "", row(balance="4448.33")))
 
-    assert [row.line for row in rows] == [2, 4]
-
-
-def test_header_only_export_gives_no_rows(reader: ExportReader) -> None:
-    """An export with only a header is valid and has no rows."""
-    assert reader.rows(export_of()) == ()
+    assert [t.source_row.line for t in result] == [2, 4]
 
 
-def test_rows_rejects_a_column_two_times(reader: ExportReader) -> None:
+def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
+    """An export with only a header is valid."""
+    assert read(reader, export_of()) == ()
+
+
+def test_rejects_a_column_two_times(reader: ExportReader) -> None:
     """Two columns with one name would lose a cell, so the header is bad."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(row() + ",0.00", header=HEADER + ",Fee"))
+        read(reader, export_of(row() + ",0.00", header=HEADER + ",Fee"))
 
     assert excinfo.value.line is None
     assert "Fee" in excinfo.value.problem
@@ -385,7 +355,7 @@ def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -
 
 def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
     """Revolut exports are UTF-8. The text is decoded in blocks, so there is no line."""
-    export = io.BytesIO("\n".join([HEADER, row(description="Café")]).encode("latin-1"))
+    export = "\n".join([HEADER, row(description="Café")]).encode("latin-1")
 
     with pytest.raises(InvalidExportError) as excinfo:
         read(reader, export)
@@ -464,30 +434,14 @@ def test_rejects_empty_value(reader: ExportReader, field: str, column: str) -> N
         pytest.param(row() + ",extra", "11", id="extra-cell"),
     ],
 )
-def test_rows_rejects_a_row_with_a_wrong_cell_count(
+def test_rejects_a_row_with_a_wrong_cell_count(
     reader: ExportReader, line: str, cell_count: str
 ) -> None:
     """Each row must have one cell for each column of the header."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(row(), line))
+        read(reader, export_of(row(), line))
 
     assert_line_error(excinfo.value, 3, "row", cell_count)
-
-
-def test_transactions_rejects_a_row_without_a_revolut_column(
-    reader: ExportReader,
-) -> None:
-    """A row that does not come from this reader can lack a column.
-
-    The error names the line of that row and the missing column.
-    """
-    (complete,) = reader.rows(export_of(row()))
-    cells = {column: text for column, text in complete.cells.items() if column != "Fee"}
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        reader.transactions((ExportRow(line=5, cells=cells),), EXPORT)
-
-    assert_line_error(excinfo.value, 5, "Fee", "missing")
 
 
 def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
@@ -529,11 +483,11 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
         ),
     ],
 )
-def test_recognizes_a_header_that_rows_accepts(
+def test_recognizes_a_header_that_read_accepts(
     reader: ExportReader, content: bytes
 ) -> None:
-    """Only the header decides. A bad later line is an error of rows."""
-    assert reader.recognizes(io.BytesIO(content)) is True
+    """Only the header decides. A bad later line is an error of read."""
+    assert reader.recognizes(content) is True
 
 
 @pytest.mark.parametrize(
@@ -547,7 +501,7 @@ def test_recognizes_a_header_that_rows_accepts(
 )
 def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
     """Content without the Revolut header gives False and no error."""
-    assert reader.recognizes(io.BytesIO(content)) is False
+    assert reader.recognizes(content) is False
 
 
 def pocket_move(product: str, amount: str, balance: str) -> str:
@@ -568,16 +522,14 @@ def test_a_move_to_a_pocket_is_not_a_transaction(reader: ExportReader) -> None:
     Each product has its own balance chain. The Savings rows come after the
     Current rows, as in real exports.
     """
-    rows = reader.rows(
-        export_of(
-            row(amount="-38.00", balance="1000.00"),
-            pocket_move("Current", "-10.00", "990.00"),
-            row(amount="-40.00", balance="950.00"),
-            pocket_move("Savings", "10.00", "10.00"),
-        )
+    export = export_of(
+        row(amount="-38.00", balance="1000.00"),
+        pocket_move("Current", "-10.00", "990.00"),
+        row(amount="-40.00", balance="950.00"),
+        pocket_move("Savings", "10.00", "10.00"),
     )
 
-    transactions = reader.transactions(rows, EXPORT)
+    transactions = read(reader, export)
 
     assert [t.amount for t in transactions] == [Decimal("-38.00"), Decimal("-40.00")]
 
@@ -589,48 +541,44 @@ def test_a_move_back_from_a_pocket_is_not_a_transaction(
 
     The pocket keeps 5.00. Neither move changes the money of the account.
     """
-    rows = reader.rows(
-        export_of(
-            pocket_move("Current", "-10.00", "990.00"),
-            row(
-                type_="Transfer",
-                started="2026-10-05 09:00:00",
-                description="From pocket SEK Savings to SEK",
-                amount="5.00",
-                balance="995.00",
-            ),
-            pocket_move("Savings", "10.00", "10.00"),
-            row(
-                type_="Transfer",
-                product="Savings",
-                started="2026-10-05 09:00:00",
-                description="From pocket SEK Savings to SEK",
-                amount="-5.00",
-                balance="5.00",
-            ),
-        )
+    export = export_of(
+        pocket_move("Current", "-10.00", "990.00"),
+        row(
+            type_="Transfer",
+            started="2026-10-05 09:00:00",
+            description="From pocket SEK Savings to SEK",
+            amount="5.00",
+            balance="995.00",
+        ),
+        pocket_move("Savings", "10.00", "10.00"),
+        row(
+            type_="Transfer",
+            product="Savings",
+            started="2026-10-05 09:00:00",
+            description="From pocket SEK Savings to SEK",
+            amount="-5.00",
+            balance="5.00",
+        ),
     )
 
-    assert reader.transactions(rows, EXPORT) == ()
+    assert read(reader, export) == ()
 
 
 def test_a_pocket_row_that_is_not_a_move_is_a_transaction(
     reader: ExportReader,
 ) -> None:
     """Interest on a pocket is money that the account gets."""
-    rows = reader.rows(
-        export_of(
-            row(
-                type_="Interest",
-                product="Savings",
-                description="Interest earned",
-                amount="0.12",
-                balance="10.12",
-            )
+    export = export_of(
+        row(
+            type_="Interest",
+            product="Savings",
+            description="Interest earned",
+            amount="0.12",
+            balance="10.12",
         )
     )
 
-    (transaction,) = reader.transactions(rows, EXPORT)
+    (transaction,) = read(reader, export)
 
     assert transaction.amount == Decimal("0.12")
     assert transaction.account == ACCOUNT
@@ -643,45 +591,39 @@ def test_a_transfer_without_an_opposite_row_on_a_pocket_is_a_transaction(
 
     The opposite row at the same second on the same product is not a move.
     """
-    rows = reader.rows(
-        export_of(
-            pocket_move("Current", "-10.00", "990.00"),
-            pocket_move("Current", "10.00", "1000.00"),
-        )
+    export = export_of(
+        pocket_move("Current", "-10.00", "990.00"),
+        pocket_move("Current", "10.00", "1000.00"),
     )
 
-    transactions = reader.transactions(rows, EXPORT)
+    transactions = read(reader, export)
 
     assert [t.amount for t in transactions] == [Decimal("-10.00"), Decimal("10.00")]
 
 
 def test_equal_moves_pair_one_to_one(reader: ExportReader) -> None:
     """Two equal moves at one second and a third Current side: one row stays."""
-    rows = reader.rows(
-        export_of(
-            pocket_move("Current", "-10.00", "990.00"),
-            pocket_move("Current", "-10.00", "980.00"),
-            pocket_move("Current", "-10.00", "970.00"),
-            pocket_move("Savings", "10.00", "10.00"),
-            pocket_move("Savings", "10.00", "20.00"),
-        )
+    export = export_of(
+        pocket_move("Current", "-10.00", "990.00"),
+        pocket_move("Current", "-10.00", "980.00"),
+        pocket_move("Current", "-10.00", "970.00"),
+        pocket_move("Savings", "10.00", "10.00"),
+        pocket_move("Savings", "10.00", "20.00"),
     )
 
-    (transaction,) = reader.transactions(rows, EXPORT)
+    (transaction,) = read(reader, export)
 
     assert transaction.source_row == SourceRow(sha256=EXPORT.sha256, line=4)
 
 
 def test_rejects_a_broken_balance_chain_of_a_pocket(reader: ExportReader) -> None:
     """The balance of a pocket row must follow the pocket row before it."""
-    rows = reader.rows(
-        export_of(
-            pocket_move("Savings", "10.00", "10.00"),
-            pocket_move("Savings", "10.00", "25.00"),
-        )
+    export = export_of(
+        pocket_move("Savings", "10.00", "10.00"),
+        pocket_move("Savings", "10.00", "25.00"),
     )
 
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.transactions(rows, EXPORT)
+        read(reader, export)
 
     assert_line_error(excinfo.value, 3, "Balance", "Savings")

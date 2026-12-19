@@ -2,7 +2,7 @@
 
 The CLI tests cover the commands. These tests only show that main connects
 the real adapters to the CLI, that the stored data stays in the database file
-between runs, that rebuild makes the transactions again from the stored rows,
+between runs, that rebuild makes the transactions again from the stored exports,
 that the report and the merchant commands read them, that main chooses the
 export reader for each export, and that main reads the arguments of the
 process when the caller gives none.
@@ -40,8 +40,8 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
 ) -> None:
     """Two overlapping exports give 5 and then 2 new transactions.
 
-    A third ingest of the first export adds none. The rebuild converts the
-    rows of both exports and stores 7 transactions, the same as the ingests.
+    A third ingest of the first export adds none. The rebuild reads
+    both exports again and stores 7 transactions, the same as the ingests.
     """
     database_path = tmp_path / "penniless.sqlite"
     add_accounts(database_path, "revolut-main")

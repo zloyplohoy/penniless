@@ -47,7 +47,7 @@ Read one export through the same code as ingestion, and report what ingestion wo
 - Confirming does the full work again. It does not use the numbers of the preview, because storage can
   change between preview and confirm. Idempotent ingestion (D7) makes this safe.
 - The CLI and a later UI call the same service method. Only the driving adapter is different (D3).
-- In a UI the export must be kept between preview and confirm. Bronze (D5, MVP steps 14–15) already keeps
+- In a UI the export must be kept between preview and confirm. Bronze (D19, MVP steps 14–15) already keeps
   raw exports with their hash, so the upload can go to bronze, the preview can show what would change in
   silver, and confirm can build silver from bronze. This is not decided.
 

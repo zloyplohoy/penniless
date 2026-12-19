@@ -48,14 +48,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser(
         "rebuild",
-        help="Convert the stored rows of all exports to transactions again,"
-        " and replace the stored transactions.",
+        help="Read all stored exports again, and replace the stored transactions.",
     )
     commands.add_parser("list", help="Print all stored transactions.")
     commands.add_parser(
         "exports",
-        help="Print the ingested exports, their sources and their row counts"
-        " as a table.",
+        help="Print the ingested exports and their sources as a table.",
     )
     add_merchant = commands.add_parser("add-merchant", help="Add a merchant.")
     add_merchant.add_argument("name", help="The name of the merchant.")
@@ -278,16 +276,11 @@ def _exports(list_service: ListService) -> int:
             export.sha256[:12],
             export.source,
             export.name,
-            str(len(list_service.list_rows(export.sha256))),
         )
         for export in list_service.list_exports()
     ]
 
-    print(
-        _table(
-            ("ingested at", "sha256", "source", "name", "rows"), lines, left_columns=4
-        )
-    )
+    print(_table(("ingested at", "sha256", "source", "name"), lines, left_columns=4))
     return 0
 
 

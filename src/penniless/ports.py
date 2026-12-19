@@ -6,7 +6,6 @@ from decimal import Decimal
 from typing import BinaryIO, Protocol
 
 from penniless.domain import (
-    ExportRow,
     IngestedExport,
     MerchantList,
     Transaction,
@@ -31,7 +30,7 @@ class StoredCounts:
 
 
 class TransactionRepository(Protocol):
-    """Store transactions with their exports and rows, and give them back.
+    """Store transactions and the exports they came from, and give them back.
 
     The core uses only this port. A storage adapter, such as one for SQLite,
     supplies the implementation.
@@ -40,21 +39,20 @@ class TransactionRepository(Protocol):
     def add_export(
         self,
         export: IngestedExport,
-        rows: tuple[ExportRow, ...],
+        content: bytes,
         transactions: tuple[Transaction, ...],
     ) -> StoredCounts:
-        """Store one ingested export, its rows and its transactions, or none of them.
+        """Store one ingested export, its bytes and its transactions, or none of them.
 
-        If the method cannot store the export, one of the rows or one of the
-        transactions, it stores none of them. Thus a failure does not leave
-        part of an export in the repository, and the register of exports
-        names only exports whose rows and transactions are stored.
+        If the method cannot store the export or one of the transactions, it
+        stores none of them. Thus a failure does not leave part of an export
+        in the repository, and the register of exports names only exports
+        whose bytes and transactions are stored.
 
         If the repository has an export with the same sha256, the method keeps
-        that first export with its name, ingested_at, account and rows. It
-        does not add a second export, and it does not store the rows again:
-        the same bytes give the same rows. It stores the transactions all the
-        same, by their identity.
+        that first export with its name, ingested_at and account. It does not
+        add a second export. It stores the transactions all the same, by their
+        identity.
 
         Two transactions are the same transaction if they have the same
         account and the same identity key. The method stores each transaction
@@ -75,15 +73,13 @@ class TransactionRepository(Protocol):
         stores each one as if it came in a later call. Thus the last one
         wins.
 
-        The source row of each transaction must be a row of this export or a
-        stored row of a stored export. A different source row is a bug. Then the
-        method raises an error that is not a ``StorageError``, and stores
-        nothing.
+        The source row of each transaction must be in this export or in a
+        stored export. A different source row is a bug. Then the method raises
+        an error that is not a ``StorageError``, and stores nothing.
 
         Args:
-            export: The export that the rows and the transactions came from.
-            rows: All rows of the export. Each row has a different line. The
-                tuple can be empty.
+            export: The export that the transactions came from.
+            content: The bytes of the export file, exactly as received.
             transactions: The transactions to store, in the order to store
                 them. The tuple can be empty.
 
@@ -95,7 +91,7 @@ class TransactionRepository(Protocol):
             StorageError: If the storage fails for a reason outside the app,
                 for example a full disk or a database file that a different
                 process uses. Then the method stores neither the export nor
-                its rows nor the transactions.
+                the transactions.
         """
         ...
 
@@ -107,7 +103,7 @@ class TransactionRepository(Protocol):
         The method stores the transactions by their identity, as
         ``add_export`` does, after it removes all stored transactions. Thus
         the repository has each transaction one time, with the source of the
-        values that it stores. The exports and their rows stay as they are.
+        values that it stores. The exports stay as they are.
         If the method cannot store one of the transactions, it keeps the
         transactions that were stored before the call.
 
@@ -115,10 +111,10 @@ class TransactionRepository(Protocol):
         names a removed transaction. Call ``replace_transfers`` after this
         method to store the links again.
 
-        The source row of each transaction must be a stored row of a stored
-        export. A different source row is a bug. Then the method raises an error
-        that is not a ``StorageError``, and keeps the transactions that were
-        stored before the call.
+        The source row of each transaction must be in a stored export. A
+        different source row is a bug. Then the method raises an error that is
+        not a ``StorageError``, and keeps the transactions that were stored
+        before the call.
 
         Args:
             transactions: The transactions to store, in the order to store
@@ -181,15 +177,18 @@ class TransactionRepository(Protocol):
         """
         ...
 
-    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
-        """Return the rows of one ingested export.
+    def export_content(self, sha256: str) -> bytes:
+        """Return the bytes of one ingested export, exactly as received.
+
+        The repository must have an export with this sha256. A different
+        sha256 is a bug. Then the method raises an error that is not a
+        ``StorageError``.
 
         Args:
             sha256: The SHA-256 hash of the export, as in ``IngestedExport``.
 
         Returns:
-            The rows of the export, in the order of their lines. An empty
-            tuple if the repository has no export with this sha256.
+            The bytes of the export file.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -698,16 +697,16 @@ class StorageError(Exception):
 
 
 class ExportReader(Protocol):
-    """Read an export from one source and give its rows and transactions.
+    """Read an export from one source and give its transactions.
 
     The core uses only this port. Each source, such as the Revolut CSV,
     has its own adapter. The adapter knows the rules of the source (encoding,
     columns, signs, fees and row states) and converts each row to the core
     convention.
 
-    The read has two steps. ``rows`` splits the export into rows and does not
-    change the text of a cell. ``transactions`` converts rows to transactions.
-    Thus the core can keep the rows and convert them again later.
+    The core keeps the bytes of each export and reads them again in a rebuild.
+    Thus a fix in any part of the adapter applies to exports that are already
+    ingested.
 
     The core can have an export reader for each of several sources. It uses
     ``recognizes`` to find the export reader for a new export, and
@@ -720,12 +719,11 @@ class ExportReader(Protocol):
 
         Each export reader has a different name. The core stores the name
         with each export. A rebuild uses the name to find the export reader
-        that converts the stored rows again. The stored rows are in the
-        format of their source, so only that export reader can convert them.
+        that reads the stored export again.
         """
         ...
 
-    def recognizes(self, export: BinaryIO) -> bool:
+    def recognizes(self, content: bytes) -> bool:
         """Tell if the export comes from the source of this export reader.
 
         The person who ingests an export does not tell its source. The file
@@ -735,16 +733,12 @@ class ExportReader(Protocol):
         format.
 
         The method reads only as much of the export as it needs, for example
-        the header of a CSV file or the title of a sheet. The caller owns the
-        stream. The method does not close it, and it does not move back to
-        the start. Thus the caller gives a new stream to each export reader.
-
-        The method uses the same rule that ``rows`` uses for the start of the
-        export. Thus if the method returns True, ``rows`` does not reject the
-        start of the export.
+        the header of a CSV file or the title of a sheet. It uses the same
+        rule that ``read`` uses for the start of the export. Thus if the
+        method returns True, ``read`` does not reject the start of the export.
 
         Args:
-            export: The export as a binary stream, at its start.
+            content: The bytes of the export file.
 
         Returns:
             True if the start of the export has the format of this source,
@@ -755,55 +749,20 @@ class ExportReader(Protocol):
         """
         ...
 
-    def rows(self, export: BinaryIO) -> tuple[ExportRow, ...]:
-        """Split one export into its rows.
-
-        The caller owns the stream: the caller opens it before the call and
-        closes it after the call. This method only reads the stream. It does
-        not close it.
+    def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
+        """Convert one export to transactions in the core convention.
 
         Args:
-            export: The export as a binary stream, for example a file opened
-                with ``open(path, "rb")`` or an ``io.BytesIO``. The adapter
-                decodes the bytes, because the encoding is a rule of the source.
+            content: The bytes of the export file. The adapter decodes them,
+                because the encoding is a rule of the source.
+            export: The register entry of the export. Each transaction gets
+                the account of the export.
 
         Returns:
-            All rows of the export in the order of the file, also the rows
-            that give no transaction. The read is all or nothing: the tuple
-            is complete before the method returns.
-
-            The adapter decides which lines of the export are rows. It keeps
-            each line that ``transactions`` needs, because a rebuild has only
-            the stored rows. For example, a CSV reader uses the header for
-            the column names and does not keep it as a row. A reader of a
-            report with sections keeps the title, section and total lines as
-            rows, because they tell the section of each line below them.
-
-        Raises:
-            InvalidExportError: If the export is bad, for example: the
-                encoding is wrong, the export is not valid in the format of
-                the source, the header is missing or does not have the
-                columns of the source, or a row has too few or too many
-                cells. Then the method returns no rows.
-        """
-        ...
-
-    def transactions(
-        self, rows: tuple[ExportRow, ...], export: IngestedExport
-    ) -> tuple[Transaction, ...]:
-        """Convert the rows of one export to transactions in the core convention.
-
-        Args:
-            rows: The rows of one export, in the order of the file, as
-                ``rows`` gives them.
-            export: The ingested export that the rows come from. Each
-                transaction gets the account of the export.
-
-        Returns:
-            The transactions in the order of the rows. Rows that moved no
-            money, or that are not complete, give no transaction. The
-            conversion is all or nothing: the tuple is complete before the
-            method returns.
+            The transactions in the order of their rows in the file. Rows that
+            moved no money, or that are not complete, give no transaction. The
+            read is all or nothing: the tuple is complete before the method
+            returns.
 
             The source row of each transaction is the sha256 of the export and
             the line of the row that gave the transaction.
@@ -816,10 +775,12 @@ class ExportReader(Protocol):
             an export that overlaps it gives the same keys again.
 
         Raises:
-            InvalidExportError: If a row is bad, for example a row without a
-                column that the source must have, or a cell that is not valid.
-                The error gives the line of that row. Then the method returns
-                no transactions.
+            InvalidExportError: If the export is bad, for example: the
+                encoding is wrong, the export is not valid in the format of
+                the source, the header does not have the columns of the
+                source, or a cell is not valid. If one row is bad, the error
+                gives the line of that row. Then the method returns no
+                transactions.
         """
         ...
 

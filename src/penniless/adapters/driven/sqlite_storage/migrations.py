@@ -191,6 +191,17 @@ MIGRATIONS: tuple[str, ...] = (
     WHERE k.kind <> 'transfer' AND tc.category_id IS NULL
     GROUP BY m.id, unassigned_key;
     """,
+    """
+    -- SQLite rejects this column if the table has a row. Thus the migration
+    -- stops, and does not lose an export whose bytes nobody stored.
+    ALTER TABLE exports ADD COLUMN content BLOB NOT NULL;
+    DELETE FROM transactions;
+    ALTER TABLE transactions DROP COLUMN export_row_id;
+    ALTER TABLE transactions
+        ADD COLUMN export_id INTEGER NOT NULL REFERENCES exports (id);
+    ALTER TABLE transactions ADD COLUMN line INTEGER NOT NULL;
+    DROP TABLE export_rows;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

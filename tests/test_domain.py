@@ -10,7 +10,6 @@ from itertools import permutations
 import pytest
 
 from penniless.domain import (
-    ExportRow,
     IngestedExport,
     Merchant,
     MerchantList,
@@ -184,30 +183,6 @@ def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
     """
     with pytest.raises(ValueError, match=field):
         replace(make_export(), **{field: value})
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        pytest.param("line", True, id="line-bool"),
-        pytest.param("line", 2.0, id="line-float"),
-        pytest.param("line", "2", id="line-str"),
-        pytest.param("cells", [("Type", "Deposit")], id="cells-list"),
-        pytest.param("cells", {1: "Deposit"}, id="cells-column-int"),
-        pytest.param("cells", {"Type": None}, id="cells-text-none"),
-    ],
-)
-def test_export_row_rejects_wrong_kinds(field: str, value: object) -> None:
-    """A value of the wrong type raises TypeError. The message names the field."""
-    with pytest.raises(TypeError, match=field):
-        replace(ExportRow(line=2, cells={}), **{field: value})
-
-
-@pytest.mark.parametrize("line", [0, -1])
-def test_export_row_rejects_a_line_before_the_first(line: int) -> None:
-    """The first line of a file is line 1."""
-    with pytest.raises(ValueError, match="line"):
-        ExportRow(line=line, cells={})
 
 
 @pytest.mark.parametrize(

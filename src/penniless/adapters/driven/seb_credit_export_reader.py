@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from typing import BinaryIO
+from io import BytesIO
 from xml.etree.ElementTree import ParseError
 
 from openpyxl import load_workbook
@@ -16,7 +16,6 @@ from openpyxl.utils import get_column_letter
 from penniless.domain import (
     AMOUNT_LIMIT,
     AMOUNT_QUANTUM,
-    ExportRow,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -65,7 +64,7 @@ _WORKBOOK_ERRORS = (zipfile.BadZipFile, KeyError, ParseError, ValueError)
 
 
 class SebCreditExportReader:
-    """Read an export of the SEB credit XLSX and give its rows and transactions.
+    """Read an export of the SEB credit XLSX and give its transactions.
 
     This class implements the `ExportReader` port. The export is a report
     with sections, not a table. The first section has the other events of the
@@ -74,11 +73,6 @@ class SebCreditExportReader:
     column header row, and the data rows follow. A note row with the exchange
     rate can follow a data row. Total rows end the sections. SEB exports only
     posted rows, so each data row gives a transaction.
-
-    The rows step does not know the sections. Thus each sheet row that is not
-    blank is a row, also the title, section, column header, note and total
-    rows. The transactions step needs these rows to find the section of each
-    data row, and a rebuild has only the stored rows.
 
     Belopp is in SEK, and a positive Belopp is a purchase. Thus the amount of
     a transaction is Belopp with the opposite sign. Valuta is the currency of
@@ -110,91 +104,54 @@ class SebCreditExportReader:
     source = _SOURCE
 
     @staticmethod
-    def recognizes(export: BinaryIO) -> bool:
+    def recognizes(content: bytes) -> bool:
         """Tell if the export has the first sheet and the title of the SEB credit XLSX.
 
         Args:
-            export: The export as a binary stream, at its start. The method
-                reads the list of sheets and the first row of the first
-                sheet. The caller owns the stream. This method does not
-                close it.
+            content: The bytes of the export file. The method reads only the
+                list of sheets and the first row of the first sheet.
 
         Returns:
-            True if ``rows`` accepts the first sheet and its title, else
+            True if ``read`` accepts the first sheet and its title, else
             False.
         """
         try:
-            _check_title(_sheet_rows(export, max_row=1))
+            _check_title(_sheet_rows(content, max_row=1))
         except InvalidExportError:
             return False
         return True
 
     @staticmethod
-    def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
-        """Split one SEB credit export into its rows.
+    def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
+        """Convert one SEB credit export to transactions.
 
         Args:
-            export: The export as a binary stream of an XLSX workbook. The
-                caller owns the stream. This method does not close it.
-
-        Returns:
-            One row for each row of the first sheet that has a cell with a
-            value, in the order of the sheet. The line of a row is its row
-            number in the sheet. The cells of a row are the cells with a
-            value, by column letter (``"A"``, ``"B"`` and so on). A text cell
-            keeps its text. A date cell gives the date as YYYY-MM-DD. A
-            number cell gives the ``repr`` of the number, so no digit is
-            lost, for example ``5595.030000000001``.
-
-        Raises:
-            InvalidExportError: If the export is not an XLSX workbook, its
-                first sheet or its cell A1 is not that of the SEB credit
-                XLSX, a date cell has a time, or a cell has a value that is
-                not text, a number or a date.
-        """
-        sheet_rows = _sheet_rows(export)
-        _check_title(sheet_rows)
-        return tuple(
-            ExportRow(
-                line=line,
-                cells={
-                    column: _cell_text(value, line, column)
-                    for column, value in values.items()
-                },
-            )
-            for line, values in sheet_rows
-        )
-
-    @staticmethod
-    def transactions(
-        rows: tuple[ExportRow, ...], export: IngestedExport
-    ) -> tuple[Transaction, ...]:
-        """Convert the rows of one SEB credit export to transactions.
-
-        Args:
-            rows: The rows of one export, in the order of the sheet.
-            export: The ingested export that the rows come from. Each
-                transaction gets the account of the export.
+            content: The bytes of the export file, an XLSX workbook.
+            export: The register entry of the export. Each transaction gets
+                the account of the export.
 
         Returns:
             One transaction for each data row, in the order of the rows. The
             started-on date is Datum, because that is the date of the
             purchase. Bokfört can be later. The source of each transaction is
-            the sha256 of the export and the line of its row.
+            the sha256 of the export and the row number in the sheet.
 
         Raises:
-            InvalidExportError: If the rows do not have the layout of the SEB
-                credit XLSX, a data row has a cell that is empty or not
-                valid, a Belopp is not a multiple of 0.01, or a total does
-                not agree with its rows. The error gives the line of the row
-                that is bad, or of the total that does not agree.
+            InvalidExportError: If the export is not an XLSX workbook, or its
+                first sheet or its cell A1 is not that of the SEB credit
+                XLSX. Also if a date cell has a time, a cell has a value that
+                is not text, a number or a date, the rows do not have the
+                layout of the SEB credit XLSX, a data row has a cell that is
+                empty or not valid, a Belopp is not a multiple of 0.01, or a
+                total does not agree with its rows. The error gives the line
+                of the row that is bad, or of the total that does not agree.
         """
-        walk = _Walk(rows)
+        walk = _Walk(_rows(content))
         walk.take(_Kind.TITLE)
         walk.take(_Kind.OTHER_EVENTS)
         data_rows = walk.section(_ACCOUNT_SECTION)
         purchase_sum_row = walk.take(_Kind.PURCHASE_SUM)
-        purchase_sum = _Row(purchase_sum_row).amount("G", "Summa köp/uttag")
+        purchase_sum = purchase_sum_row.amount("G", "Summa köp/uttag")
         _check_total(
             walk.take(_Kind.TOTAL),
             _sum_of(data_rows) + purchase_sum,
@@ -212,7 +169,7 @@ class SebCreditExportReader:
             )
             data_rows += card_rows
         if purchase_sum != card_totals:
-            raise _Row(purchase_sum_row).error(
+            raise purchase_sum_row.error(
                 f"Summa köp/uttag must be {card_totals} (the Totalt belopp of all"
                 f" cards), got {purchase_sum_row.cells['G']!r}"
             )
@@ -236,11 +193,26 @@ class SebCreditExportReader:
         return tuple(transactions)
 
 
+def _rows(content: bytes) -> tuple[_Row, ...]:
+    sheet_rows = _sheet_rows(content)
+    _check_title(sheet_rows)
+    return tuple(
+        _Row(
+            line,
+            {
+                column: _cell_text(value, line, column)
+                for column, value in values.items()
+            },
+        )
+        for line, values in sheet_rows
+    )
+
+
 def _sheet_rows(
-    export: BinaryIO, max_row: int | None = None
+    content: bytes, max_row: int | None = None
 ) -> list[tuple[int, dict[str, object]]]:
     try:
-        workbook = load_workbook(export, read_only=True, data_only=True)
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
         try:
             sheet_name = workbook.sheetnames[0]
             if sheet_name not in _SHEET_NAMES:
@@ -377,7 +349,7 @@ class _DataRow:
 
 
 class _Walk:
-    def __init__(self, rows: tuple[ExportRow, ...]) -> None:
+    def __init__(self, rows: tuple[_Row, ...]) -> None:
         self._rows = rows
         self._kinds = [_kind(row.cells) for row in rows]
         self._next = 0
@@ -388,7 +360,7 @@ class _Walk:
     def _next_is(self, kind: _Kind) -> bool:
         return not self.at_end() and self._kinds[self._next] is kind
 
-    def take(self, kind: _Kind) -> ExportRow:
+    def take(self, kind: _Kind) -> _Row:
         if self.at_end():
             raise InvalidExportError(
                 _SOURCE, f"export must continue with {kind.value}, got no more rows"
@@ -396,7 +368,7 @@ class _Walk:
         row = self._rows[self._next]
         found = self._kinds[self._next]
         if found is not kind:
-            raise _Row(row).error(
+            raise row.error(
                 f"row must be {kind.value}, got {found.value} with cells in"
                 f" {', '.join(row.cells)}"
             )
@@ -407,7 +379,7 @@ class _Walk:
         self.take(_Kind.HEADER)
         data_rows = []
         while self._next_is(_Kind.DATA):
-            data_rows.append(_Row(self.take(_Kind.DATA)).data_row(section))
+            data_rows.append(self.take(_Kind.DATA).data_row(section))
             if self._next_is(_Kind.NOTE):
                 self.take(_Kind.NOTE)
         return data_rows
@@ -417,10 +389,10 @@ def _sum_of(data_rows: list[_DataRow]) -> Decimal:
     return sum((row.belopp for row in data_rows), start=Decimal(0))
 
 
-def _check_total(total_row: ExportRow, expected: Decimal, meaning: str) -> Decimal:
-    total = _Row(total_row).amount("G", "Totalt belopp")
+def _check_total(total_row: _Row, expected: Decimal, meaning: str) -> Decimal:
+    total = total_row.amount("G", "Totalt belopp")
     if total != expected:
-        raise _Row(total_row).error(
+        raise total_row.error(
             f"Totalt belopp must be {expected} ({meaning}), got"
             f" {total_row.cells['G']!r}"
         )
@@ -434,17 +406,15 @@ def _identity_number(number: Decimal) -> str:
 
 
 class _Row:
-    def __init__(self, export_row: ExportRow) -> None:
-        self.line = export_row.line
-        self._cells = export_row.cells
+    def __init__(self, line: int, cells: dict[str, str]) -> None:
+        self.line = line
+        self.cells = cells
 
     def error(self, problem: str) -> InvalidExportError:
         return InvalidExportError(_SOURCE, problem, line=self.line)
 
     def data_row(self, section: str) -> _DataRow:
-        extra_columns = [
-            column for column in self._cells if column not in _COLUMN_NAMES
-        ]
+        extra_columns = [column for column in self.cells if column not in _COLUMN_NAMES]
         if extra_columns:
             raise self.error(
                 f"row must have cells only in columns A to G, got cells in"
@@ -453,7 +423,7 @@ class _Row:
         started_on = self.date_of("A")
         posted_on = self.date_of("B")
         description = self.non_empty_cell("C")
-        city = self._cells.get("D", "")
+        city = self.cells.get("D", "")
         currency = self.non_empty_cell("E")
         foreign_amount = self.decimal("F", _COLUMN_NAMES["F"])
         belopp = self.amount("G", _COLUMN_NAMES["G"])
@@ -475,7 +445,7 @@ class _Row:
         )
 
     def non_empty_cell(self, column: str, field: str | None = None) -> str:
-        cell_text = self._cells.get(column, "")
+        cell_text = self.cells.get(column, "")
         if cell_text == "":
             raise self.error(f"{field or _COLUMN_NAMES[column]} must not be empty")
         return cell_text
@@ -500,7 +470,7 @@ class _Row:
         return number
 
     def amount(self, column: str, field: str) -> Decimal:
-        cell_text = self._cells.get(column, "")
+        cell_text = self.cells.get(column, "")
         number = self.decimal(column, field)
         # The limit check comes first. Then quantize cannot fail, because
         # the result has fewer digits than the decimal context allows.

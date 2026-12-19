@@ -19,7 +19,6 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import BinaryIO
 from xml.etree.ElementTree import ParseError
 
 import pytest
@@ -41,7 +40,7 @@ from seb_credit_workbook import (
 )
 
 from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
-from penniless.domain import ExportRow, IngestedExport, Transaction
+from penniless.domain import IngestedExport, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "seb-credit"
@@ -55,24 +54,24 @@ EXPORT = IngestedExport(
 SHEET = "xl/worksheets/sheet1.xml"
 
 
-def export_of(rows: list[SheetRow], *, sheet_name: str = "Transaktioner") -> BinaryIO:
+def export_of(rows: list[SheetRow], *, sheet_name: str = "Transaktioner") -> bytes:
     """Make an export from sheet rows."""
-    return io.BytesIO(xlsx(rows, sheet_name=sheet_name))
+    return xlsx(rows, sheet_name=sheet_name)
 
 
-def changed(line: int, row: SheetRow, rows: list[SheetRow] = FIXTURE_ROWS) -> BinaryIO:
+def changed(line: int, row: SheetRow, rows: list[SheetRow] = FIXTURE_ROWS) -> bytes:
     """Make an export from the rows, with a different row on one line."""
     return export_of([*rows[: line - 1], row, *rows[line:]])
 
 
-def changed_cell(line: int, column: int, value: Cell) -> BinaryIO:
+def changed_cell(line: int, column: int, value: Cell) -> bytes:
     """Make the fixture export with a different value in one cell."""
     row = list(FIXTURE_ROWS[line - 1])
     row[column] = value
     return changed(line, row)
 
 
-def with_part(name: str, change: Callable[[bytes], bytes]) -> BinaryIO:
+def with_part(name: str, change: Callable[[bytes], bytes]) -> bytes:
     """Make the fixture export with one part of its ZIP archive changed."""
     content = io.BytesIO()
     with (
@@ -82,8 +81,7 @@ def with_part(name: str, change: Callable[[bytes], bytes]) -> BinaryIO:
         for part in source.namelist():
             part_bytes = source.read(part)
             target.writestr(part, change(part_bytes) if part == name else part_bytes)
-    content.seek(0)
-    return content
+    return content.getvalue()
 
 
 def zip_of(parts: dict[str, str]) -> bytes:
@@ -108,12 +106,12 @@ def assert_line_error(
     assert rest in err.problem
 
 
-def read(reader: ExportReader, export: BinaryIO) -> tuple[Transaction, ...]:
-    """Split the export into rows and convert the rows, as the ingest service does."""
-    return reader.transactions(reader.rows(export), EXPORT)
+def read(reader: ExportReader, export: bytes) -> tuple[Transaction, ...]:
+    """Read the export with the register entry EXPORT."""
+    return reader.read(export, EXPORT)
 
 
-def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
+def keys(reader: ExportReader, export: bytes) -> list[str]:
     """Read the export and give the identity key of each transaction."""
     return [t.identity_key for t in read(reader, export)]
 
@@ -378,33 +376,12 @@ def test_an_error_does_not_show_the_cardholder(reader: ExportReader) -> None:
     assert "Exempel" not in str(excinfo.value)
 
 
-@pytest.mark.parametrize(
-    ("rows", "wanted"),
-    [
-        pytest.param(18, "Totalt belopp", id="ends-in-a-section"),
-    ],
-)
-def test_rejects_rows_that_end_too_early(
-    reader: ExportReader, rows: int, wanted: str
-) -> None:
-    """Stored rows that end before the layout is complete have no line."""
-    all_rows = reader.rows(export_of(FIXTURE_ROWS))
-    first_rows = tuple(row for row in all_rows if row.line <= rows)
-
+def test_rejects_an_export_that_ends_too_early(reader: ExportReader) -> None:
+    """An export that ends inside a section has no line to name."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.transactions(first_rows, EXPORT)
+        read(reader, export_of(FIXTURE_ROWS[:18]))
 
-    assert_line_error(excinfo.value, None, "export", wanted)
-
-
-def test_rejects_rows_without_the_title(reader: ExportReader) -> None:
-    """The stored rows of an export must start with the title row."""
-    rows = reader.rows(export_of(FIXTURE_ROWS))
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        reader.transactions(rows[1:], EXPORT)
-
-    assert_line_error(excinfo.value, 3, "row", "the title row")
+    assert_line_error(excinfo.value, None, "export", "Totalt belopp")
 
 
 @pytest.mark.parametrize(
@@ -450,50 +427,25 @@ def test_rejects_a_data_row_with_a_cell_after_g(reader: ExportReader) -> None:
     assert_line_error(excinfo.value, 13, "row", "cells in H")
 
 
-def test_rows_are_the_sheet_rows_that_are_not_blank(reader: ExportReader) -> None:
-    """Each sheet row with a value gives a row. Its line is the row number."""
-    rows = reader.rows(export_of(FIXTURE_ROWS))
-
-    assert [row.line for row in rows] == [
-        line for line in range(1, 28) if line not in (2, 9, 20, 27)
-    ]
-
-
-def test_rows_keep_the_cells_with_a_value_by_column_letter(
-    reader: ExportReader,
-) -> None:
-    """A date gives YYYY-MM-DD. A number gives its repr, with all its digits."""
-    rows = {row.line: row for row in reader.rows(export_of(FIXTURE_ROWS))}
-
-    assert rows[7] == ExportRow(line=7, cells={"C": "Summa köp/uttag", "G": "6292.84"})
-    assert rows[10].cells == {"A": CARD_1, "B": CARDHOLDER_1}
-    assert rows[24].cells == {
-        "A": "2026-10-03",
-        "B": "2026-10-04",
-        "C": "HOTEL BOOKING",
-        "D": "AMSTERDAM",
-        "E": "SEK",
-        "F": "0",
-        "G": "5595.030000000001",
-    }
-
-
-def test_rows_keep_a_cell_in_any_column(reader: ExportReader) -> None:
-    """The rows step does not know the layout, so it keeps all cells."""
+def test_rejects_a_cell_outside_the_layout(reader: ExportReader) -> None:
+    """A value in a column that the layout does not have is not skipped."""
     row = [*FIXTURE_ROWS[26], "", "late"]
 
-    (*_, last) = reader.rows(changed(27, row))
+    with pytest.raises(InvalidExportError) as excinfo:
+        read(reader, changed(27, row))
 
-    assert last == ExportRow(line=27, cells={"J": "late"})
+    assert_line_error(excinfo.value, 27, "row", "cells in J")
 
 
 def test_a_missing_sheet_row_keeps_the_line_of_the_next_row(
     reader: ExportReader,
 ) -> None:
     """Openpyxl does not write a row without cells. The row after it keeps its line."""
-    rows = reader.rows(export_of([*FIXTURE_ROWS[:3], [], [], *FIXTURE_ROWS[3:]]))
+    lines = [t.source_row.line for t in read(reader, export_of(FIXTURE_ROWS))]
 
-    assert [row.line for row in rows][:4] == [1, 3, 6, 7]
+    result = read(reader, export_of([*FIXTURE_ROWS[:3], [], [], *FIXTURE_ROWS[3:]]))
+
+    assert [t.source_row.line for t in result] == [line + 2 for line in lines]
 
 
 @pytest.mark.parametrize(
@@ -507,12 +459,12 @@ def test_a_missing_sheet_row_keeps_the_line_of_the_next_row(
         pytest.param(time(12, 30), "text, a number or a date, got time", id="time"),
     ],
 )
-def test_rows_rejects_a_cell_that_is_not_text_a_number_or_a_date(
+def test_rejects_a_cell_that_is_not_text_a_number_or_a_date(
     reader: ExportReader, value: Cell, rule: str
 ) -> None:
     """The error names the line and the cell. Another type would lose its meaning."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(changed_cell(13, 0, value))
+        read(reader, changed_cell(13, 0, value))
 
     assert_line_error(excinfo.value, 13, "cell A", rule)
 
@@ -520,8 +472,8 @@ def test_rows_rejects_a_cell_that_is_not_text_a_number_or_a_date(
 @pytest.mark.parametrize(
     ("export", "cause"),
     [
-        pytest.param(io.BytesIO(b""), zipfile.BadZipFile, id="empty"),
-        pytest.param(io.BytesIO(zip_of({"a.txt": "a"})), KeyError, id="not-workbook"),
+        pytest.param(b"", zipfile.BadZipFile, id="empty"),
+        pytest.param(zip_of({"a.txt": "a"}), KeyError, id="not-workbook"),
         pytest.param(with_part(SHEET, lambda _: b"<oops"), ParseError, id="bad-xml"),
         pytest.param(
             with_part(SHEET, lambda xml: xml.replace(b"<v>330</v>", b"<v>abc</v>")),
@@ -530,21 +482,21 @@ def test_rows_rejects_a_cell_that_is_not_text_a_number_or_a_date(
         ),
     ],
 )
-def test_rows_rejects_an_export_that_is_not_a_workbook(
-    reader: ExportReader, export: BinaryIO, cause: type[Exception]
+def test_rejects_an_export_that_is_not_a_workbook(
+    reader: ExportReader, export: bytes, cause: type[Exception]
 ) -> None:
     """The error of openpyxl becomes the cause of an InvalidExportError."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export)
+        read(reader, export)
 
     assert_line_error(excinfo.value, None, "export", "XLSX workbook")
     assert isinstance(excinfo.value.__cause__, cause)
 
 
-def test_rows_rejects_a_different_first_sheet(reader: ExportReader) -> None:
+def test_rejects_a_different_first_sheet(reader: ExportReader) -> None:
     """The first sheet must have the name that SEB gives it."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(FIXTURE_ROWS, sheet_name="Sheet"))
+        read(reader, export_of(FIXTURE_ROWS, sheet_name="Sheet"))
 
     assert_line_error(excinfo.value, None, "first sheet", "'Sheet'")
 
@@ -557,12 +509,12 @@ def test_rows_rejects_a_different_first_sheet(reader: ExportReader) -> None:
         pytest.param([label("Kontoutdrag")], "'Kontoutdrag'", id="other-title"),
     ],
 )
-def test_rows_rejects_a_sheet_without_the_title_in_a1(
+def test_rejects_a_sheet_without_the_title_in_a1(
     reader: ExportReader, rows: list[SheetRow], got: str
 ) -> None:
     """Cell A1 must be the title of the export."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(rows))
+        read(reader, export_of(rows))
 
     assert_line_error(excinfo.value, None, "cell A1", got)
 
@@ -579,11 +531,11 @@ def test_rows_rejects_a_sheet_without_the_title_in_a1(
     ],
 )
 def test_recognizes_the_first_sheet_and_its_title(
-    reader: ExportReader, export: BinaryIO
+    reader: ExportReader, export: bytes
 ) -> None:
     """Only the name of the first sheet and cell A1 decide.
 
-    A bad cell after the title is an error of rows.
+    A bad cell after the title is an error of read.
     """
     assert reader.recognizes(export) is True
 
@@ -593,7 +545,7 @@ def test_recognizes_the_first_sheet_and_its_title(
     [
         pytest.param(b"", id="empty"),
         pytest.param(zip_of({"a.txt": "a"}), id="zip-that-is-not-a-workbook"),
-        pytest.param(with_part(SHEET, lambda _: b"<oops").read(), id="bad-xml"),
+        pytest.param(with_part(SHEET, lambda _: b"<oops"), id="bad-xml"),
         pytest.param(xlsx(FIXTURE_ROWS, sheet_name="Sheet"), id="other-sheet-name"),
         pytest.param(xlsx([label("Kontoutdrag")]), id="other-title"),
         pytest.param(xlsx([BLANK, *FIXTURE_ROWS]), id="title-in-row-2"),
@@ -601,4 +553,4 @@ def test_recognizes_the_first_sheet_and_its_title(
 )
 def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
     """Content without the sheet and the title of the SEB credit XLSX gives False."""
-    assert reader.recognizes(io.BytesIO(content)) is False
+    assert reader.recognizes(content) is False

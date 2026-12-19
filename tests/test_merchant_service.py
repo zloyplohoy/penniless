@@ -28,7 +28,6 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
-    ExportRow,
     IngestedExport,
     Merchant,
     MerchantList,
@@ -111,7 +110,7 @@ def store(connection: sqlite3.Connection, *descriptions: str) -> None:
             account="account-a",
             source="Revolut CSV",
         ),
-        tuple(ExportRow(line=line, cells={}) for line in lines),
+        b"export",
         tuple(
             Transaction(
                 account="account-a",

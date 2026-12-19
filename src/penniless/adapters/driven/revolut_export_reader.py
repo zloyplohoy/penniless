@@ -7,14 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from io import TextIOWrapper
-from typing import BinaryIO
+from io import BytesIO, TextIOWrapper
 from zoneinfo import ZoneInfo
 
 from penniless.domain import (
     AMOUNT_LIMIT,
     AMOUNT_QUANTUM,
-    ExportRow,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -43,11 +41,11 @@ _TRANSFER_TYPE = "Transfer"
 
 
 class RevolutExportReader:
-    """Read an export of the Revolut CSV and give its rows and transactions.
+    """Read an export of the Revolut CSV and give its transactions.
 
-    This class implements the `ExportReader` port. It gives all rows, but it
-    converts only completed rows to transactions. It skips reverted and
-    pending rows, because they moved no money or can still change. The core
+    This class implements the `ExportReader` port. It converts only completed
+    rows to transactions. It skips reverted and pending rows, because they
+    moved no money or can still change. The core
     accepts only SEK, so a row in a different currency stops the conversion.
     The balance of each completed row must agree with the balance of the
     completed row before it on the same product.
@@ -77,89 +75,49 @@ class RevolutExportReader:
     source = _SOURCE
 
     @staticmethod
-    def recognizes(export: BinaryIO) -> bool:
+    def recognizes(content: bytes) -> bool:
         """Tell if the export has the header of the Revolut CSV.
 
         Args:
-            export: The export as a binary stream, at its start. The method
-                reads only its first line. The caller owns the stream. This
-                method does not close it.
+            content: The bytes of the export file. The method reads only the
+                first line.
 
         Returns:
-            True if ``rows`` accepts the header of the export, else False.
+            True if ``read`` accepts the header of the export, else False.
         """
         try:
-            _checked_header(export)
+            _checked_header(BytesIO(content))
         except InvalidExportError:
             return False
         return True
 
     @staticmethod
-    def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
-        """Split one Revolut export into its rows.
+    def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
+        """Convert one Revolut export to transactions.
 
         Args:
-            export: The export as a binary stream of UTF-8 text. The caller
-                owns the stream. This method does not close it.
-
-        Returns:
-            All rows of the export, in the order of the file. Each row has a
-            cell for each column of the header. A blank line is not a row.
-
-        Raises:
-            InvalidExportError: If the export is not UTF-8 or not valid CSV,
-                if the header is missing, has a column two times, or does not
-                have a Revolut column, or if a row has too few or too many
-                cells.
-        """
-        header = _checked_header(export)
-        export_text = TextIOWrapper(export, encoding=_ENCODING, newline="")
-        csv_reader = csv.reader(export_text)
-        try:
-            rows = (
-                _export_row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
-                for cells in csv_reader
-                if cells
-            )
-            return tuple(rows)
-        except UnicodeDecodeError as err:
-            raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
-        except csv.Error as err:
-            raise InvalidExportError(
-                _SOURCE,
-                f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num + _HEADER_LINE_COUNT,
-            ) from err
-        finally:
-            export_text.detach()
-
-    @staticmethod
-    def transactions(
-        rows: tuple[ExportRow, ...], export: IngestedExport
-    ) -> tuple[Transaction, ...]:
-        """Convert the rows of one Revolut export to transactions.
-
-        Args:
-            rows: The rows of one export, in the order of the file.
-            export: The ingested export that the rows come from. Each
-                transaction gets the account of the export.
+            content: The bytes of the export file, as UTF-8 text.
+            export: The register entry of the export. Each transaction gets
+                the account of the export.
 
         Returns:
             The transactions of the completed rows, in the order of the rows.
             The amount of each transaction includes its fee. The source of
             each transaction is the sha256 of the export and the line of its
-            row.
+            row. A blank line is not a row.
 
         Raises:
-            InvalidExportError: If a row is bad. A row is bad if it does not
-                have a Revolut column, has an unknown state, a currency that
-                is not SEK, a cell that is empty or not valid, or a balance
-                that does not agree with the balance before it.
+            InvalidExportError: If the export is not UTF-8 or not valid CSV,
+                or if the header is missing, has a column two times, or does
+                not have a Revolut column. Also if a row is bad. A row is bad
+                if it has too few or too many cells, an unknown state, a
+                currency that is not SEK, a cell that is empty or not valid,
+                or a balance that does not agree with the balance before it.
         """
-        return tuple(_transactions(rows, export))
+        return tuple(_transactions(_rows(content), export))
 
 
-def _checked_header(export: BinaryIO) -> list[str]:
+def _checked_header(export: BytesIO) -> list[str]:
     try:
         header_text = export.readline().decode(_ENCODING)
     except UnicodeDecodeError as err:
@@ -187,14 +145,35 @@ def _checked_header(export: BinaryIO) -> list[str]:
     return header
 
 
-def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
+def _rows(content: bytes) -> tuple[_Row, ...]:
+    export = BytesIO(content)
+    header = _checked_header(export)
+    export_text = TextIOWrapper(export, encoding=_ENCODING, newline="")
+    csv_reader = csv.reader(export_text)
+    try:
+        return tuple(
+            _row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
+            for cells in csv_reader
+            if cells
+        )
+    except UnicodeDecodeError as err:
+        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+    except csv.Error as err:
+        raise InvalidExportError(
+            _SOURCE,
+            f"row must be valid CSV, got the error {str(err)!r}",
+            line=csv_reader.line_num + _HEADER_LINE_COUNT,
+        ) from err
+
+
+def _row(header: list[str], cells: list[str], line: int) -> _Row:
     if len(cells) != len(header):
         raise InvalidExportError(
             _SOURCE,
             f"row must have {len(header)} cells, got {len(cells)}",
             line=line,
         )
-    return ExportRow(line=line, cells=dict(zip(header, cells, strict=True)))
+    return _Row(line, dict(zip(header, cells, strict=True)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +192,7 @@ class _CompletedRow:
 
 
 def _transactions(
-    rows: tuple[ExportRow, ...], export: IngestedExport
+    rows: tuple[_Row, ...], export: IngestedExport
 ) -> Iterator[Transaction]:
     completed = tuple(_completed_rows(rows))
     moves = _pocket_moves(completed)
@@ -240,11 +219,9 @@ def _transactions(
         )
 
 
-def _completed_rows(rows: tuple[ExportRow, ...]) -> Iterator[_CompletedRow]:
+def _completed_rows(rows: tuple[_Row, ...]) -> Iterator[_CompletedRow]:
     previous_balances: dict[str, Decimal] = {}
-    for export_row in rows:
-        row = _Row(export_row)
-
+    for row in rows:
         if row.state() is not _State.COMPLETED:
             continue
         currency = row.cell("Currency")
@@ -308,12 +285,9 @@ class _State(StrEnum):
 
 
 class _Row:
-    def __init__(self, export_row: ExportRow) -> None:
-        self.line = export_row.line
-        for column in _REQUIRED_COLUMNS:
-            if column not in export_row.cells:
-                raise self.error(f"{column} is missing")
-        self._cells = export_row.cells
+    def __init__(self, line: int, cells: dict[str, str]) -> None:
+        self.line = line
+        self._cells = cells
 
     def error(self, problem: str) -> InvalidExportError:
         return InvalidExportError(_SOURCE, problem, line=self.line)

@@ -7,7 +7,7 @@ Nothing in it is decided (`architecture.md`). Some items refer to code that #78 
 ## Code that would let more tests go
 
 - **Share one CSV module between the two CSV readers.** `revolut_export_reader.py` and
-  `seb_debit_export_reader.py` repeat `recognizes`, `rows`, `_checked_header`, `_export_row`, and the
+  `seb_debit_export_reader.py` repeat `recognizes`, `_rows`, `_checked_header`, `_row`, and the
   `_Row` helpers `error`, `cell`, `non_empty_cell`, and `decimal`. They differ only in the source name, the
   delimiter, the encoding (`utf-8` or `utf-8-sig`), and the columns. With one module, about 11 tests per
   reader become one parametrized set over both readers: header only, blank line, a column two times, cell
@@ -17,8 +17,6 @@ Nothing in it is decided (`architecture.md`). Some items refer to code that #78 
   debit, the cell check in SEB credit, and `_Row.money` in Revolut. Either share one helper, or let each
   reader turn the `ValueError` from `Transaction` into an `InvalidExportError` that names the line.
 - **Share `_identity_number`.** The function is the same in all three readers.
-- **Count export rows without reading them.** `_exports` in `cli.py` reads every row of every export to
-  count the rows. A row count from the port removes that read.
 
 ## Decisions for the owner
 
@@ -41,7 +39,5 @@ Nothing in it is decided (`architecture.md`). Some items refer to code that #78 
 - **Card totals in SEB credit.** No test has a wrong total on the second card only. A mutation that skips
   the check for each card after the first passes the tests. The Summa check still rejects such a file, but
   at another line.
-- **Two rows on one line.** `UNIQUE (export_id, line)` is guarded only by the migration-hash test. No reader
-  can give two rows on one line.
 - **An `OSError` during a merchant import.** The CLI has a test that an `OSError` after the open is not
   caught for `ingest`, but not for `import-merchants`.
