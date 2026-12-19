@@ -19,6 +19,8 @@ from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
 from penniless.domain import (
+    Category,
+    Kind,
     Merchant,
     MerchantList,
 )
@@ -28,6 +30,7 @@ from penniless.ports import (
 )
 from penniless.services.merchant_service import (
     AddedAlias,
+    CategoryKindError,
     MerchantService,
     RemovedAlias,
 )
@@ -190,8 +193,23 @@ def test_remove_alias_makes_the_key_from_the_text(
     )
 
 
+def test_add_category_does_not_change_the_kind_of_a_stored_category(
+    service: MerchantService, repository: SQLiteMerchantRepository
+) -> None:
+    """The same kind again changes nothing. A different kind is an error."""
+    assert service.add_category("Salary", Kind.INCOME) is True
+    assert service.add_category("Salary", Kind.INCOME) is False
+    with pytest.raises(CategoryKindError, match="with the kind 'income', got 'expe"):
+        service.add_category("Salary", Kind.EXPENSE)
+
+    assert repository.merchant_list().categories == (Category("Salary", Kind.INCOME),)
+
+
 MERCHANT_LIST = MerchantList(
-    frozenset({"Food", "Unused"}),
+    (
+        Category("Food", Kind.EXPENSE),
+        Category("Unused", Kind.EXPENSE),
+    ),
     (
         Merchant("Bakery"),
         Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
@@ -203,8 +221,8 @@ def test_export_writes_the_stored_merchant_list(
     service: MerchantService, list_format: StubMerchantListFormat
 ) -> None:
     """The format gets the stored categories and merchants."""
-    service.add_category("Food")
-    service.add_category("Unused")
+    service.add_category("Food", Kind.EXPENSE)
+    service.add_category("Unused", Kind.EXPENSE)
     service.add_merchant("Grocer")
     service.add_merchant("Bakery")
     service.add_alias("Grocer", "grocer")
@@ -223,7 +241,7 @@ def test_import_replaces_the_stored_list_with_the_list_of_the_file(
     repository: SQLiteMerchantRepository,
 ) -> None:
     """Categories and merchants that the file does not have are deleted."""
-    service.add_category("Old")
+    service.add_category("Old", Kind.EXPENSE)
     service.add_merchant("Shop")
     list_format.to_read = MERCHANT_LIST
 

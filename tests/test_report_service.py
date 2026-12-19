@@ -18,7 +18,9 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
 from penniless.domain import (
     Account,
     AccountType,
+    Category,
     IngestedExport,
+    Kind,
     SourceRow,
     Transaction,
     TransferPair,
@@ -58,22 +60,22 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
     for name in ("Cafe", "Grocer"):
         merchants.add_merchant(name)
     for category in ("Eating out", "Food"):
-        merchants.add_category(category)
+        merchants.add_category(Category(category, Kind.EXPENSE))
     merchants.add_alias("grocer", "Grocer")
     service = ReportService(transactions, merchants)
 
     merchants.set_category("Grocer", "Food")
     assert service.category_counts() == (
-        CategoryCount("Food", merchants=1, transactions=2),
-        CategoryCount("Eating out", merchants=0, transactions=0),
+        CategoryCount("Food", Kind.EXPENSE, merchants=1, transactions=2),
+        CategoryCount("Eating out", Kind.EXPENSE, merchants=0, transactions=0),
     )
 
     merchants.set_category("Grocer", "Eating out")
     merchants.set_category("Cafe", "Eating out")
     merchants.add_alias("cafe", "Cafe")
     assert service.category_counts() == (
-        CategoryCount("Eating out", merchants=2, transactions=3),
-        CategoryCount("Food", merchants=0, transactions=0),
+        CategoryCount("Eating out", Kind.EXPENSE, merchants=2, transactions=3),
+        CategoryCount("Food", Kind.EXPENSE, merchants=0, transactions=0),
     )
 
     transactions.replace_transactions(

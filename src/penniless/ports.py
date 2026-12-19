@@ -5,7 +5,9 @@ from typing import BinaryIO, Protocol
 from penniless.domain import (
     Account,
     AccountType,
+    Category,
     IngestedExport,
+    Kind,
     MerchantList,
     Transaction,
     TransferPair,
@@ -319,19 +321,35 @@ class MerchantRepository(Protocol):
         """
         ...
 
-    def add_category(self, name: str) -> bool:
+    def add_category(self, category: Category) -> bool:
         """Store a new category without merchants.
 
-        A category that is stored already keeps its merchants.
+        If a category with this name is stored already, it stays as it is,
+        also if its kind is different.
 
         Args:
-            name: The name of the category, valid as in ``MerchantList``.
+            category: The category.
 
         Returns:
             True if the category is new, False if a category has the name
             already.
 
         Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def set_category_kind(self, name: str, kind: Kind) -> None:
+        """Give a category a kind in place of the one that it has.
+
+        Args:
+            name: The name of the category.
+            kind: The new kind.
+
+        Raises:
+            UnknownCategoryError: If no category has the name. Then nothing
+                changes.
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
         """

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from itertools import pairwise
 
 AMOUNT_LIMIT = Decimal("1E+16")
 """The absolute value of an amount must be less than this limit."""
@@ -270,6 +271,42 @@ def merchant_key(description: str) -> str:
     return " ".join(words)
 
 
+class Kind(StrEnum):
+    """The kind of a transaction. Each transaction has exactly one.
+
+    The ledger gives a transaction its kind. The owner gives a kind only to a
+    category. The value is stored and typed on the command line.
+    """
+
+    INCOME = "income"
+    EXPENSE = "expense"
+    TRANSFER = "transfer"
+
+
+@dataclass(frozen=True, slots=True)
+class Category:
+    """A label that the owner gives to merchants.
+
+    Attributes:
+        name: The name of the category. It is not blank and has no white space
+            at its start or end.
+        kind: The kind of the transactions of the category. Thus a refund in
+            an expense category makes the expense smaller, and is not income.
+    """
+
+    name: str
+    kind: Kind
+
+    def __post_init__(self) -> None:
+        """Check the name.
+
+        Raises:
+            ValueError: If the name is blank or has white space at its start or
+                end.
+        """
+        _check_name("category", self.name)
+
+
 @dataclass(frozen=True, slots=True)
 class Merchant:
     """A shop or a counterparty that the owner adds by name.
@@ -322,28 +359,34 @@ class MerchantList:
     rely on the checks of this type.
 
     Attributes:
-        categories: The names of the categories. Each name follows the rules
-            for the name of a merchant. A category can have no merchants.
+        categories: The categories, sorted by name after construction. A
+            category can have no merchants.
         merchants: The merchants, sorted by name after construction. Thus two
             lists with the same merchants are equal, also if the caller gives
             them in a different order.
     """
 
-    categories: frozenset[str] = frozenset()
+    categories: tuple[Category, ...] = ()
     merchants: tuple[Merchant, ...] = ()
 
     def __post_init__(self) -> None:
-        """Sort the merchants, and check that they can be stored together.
+        """Sort the items, and check that they can be stored together.
 
         Raises:
-            ValueError: If the name of a category is blank or has white space
-                at its start or end, two merchants have the same name, an
-                alias belongs to two merchants, or the category of a merchant
-                is not in categories. The message names the alias and both
-                merchants, or the category and its merchant.
+            ValueError: If two categories or two merchants have the same name,
+                an alias belongs to two merchants, or the category of a
+                merchant is not in categories. The message names the alias and
+                both merchants, or the category and its merchant.
         """
-        for category in sorted(self.categories):
-            _check_name("category", category)
+        categories = tuple(sorted(self.categories, key=lambda category: category.name))
+        object.__setattr__(self, "categories", categories)
+        category_names = {category.name for category in categories}
+        for category, following in pairwise(categories):
+            if category.name == following.name:
+                raise ValueError(
+                    "category must be different for each category, got"
+                    f" {category.name!r} two times"
+                )
 
         merchants = tuple(sorted(self.merchants, key=lambda merchant: merchant.name))
         object.__setattr__(self, "merchants", merchants)
@@ -364,7 +407,7 @@ class MerchantList:
                         f" {owner!r} and in {merchant.name!r}"
                     )
             if merchant.category is not None and (
-                merchant.category not in self.categories
+                merchant.category not in category_names
             ):
                 raise ValueError(
                     "category must be in the list of categories, got"

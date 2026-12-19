@@ -102,8 +102,8 @@ def test_merchants_and_categories_and_a_backup_round_trip(
         "gave the merchant key 'transit' to 'Errands'\n"
     )
     run_commands("alias", "Errands", "Pizza Place")
-    run_commands("add-category", "Daily")
-    run_commands("add-category", "Rent")
+    run_commands("add-category", "Daily", "--kind", "expense")
+    run_commands("add-category", "Rent", "--kind", "expense")
     run_commands("categorize", "Errands", "Daily")
     merchants = run_commands("merchants")
     assert merchants == (
@@ -113,9 +113,9 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     )
     categories = run_commands("categories")
     assert categories == (
-        "category  merchants  transactions\n"
-        "Daily             1             3\n"
-        "Rent              0             0\n"
+        "category  kind     merchants  transactions\n"
+        "Daily     expense          1             3\n"
+        "Rent      expense          0             0\n"
     )
 
     backup = tmp_path / "merchants.json"
@@ -127,7 +127,7 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     run_commands("delete-category", "Daily")
     run_commands("delete-category", "Rent")
     assert run_commands("merchants") == "merchant  category  aliases  transactions\n"
-    assert run_commands("categories") == "category  merchants  transactions\n"
+    assert run_commands("categories") == ("category  kind  merchants  transactions\n")
 
     assert run_commands("import-merchants", str(backup)) == (
         f"imported {backup}: now 2 categories and 2 merchants with 2 aliases\n"

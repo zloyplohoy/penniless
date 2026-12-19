@@ -5,11 +5,14 @@ import io
 import pytest
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
-from penniless.domain import Merchant, MerchantList
+from penniless.domain import Category, Kind, Merchant, MerchantList
 from penniless.ports import InvalidMerchantListError
 
 MERCHANT_LIST = MerchantList(
-    frozenset({"Unused", "Food"}),
+    (
+        Category("Unused", Kind.EXPENSE),
+        Category("Food", Kind.EXPENSE),
+    ),
     (
         Merchant("Grocer", frozenset({"grocer northside", "grocer"}), "Food"),
         Merchant("Åre Café", frozenset({"are cafe"})),
@@ -20,10 +23,16 @@ MERCHANT_LIST = MerchantList(
 EXPECTED_FILE = """\
 {
   "format": "penniless merchant list",
-  "version": 2,
+  "version": 3,
   "categories": [
-    "Food",
-    "Unused"
+    {
+      "name": "Food",
+      "kind": "expense"
+    },
+    {
+      "name": "Unused",
+      "kind": "expense"
+    }
   ],
   "merchants": [
     {
@@ -91,8 +100,8 @@ def test_read_accepts_a_file_of_version_1() -> None:
 
 VALID = {
     "format": '"penniless merchant list"',
-    "version": "2",
-    "categories": '["Food"]',
+    "version": "3",
+    "categories": '[{"name": "Food", "kind": "expense"}]',
     "merchants": '[{"name": "Grocer", "aliases": ["grocer"], "category": "Food"}]',
 }
 
@@ -174,16 +183,36 @@ def merchants(*items: str) -> bytes:
             id="other-format",
         ),
         pytest.param(
-            document(version="3"), "version must be 1 or 2, got 3", id="newer-version"
+            document(version="4"), "version must be 1 or 3, got 4", id="newer-version"
+        ),
+        pytest.param(
+            document(version="2", categories='["Food"]'),
+            "version must be 1 or 3, got 2, whose categories have no kind",
+            id="version-2",
+        ),
+        pytest.param(
+            document(categories='["Food"]'),
+            "categories[0] must be an object, got a string",
+            id="category-string",
+        ),
+        pytest.param(
+            document(categories='[{"name": "Food", "kind": "spend"}]'),
+            "categories[0].kind must be income or expense or transfer, got 'spend'",
+            id="category-kind",
+        ),
+        pytest.param(
+            document(categories='[{"name": " ", "kind": "expense"}]'),
+            "categories[0]: category must not be blank, got ' '",
+            id="category-blank",
         ),
         pytest.param(
             document(version="true"),
-            "version must be 1 or 2, got True",
+            "version must be 1 or 3, got True",
             id="version-boolean",
         ),
         pytest.param(
             document(version="1.0"),
-            "version must be 1 or 2, got 1.0",
+            "version must be 1 or 3, got 1.0",
             id="version-float",
         ),
         pytest.param(
@@ -252,5 +281,6 @@ def test_read_rejects_a_bad_file(content: bytes, message: str) -> None:
 def test_the_valid_document_of_the_bad_file_cases_reads() -> None:
     """The cases above fail only by the value that each one changes."""
     assert read(document()) == MerchantList(
-        frozenset({"Food"}), (Merchant("Grocer", frozenset({"grocer"}), "Food"),)
+        (Category("Food", Kind.EXPENSE),),
+        (Merchant("Grocer", frozenset({"grocer"}), "Food"),),
     )

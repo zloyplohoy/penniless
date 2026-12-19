@@ -4,23 +4,26 @@ import json
 from collections.abc import Sequence
 from typing import BinaryIO
 
-from penniless.domain import Merchant, MerchantList
+from penniless.domain import Category, Kind, Merchant, MerchantList
 from penniless.ports import InvalidMerchantListError
 
 FORMAT = "penniless merchant list"
 """The value of the "format" key. It tells a merchant list from other JSON."""
 
-VERSION = 2
+VERSION = 3
 """The "version" that write gives. A change to the layout gets a new version."""
 
 _KEYS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
     1: (("format", "version", "merchants"), ("name", "aliases")),
-    2: (
+    3: (
         ("format", "version", "categories", "merchants"),
         ("name", "aliases", "category"),
     ),
 }
-"""The keys of the file and the keys of each merchant, by the version of the file."""
+"""The keys of the file and the keys of each merchant, by the version of the file.
+
+Version 2 is not here. Its categories have no kind, and a read does not guess.
+"""
 
 _JSON_TYPES: dict[type, str] = {
     dict: "an object",
@@ -37,16 +40,19 @@ class JsonMerchantList:
     """Keep the merchant list in a UTF-8 JSON file that a person can read and diff.
 
     The file is an object with the keys "format", "version", "categories" and
-    "merchants". "categories" is an array with the name of each category.
-    "merchants" is an array with one object for each merchant, with the keys
-    "name", "aliases" and "category". "category" is null if the merchant has
-    none::
+    "merchants". "categories" is an array with one object for each category,
+    with the keys "name" and "kind". "merchants" is an array with one object
+    for each merchant, with the keys "name", "aliases" and "category".
+    "category" is null if the merchant has none::
 
         {
           "format": "penniless merchant list",
-          "version": 2,
+          "version": 3,
           "categories": [
-            "Groceries"
+            {
+              "name": "Groceries",
+              "kind": "expense"
+            }
           ],
           "merchants": [
             {
@@ -78,7 +84,10 @@ class JsonMerchantList:
         document = {
             "format": FORMAT,
             "version": VERSION,
-            "categories": sorted(merchant_list.categories),
+            "categories": [
+                {"name": category.name, "kind": category.kind}
+                for category in merchant_list.categories
+            ],
             "merchants": [
                 {
                     "name": merchant.name,
@@ -127,14 +136,21 @@ class JsonMerchantList:
             )
         version = document["version"]
         if type(version) is not int or version not in _KEYS:
+            reason = ", whose categories have no kind" if version == 2 else ""
             raise InvalidMerchantListError(
-                f"version must be {' or '.join(map(str, _KEYS))}, got {version!r}"
+                f"version must be {' or '.join(map(str, _KEYS))},"
+                f" got {version!r}{reason}"
             )
         document_keys, merchant_keys = _KEYS[version]
         document = _exact_object(document, "merchant list", document_keys)
 
         # Only a file of version 1 has no key for the categories here.
-        categories = _strings(document.get("categories", []), "categories")
+        categories = tuple(
+            _category(item, f"categories[{index}]")
+            for index, item in enumerate(
+                _array(document.get("categories", []), "categories")
+            )
+        )
         merchants = tuple(
             _merchant(item, f"merchants[{index}]", merchant_keys)
             for index, item in enumerate(_array(document["merchants"], "merchants"))
@@ -143,6 +159,20 @@ class JsonMerchantList:
             return MerchantList(categories, merchants)
         except ValueError as err:
             raise InvalidMerchantListError(f"merchant list: {err}") from err
+
+
+def _category(item: object, where: str) -> Category:
+    item = _exact_object(item, where, ("name", "kind"))
+    name = _string(item["name"], f"{where}.name")
+    kind = _string(item["kind"], f"{where}.kind")
+    if kind not in list(Kind):
+        raise InvalidMerchantListError(
+            f"{where}.kind must be {' or '.join(Kind)}, got {kind!r}"
+        )
+    try:
+        return Category(name, Kind(kind))
+    except ValueError as err:
+        raise InvalidMerchantListError(f"{where}: {err}") from err
 
 
 def _merchant(item: object, where: str, keys: Sequence[str]) -> Merchant:
