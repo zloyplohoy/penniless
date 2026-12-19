@@ -20,6 +20,7 @@ from penniless.services.ingest_service import (
     IngestService,
     StoredExportError,
     UnknownAccountError,
+    UnknownExportError,
 )
 from penniless.services.list_service import ListService
 from penniless.services.merchant_service import MerchantService
@@ -69,6 +70,22 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "exports",
         help="Print the ingested exports and their accounts as a table.",
+    )
+    move_export = commands.add_parser(
+        "move-export",
+        help="Give an ingested export to a different account of the same type, and"
+        " make all transactions again.",
+    )
+    move_export.add_argument(
+        "sha256", help="The hash of the export, or its start as exports prints it."
+    )
+    move_export.add_argument("account", help="The name of the new account.")
+    remove_export = commands.add_parser(
+        "remove-export",
+        help="Delete an ingested export and the transactions that only it gave.",
+    )
+    remove_export.add_argument(
+        "sha256", help="The hash of the export, or its start as exports prints it."
     )
     add_merchant = commands.add_parser("add-merchant", help="Add a merchant.")
     add_merchant.add_argument("name", help="The name of the merchant.")
@@ -166,8 +183,8 @@ def run(
 
     Args:
         argv: The arguments of the command line, without the program name.
-        ingest_service: The service that the ingest, rebuild and add-account
-            commands use.
+        ingest_service: The service that the ingest, rebuild, add-account,
+            move-export and remove-export commands use.
         list_service: The service that the list, exports and accounts
             commands use.
         report_service: The service that the report command uses.
@@ -195,6 +212,10 @@ def run(
             return _list(list_service)
         if args.command == "exports":
             return _exports(list_service)
+        if args.command == "move-export":
+            return _move_export(args.sha256, args.account, ingest_service)
+        if args.command == "remove-export":
+            return _remove_export(args.sha256, ingest_service)
         if args.command == "add-merchant":
             return _add_merchant(args.name, merchant_service)
         if args.command == "delete-merchant":
@@ -300,6 +321,39 @@ def _exports(list_service: ListService) -> int:
 
     print(_table(("ingested at", "sha256", "account", "name"), lines, left_columns=4))
     return 0
+
+
+def _move_export(sha256: str, account: str, ingest_service: IngestService) -> int:
+    try:
+        export = ingest_service.move_export(sha256, account)
+    except UnknownAccountError as err:
+        _print_error(f"failed to move the export: {_unknown_account(err)}")
+        return 1
+    except (UnknownExportError, StoredExportError) as err:
+        _print_error(f"failed to move the export: {err}")
+        return 1
+
+    print(f"moved the export {export.name!r} from {export.account!r} to {account!r}")
+    return 0
+
+
+def _remove_export(sha256: str, ingest_service: IngestService) -> int:
+    try:
+        export = ingest_service.remove_export(sha256)
+    except (UnknownExportError, StoredExportError) as err:
+        _print_error(f"failed to remove the export: {err}")
+        return 1
+
+    print(f"removed the export {export.name!r} from {export.account!r}")
+    return 0
+
+
+def _unknown_account(err: UnknownAccountError) -> str:
+    registered = ", ".join(err.registered) or "none"
+    return (
+        f"{err}. Registered accounts: {registered}."
+        " To add one, use: penniless add-account NAME --type TYPE"
+    )
 
 
 def _add_merchant(name: str, merchant_service: MerchantService) -> int:
@@ -587,11 +641,7 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
         with export_file:
             report = ingest_service.ingest(export_file, export_path.name, account_name)
     except UnknownAccountError as err:
-        registered = ", ".join(err.registered) or "none"
-        _print_error(
-            f"failed to ingest {export_path}: {err}. Registered accounts:"
-            f" {registered}. To add one, use: penniless add-account NAME --type TYPE"
-        )
+        _print_error(f"failed to ingest {export_path}: {_unknown_account(err)}")
         return 1
     except (ExportAccountError, StoredExportError) as err:
         _print_error(f"failed to ingest {export_path}: {err}")

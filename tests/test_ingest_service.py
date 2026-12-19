@@ -4,15 +4,19 @@ The tests use a stub for the ExportReader port and the SQLite adapter on a
 database in memory for the TransactionRepository port. They read no files.
 """
 
+import hashlib
 import io
 import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import product
+from pathlib import Path
 
 import pytest
 
+from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -36,6 +40,7 @@ from penniless.services.ingest_service import (
     IngestService,
     StoredExportError,
     UnknownAccountError,
+    UnknownExportError,
 )
 
 ACCOUNT = "revolut-a"
@@ -636,5 +641,177 @@ def test_an_ingest_that_cannot_store_the_transfers_stores_nothing(
 
     with pytest.raises(sqlite3.IntegrityError, match="no transfers"):
         service.ingest(io.BytesIO(OLD), NAME, ACCOUNT)
+
+    assert (repository.list_exports(), stored_state(repository)) == before
+
+
+OTHER = Account("revolut-b", AccountType.REVOLUT)
+TOP_UP_OUT = b"card;-5000.00;REVOLUT"
+
+
+def ingest_all(
+    connection: sqlite3.Connection, *exports: tuple[bytes, str]
+) -> tuple[IngestService, TransactionRepository]:
+    """Ingest each export for its account, and give the service and the repository."""
+    repository = SQLiteTransactionRepository(connection)
+    for account in (Account(ACCOUNT, AccountType.REVOLUT), OTHER, CARD):
+        repository.add_account(account)
+    service = IngestService(
+        tuple(map(LineReader, AccountType)), repository, lambda: NOW
+    )
+    for content, account in exports:
+        service.ingest(io.BytesIO(content), NAME, account)
+    return service, repository
+
+
+def sha256_of(content: bytes) -> str:
+    """Give the hash that names an export."""
+    return hashlib.sha256(content).hexdigest()
+
+
+@pytest.mark.parametrize("wrong", [OLD, NEWER, OVERLAPPING], ids=["1st", "2nd", "3rd"])
+def test_a_moved_export_is_as_if_it_was_ingested_for_that_account(
+    connection: sqlite3.Connection, wrong: bytes
+) -> None:
+    """The exports, the transactions and the pairs are the same.
+
+    The exports overlap, so the move also changes which export gives the
+    values of the transactions that stay.
+    """
+    contents = (OLD, NEWER, OVERLAPPING)
+    service, repository = ingest_all(
+        connection, (TOP_UP_OUT, CARD.name), *((c, ACCOUNT) for c in contents)
+    )
+
+    moved = service.move_export(sha256_of(wrong)[:12], OTHER.name)
+
+    assert moved.account == ACCOUNT
+    with open_database(Path(":memory:")) as other_connection:
+        _, expected = ingest_all(
+            other_connection,
+            (TOP_UP_OUT, CARD.name),
+            *((c, OTHER.name if c == wrong else ACCOUNT) for c in contents),
+        )
+        assert repository.list_exports() == expected.list_exports()
+        assert stored_state(repository) == stored_state(expected)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [TOP_UP_OUT, OLD, NEWER, OVERLAPPING],
+    ids=["card", "old", "newer", "overlapping"],
+)
+def test_a_removed_export_is_as_if_it_was_never_ingested(
+    connection: sqlite3.Connection, wrong: bytes
+) -> None:
+    """A transaction that a different export also gives stays, with its values."""
+    exports = (
+        (TOP_UP_OUT, CARD.name),
+        *((c, ACCOUNT) for c in (OLD, NEWER, OVERLAPPING)),
+    )
+    service, repository = ingest_all(connection, *exports)
+
+    service.remove_export(sha256_of(wrong)[:12])
+
+    with open_database(Path(":memory:")) as other_connection:
+        _, expected = ingest_all(
+            other_connection, *(e for e in exports if e[0] != wrong)
+        )
+        assert repository.list_exports() == expected.list_exports()
+        assert stored_state(repository) == stored_state(expected)
+
+
+def test_a_removed_export_can_be_ingested_for_a_different_account(
+    connection: sqlite3.Connection,
+) -> None:
+    """The removal leaves nothing that blocks the next ingest of the file."""
+    service, repository = ingest_all(connection, (OLD, ACCOUNT))
+    service.remove_export(sha256_of(OLD))
+
+    report = service.ingest(io.BytesIO(OLD), NAME, OTHER.name)
+
+    assert report.inserted == 2
+    assert {t.account for t in repository.list_all()} == {OTHER.name}
+
+
+def test_remove_export_does_not_read_the_removed_export(
+    repository: TransactionRepository,
+) -> None:
+    """The owner can remove an export that the export reader now rejects."""
+    readers = stub_readers()
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
+    service.ingest(io.BytesIO(OLD), NAME, ACCOUNT)
+    readers[AccountType.REVOLUT].error = InvalidExportError(
+        AccountType.REVOLUT, "Amount must not be empty", line=2
+    )
+
+    service.remove_export(sha256_of(OLD))
+
+    assert repository.list_exports() == ()
+
+
+def test_the_start_of_a_hash_must_name_one_export(
+    connection: sqlite3.Connection,
+) -> None:
+    """An unknown, an ambiguous and an empty start change nothing.
+
+    The hashes of the two exports start with the same digit.
+    """
+    first = b"a;-1.00;x"
+    digit = sha256_of(first)[0]
+    second = next(
+        content
+        for content in (b"b;-%d.00;x" % amount for amount in range(1, 1000))
+        if sha256_of(content)[0] == digit
+    )
+    service, repository = ingest_all(connection, (first, ACCOUNT), (second, ACCOUNT))
+    before = (repository.list_exports(), stored_state(repository))
+
+    for start, matches in ((digit, 2), ("not-a-hash", 0), ("", 0)):
+        message = f"got {start!r}, which matches {matches}$"
+        with pytest.raises(UnknownExportError, match=message):
+            service.remove_export(start)
+        with pytest.raises(UnknownExportError, match=message):
+            service.move_export(start, OTHER.name)
+
+    assert (repository.list_exports(), stored_state(repository)) == before
+
+
+def test_an_export_does_not_move_to_an_account_that_is_not_registered(
+    connection: sqlite3.Connection,
+) -> None:
+    """The move raises and changes nothing."""
+    service, repository = ingest_all(connection, (OLD, ACCOUNT))
+
+    with pytest.raises(UnknownAccountError):
+        service.move_export(sha256_of(OLD), "unknown")
+
+    assert [e.account for e in repository.list_exports()] == [ACCOUNT]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda s: s.move_export(sha256_of(OLD), OTHER.name), id="move"),
+        pytest.param(lambda s: s.remove_export(sha256_of(b"z;-1.00;x")), id="remove"),
+    ],
+)
+def test_a_move_or_a_removal_that_fails_changes_nothing(
+    connection: sqlite3.Connection, call: Callable[[IngestService], object]
+) -> None:
+    """The export and the derived data are stored in one database transaction."""
+    service, repository = ingest_all(
+        connection, (TOP_UP_OUT, CARD.name), (OLD, ACCOUNT), (b"z;-1.00;x", ACCOUNT)
+    )
+    before = (repository.list_exports(), stored_state(repository))
+    connection.execute(
+        """
+        CREATE TEMP TRIGGER fail BEFORE INSERT ON main.transfers
+        BEGIN SELECT RAISE(ABORT, 'no transfers'); END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="no transfers"):
+        call(service)
 
     assert (repository.list_exports(), stored_state(repository)) == before

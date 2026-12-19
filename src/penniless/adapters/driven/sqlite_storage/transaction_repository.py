@@ -126,6 +126,64 @@ class SQLiteTransactionRepository:
         ):
             self._replace_transactions(transactions, pairs)
 
+    def move_export(
+        self,
+        sha256: str,
+        account: str,
+        transactions: tuple[Transaction, ...],
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Update the account and replace the rest, in one database transaction.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            account: The name of the new account.
+            transactions: All transactions, in the order to store them.
+            pairs: All transfer pairs in these transactions.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+                Nothing changes.
+            sqlite3.IntegrityError: A constraint rejects the account, a
+                transaction or a pair. Nothing changes.
+        """
+        with (
+            storage_failures("move the export"),
+            database_transaction(self._connection),
+        ):
+            self._connection.execute(
+                "UPDATE exports SET account = ? WHERE sha256 = ?", (account, sha256)
+            )
+            self._replace_transactions(transactions, pairs)
+
+    def remove_export(
+        self,
+        sha256: str,
+        transactions: tuple[Transaction, ...],
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Delete the export and replace the rest, in one database transaction.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            transactions: All transactions, in the order to store them.
+            pairs: All transfer pairs in these transactions.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+                Nothing changes.
+            sqlite3.IntegrityError: A transaction has its source row in the
+                export, or a constraint rejects a transaction or a pair.
+                Nothing changes.
+        """
+        with (
+            storage_failures("remove the export"),
+            database_transaction(self._connection),
+        ):
+            # The stored transactions refer to the export, so they go first.
+            self._replace_transactions(transactions, pairs)
+            self._connection.execute("DELETE FROM exports WHERE sha256 = ?", (sha256,))
+
     def _replace_transactions(
         self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
     ) -> None:

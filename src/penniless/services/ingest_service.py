@@ -2,7 +2,7 @@
 
 import hashlib
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import BinaryIO
@@ -12,6 +12,7 @@ from penniless.domain import (
     AccountType,
     IngestedExport,
     Transaction,
+    TransferPair,
     deduplicate,
     match_transfers,
 )
@@ -23,10 +24,10 @@ from penniless.ports import (
 
 
 class UnknownAccountError(Exception):
-    """Tell that an ingest names an account that is not registered.
+    """Tell that the caller named an account that is not registered.
 
     Attributes:
-        account: The account that the ingest named.
+        account: The account that the caller named.
         registered: The names of the registered accounts, sorted.
     """
 
@@ -34,7 +35,7 @@ class UnknownAccountError(Exception):
         """Make the error for one account.
 
         Args:
-            account: The account that the ingest named.
+            account: The account that the caller named.
             registered: The names of the registered accounts, sorted.
         """
         super().__init__(f"account must be a registered account, got {account!r}")
@@ -71,6 +72,22 @@ class ExportAccountError(Exception):
         super().__init__(
             f"account must be {export.account!r}, because the same export was"
             f" ingested for it as {export.name!r}, got {account!r}"
+        )
+
+
+class UnknownExportError(Exception):
+    """Tell that the start of a hash does not name exactly one stored export."""
+
+    def __init__(self, sha256_start: str, matches: int) -> None:
+        """Make the error for one start of a hash.
+
+        Args:
+            sha256_start: The text that the caller gave.
+            matches: The number of stored exports whose hash starts with it.
+        """
+        super().__init__(
+            "sha256 must be the start of the hash of exactly one stored export,"
+            f" got {sha256_start!r}, which matches {matches}"
         )
 
 
@@ -288,14 +305,89 @@ class IngestService:
                 error of the repository.
         """
         exports = self._repository.list_exports()
-        transactions = deduplicate(self._read_stored(exports))
-        pairs = match_transfers(transactions)
+        transactions, pairs = self._derive(exports)
         self._repository.replace_transactions(transactions, pairs)
         return RebuildReport(
             exports=len(exports),
             transactions=len(transactions),
             transfers=len(pairs),
         )
+
+    def move_export(self, sha256_start: str, account: str) -> IngestedExport:
+        """Give a stored export to a different account.
+
+        The result is the same as if the export was ingested for that account
+        from the start, because the service makes all transactions again.
+
+        Args:
+            sha256_start: The hash of the export, or a start of it that no
+                other stored export has.
+            account: The name of the new account. It must be registered.
+
+        Returns:
+            The export as it was before the move.
+
+        Raises:
+            UnknownExportError: If the start names no export or several.
+            UnknownAccountError: If the account is not registered.
+            StoredExportError: If the export is not an export of the type of
+                the account, or an export reader cannot read a stored export.
+                Then the service changes nothing.
+            StorageError: If the repository cannot move the export. Then
+                nothing changes.
+        """
+        export = self._stored_export(sha256_start)
+        self._registered_account(account)
+        exports = tuple(
+            replace(stored, account=account) if stored == export else stored
+            for stored in self._repository.list_exports()
+        )
+        self._repository.move_export(export.sha256, account, *self._derive(exports))
+        return export
+
+    def remove_export(self, sha256_start: str) -> IngestedExport:
+        """Delete a stored export and the transactions that only it gave.
+
+        The result is the same as if the export was never ingested, because
+        the service makes all transactions again from the other exports. It
+        does not read the deleted export. Thus the owner can also remove an
+        export that its export reader cannot read.
+
+        Args:
+            sha256_start: The hash of the export, or a start of it that no
+                other stored export has.
+
+        Returns:
+            The deleted export.
+
+        Raises:
+            UnknownExportError: If the start names no export or several.
+            StoredExportError: If an export reader cannot read one of the
+                other exports. Then the service changes nothing.
+            StorageError: If the repository cannot remove the export. Then
+                nothing changes.
+        """
+        export = self._stored_export(sha256_start)
+        others = tuple(e for e in self._repository.list_exports() if e != export)
+        self._repository.remove_export(export.sha256, *self._derive(others))
+        return export
+
+    def _stored_export(self, sha256_start: str) -> IngestedExport:
+        # An empty text is the start of each hash, so it names no export.
+        matches = [
+            export
+            for export in self._repository.list_exports()
+            if sha256_start and export.sha256.startswith(sha256_start)
+        ]
+        if len(matches) != 1:
+            raise UnknownExportError(sha256_start, len(matches))
+        return matches[0]
+
+    def _derive(
+        self, exports: tuple[IngestedExport, ...]
+    ) -> tuple[tuple[Transaction, ...], tuple[TransferPair, ...]]:
+        transactions = deduplicate(self._read_stored(exports))
+        return transactions, match_transfers(transactions)
 
     def _read_stored(
         self, exports: tuple[IngestedExport, ...]
