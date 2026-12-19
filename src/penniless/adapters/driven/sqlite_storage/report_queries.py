@@ -8,6 +8,7 @@ from penniless.adapters.driven.sqlite_storage.database import storage_failures
 from penniless.domain import AMOUNT_QUANTUM
 from penniless.ports import (
     CategoryCount,
+    CategoryTotals,
     MerchantCount,
     MerchantKeyCount,
     MonthlyTotals,
@@ -57,6 +58,36 @@ class SQLiteReportQueries:
                 transfer=Decimal(transfer) * AMOUNT_QUANTUM,
             )
             for account, month, income, expense, transfer in result
+        )
+
+    def category_totals(self) -> tuple[CategoryTotals, ...]:
+        """Return the income and the expense of each category and month.
+
+        Returns:
+            One item for each category and month that has a transaction that is
+            not a transfer, ordered by month, then by the total from the
+            largest expense up, then by the category. The item without a
+            category is the last one of its month.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("read the category totals"):
+            result = self._connection.execute(
+                """
+                SELECT category, month, income, expense
+                FROM category_totals
+                ORDER BY month, category IS NULL, income + expense, category
+                """
+            ).fetchall()
+        return tuple(
+            CategoryTotals(
+                category=category,
+                month=date.fromisoformat(f"{month}-01"),
+                income=Decimal(income) * AMOUNT_QUANTUM,
+                expense=Decimal(expense) * AMOUNT_QUANTUM,
+            )
+            for category, month, income, expense in result
         )
 
     def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:

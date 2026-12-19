@@ -36,6 +36,7 @@ from penniless.domain import (
 )
 from penniless.ports import (
     CategoryCount,
+    CategoryTotals,
     MerchantCount,
     MerchantKeyCount,
     MonthlyTotals,
@@ -320,6 +321,55 @@ def test_monthly_totals_of_an_empty_database_is_empty(
     assert SQLiteReportQueries(connection).monthly_totals() == ()
 
 
+def test_category_totals_net_refunds_and_leave_transfers_out(
+    connection: sqlite3.Connection,
+) -> None:
+    """A refund offsets the expenses of its category in the month of the refund.
+
+    The bill is a transfer, so its category has no item. Kiosk has no category
+    and Salary has no merchant, so they share the item without a category. It
+    comes last in its month, after the categories from the largest expense up.
+    """
+    outgoing, incoming, *_ = store(
+        connection,
+        (
+            ("revolut", date(2026, 10, 7), "Card bill", Decimal("-500.00")),
+            ("seb-credit", date(2026, 10, 7), "Payment", Decimal("500.00")),
+            ("revolut", date(2026, 9, 30), "Tailor", Decimal("-300.00")),
+            ("revolut", date(2026, 10, 1), "Tailor", Decimal("100.00")),
+            ("revolut", date(2026, 10, 2), "Tailor", Decimal("-120.50")),
+            ("seb-credit", date(2026, 10, 3), "Grocer", Decimal("-80.00")),
+            ("revolut", date(2026, 10, 31), "Bakery", Decimal("-40.00")),
+            ("revolut", date(2026, 10, 5), "Kiosk", Decimal("-900.00")),
+            ("revolut", date(2026, 10, 25), "Salary", Decimal("25000.00")),
+        ),
+    )
+    link(connection, outgoing, incoming)
+    SQLiteMerchantRepository(connection).replace_merchant_list(
+        MerchantList(
+            frozenset({"Bills", "Clothes", "Food"}),
+            (
+                Merchant("Bank", frozenset({"card bill", "payment"}), "Bills"),
+                Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
+                Merchant("Grocer", frozenset({"grocer"}), "Food"),
+                Merchant("Bakery", frozenset({"bakery"}), "Food"),
+                Merchant("Kiosk", frozenset({"kiosk"})),
+            ),
+        )
+    )
+
+    september, october = date(2026, 9, 1), date(2026, 10, 1)
+    totals = SQLiteReportQueries(connection).category_totals()
+
+    assert totals == (
+        CategoryTotals("Clothes", september, Decimal(0), Decimal("-300.00")),
+        CategoryTotals("Food", october, Decimal(0), Decimal("-120.00")),
+        CategoryTotals("Clothes", october, Decimal("100.00"), Decimal("-120.50")),
+        CategoryTotals(None, october, Decimal("25000.00"), Decimal("-900.00")),
+    )
+    assert totals[2].total == Decimal("-20.50")
+
+
 def on_one_day(*descriptions: str) -> tuple[tuple[str, date, str, Decimal], ...]:
     """Give the values of one expense on one account for each description."""
     return tuple(
@@ -541,6 +591,7 @@ def test_a_database_from_before_the_merchants_gets_the_merchant_keys(
 
 QUERIES: dict[str, Callable[[SQLiteReportQueries], object]] = {
     "read the monthly totals": lambda q: q.monthly_totals(),
+    "read the category totals": lambda q: q.category_totals(),
     "read the merchant keys": lambda q: q.merchant_key_counts(),
     "read the merchants": lambda q: q.merchant_counts(),
     "read the categories": lambda q: q.category_counts(),

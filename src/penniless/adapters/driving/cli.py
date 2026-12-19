@@ -125,9 +125,10 @@ def _build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="Print a report as a table.")
     report.add_argument(
         "report",
-        choices=["monthly"],
+        choices=["monthly", "categories"],
         help="monthly: the income, the expense and the transfers of each account"
-        " in each month.",
+        " in each month. categories: the income, the expense and their total for"
+        " each category in each month, without transfers.",
     )
     return parser
 
@@ -205,6 +206,8 @@ def run(
             return _export_merchants(args.file, merchant_service)
         if args.command == "import-merchants":
             return _import_merchants(args.file, merchant_service)
+        if args.command == "report" and args.report == "categories":
+            return _report_categories(report_service)
         if args.command == "report":
             return _report_monthly(report_service)
         return _ingest(args.export, args.account, ingest_service)
@@ -502,6 +505,25 @@ def _report_monthly(report_service: ReportService) -> int:
             ("month", "account", "income", "expense", "transfer"),
             rows,
             left_columns=2,
+        )
+    )
+    return 0
+
+
+def _report_categories(report_service: ReportService) -> int:
+    rows = [
+        (
+            f"{item.month:%Y-%m}",
+            item.category or "",
+            str(item.income),
+            str(item.expense),
+            str(item.total),
+        )
+        for item in report_service.category_totals()
+    ]
+    print(
+        _table(
+            ("month", "category", "income", "expense", "total"), rows, left_columns=2
         )
     )
     return 0

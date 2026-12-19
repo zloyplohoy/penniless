@@ -543,6 +543,32 @@ class MonthlyTotals:
     transfer: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class CategoryTotals:
+    """The income and the expense of one category in one month, without transfers.
+
+    Attributes:
+        category: The name of the category, or None for the transactions
+            without a category.
+        month: The first day of the month. The month of a transaction is the
+            month of its started-on date.
+        income: The sum of the amounts of the income transactions, such as
+            refunds. It is 0 or more.
+        expense: The sum of the amounts of the expense transactions. It is 0
+            or less.
+    """
+
+    category: str | None
+    month: date
+    income: Decimal
+    expense: Decimal
+
+    @property
+    def total(self) -> Decimal:
+        """The sum of the income and the expense. A refund offsets an expense."""
+        return self.income + self.expense
+
+
 class ReportQueries(Protocol):
     """Give reports that the storage calculates from the stored transactions.
 
@@ -556,6 +582,21 @@ class ReportQueries(Protocol):
         Returns:
             One item for each account and month that has a transaction,
             ordered by month, then by account.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def category_totals(self) -> tuple[CategoryTotals, ...]:
+        """Return the income and the expense of each category and month.
+
+        Returns:
+            One item for each category and month that has a transaction that is
+            not a transfer, ordered by month, then by the total from the
+            largest expense up, then by the category. The item without a
+            category is the last one of its month.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
