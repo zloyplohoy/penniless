@@ -15,22 +15,6 @@ from penniless.domain import (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class StoredCounts:
-    """Tell what a repository did with each transaction that it got.
-
-    Attributes:
-        inserted: The number of new transactions that the repository added.
-        updated: The number of stored transactions that got new values.
-        skipped: The number of transactions that the repository had already,
-            with the same values.
-    """
-
-    inserted: int
-    updated: int
-    skipped: int
-
-
 class TransactionRepository(Protocol):
     """Store transactions and the exports they came from, and give them back.
 
@@ -43,126 +27,59 @@ class TransactionRepository(Protocol):
         export: IngestedExport,
         content: bytes,
         transactions: tuple[Transaction, ...],
-    ) -> StoredCounts:
-        """Store one ingested export, its bytes and its transactions, or none of them.
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Store a new export, and replace all transactions and transfer links.
 
-        If the method cannot store the export or one of the transactions, it
-        stores none of them. Thus a failure does not leave part of an export
-        in the repository, and the register of exports names only exports
-        whose bytes and transactions are stored.
+        The method stores the export after all stored exports, and then does
+        what ``replace_transactions`` does. It does all of this or nothing.
+        Thus the stored transactions always agree with the stored exports.
 
-        If the repository has an export with the same sha256, the method keeps
-        that first export with its name, ingested_at and account. It does not
-        add a second export. It stores the transactions all the same, by their
-        identity.
-
-        Two transactions are the same transaction if they have the same
-        account and the same identity key. The method stores each transaction
-        in the order of the tuple:
-
-        - If the repository does not have the same transaction, the method
-          inserts it after all stored transactions, with its source row.
-        - If the repository has the same transaction with the same
-          started_on, description and amount, the method skips it. The
-          stored transaction keeps its source row, because a skip changes
-          nothing.
-        - If the repository has the same transaction with a different value,
-          the method updates the stored transaction to the new values and
-          the new source row, because the stored values now come from that row.
-          The transaction keeps its position in the order of ``list_all``.
-
-        If the tuple has the same transaction two or more times, the method
-        stores each one as if it came in a later call. Thus the last one
-        wins.
-
-        The source row of each transaction must be in this export or in a
-        stored export. A different source row is a bug. Then the method raises
-        an error that is not a ``StorageError``, and stores nothing. The same
-        applies to an export whose account is not registered.
+        An export with the sha256 of a stored export is a bug, and so is an
+        export whose account is not registered. Then the method raises an
+        error that is not a ``StorageError``, and changes nothing.
 
         Args:
-            export: The export that the transactions came from.
+            export: The new export.
             content: The bytes of the export file, exactly as received.
-            transactions: The transactions to store, in the order to store
-                them. The tuple can be empty.
-
-        Returns:
-            The number of transactions that the method inserted, updated and
-            skipped. The sum is the length of ``transactions``.
+            transactions: All transactions of all exports, with the new one.
+            pairs: All transfer pairs in these transactions.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a full disk or a database file that a different
-                process uses. Then the method stores neither the export nor
-                the transactions.
+                process uses. Then the method changes nothing.
         """
         ...
 
     def replace_transactions(
-        self, transactions: tuple[Transaction, ...]
-    ) -> StoredCounts:
-        """Remove all stored transactions, and store these transactions in their place.
+        self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
+    ) -> None:
+        """Replace all stored transactions and all stored transfer links.
 
-        The method stores the transactions by their identity, as
-        ``add_export`` does, after it removes all stored transactions. Thus
-        the repository has each transaction one time, with the source of the
-        values that it stores. The exports stay as they are.
-        If the method cannot store one of the transactions, it keeps the
-        transactions that were stored before the call.
+        Both are derived data. The core makes all of them again from the
+        stored exports, so the repository does not find which ones changed.
+        The stored exports stay as they are.
 
-        The method also removes all stored transfer links, because each link
-        names a removed transaction. Call ``replace_transfers`` after this
-        method to store the links again.
+        A pair names its two transactions by their identity. The repository
+        links the stored transactions. It does not store the other values of
+        the transactions in the pair.
 
-        The source row of each transaction must be in a stored export. A
-        different source row is a bug. Then the method raises an error that is
-        not a ``StorageError``, and keeps the transactions that were stored
-        before the call.
+        These are bugs: two transactions with the same identity, a source row
+        that is not in a stored export, a pair with a transaction that is not
+        in ``transactions``, a pair of one transaction with itself, and a
+        transaction that is on the same side of two pairs. Then the method
+        raises an error that is not a ``StorageError``, and changes nothing.
 
         Args:
-            transactions: The transactions to store, in the order to store
-                them. The tuple can be empty.
-
-        Returns:
-            The number of transactions that the method inserted, updated and
-            skipped. ``inserted`` is the number of stored transactions after
-            the call.
+            transactions: All transactions, in the order that ``list_all``
+                must give them. The tuple can be empty.
+            pairs: All transfer pairs. The tuple can be empty.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
-                Then the stored transactions do not change.
-        """
-        ...
-
-    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
-        """Remove all stored transfer links, and store links for these pairs.
-
-        A transfer link is derived data. Matching is a pure function of all
-        stored transactions, so the caller makes all pairs again from
-        ``list_all`` and gives all of them to this method. The method does not
-        find which links changed. It replaces all links. Thus each run of
-        matching on the same transactions gives the same stored links, and a
-        run after a failed run corrects the links.
-
-        A pair names its two transactions by their account and identity key.
-        The repository links the stored transactions. It does not store the
-        other values of the transactions in the pair.
-
-        Each transaction of a pair must be a stored transaction. The two
-        transactions of a pair must be different. A transaction can be the
-        outgoing transaction of only one pair, and the incoming transaction of
-        only one pair. A different pair is a bug. Then the method raises an
-        error that is not a ``StorageError``, and the stored links do not
-        change.
-
-        Args:
-            pairs: All transfer pairs to store. The tuple can be empty.
-
-        Raises:
-            StorageError: If the storage fails for a reason outside the app,
-                for example a database file that a different process uses.
-                Then the stored links do not change.
+                Then the method changes nothing.
         """
         ...
 

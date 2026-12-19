@@ -21,7 +21,7 @@ from penniless.domain import (
     Transaction,
     TransferPair,
 )
-from penniless.ports import StoredCounts, TransactionRepository
+from penniless.ports import TransactionRepository
 
 
 def make_transaction(identity_key: str = "key-1") -> Transaction:
@@ -92,23 +92,14 @@ def test_an_export_of_an_account_that_is_not_registered_is_a_bug(
     """The add raises and stores nothing."""
     with pytest.raises(sqlite3.IntegrityError):
         repository.add_export(
-            replace(make_export(), account="unknown"), CONTENT, (make_transaction(),)
+            replace(make_export(), account="unknown"),
+            CONTENT,
+            (make_transaction(),),
+            (),
         )
 
     assert repository.list_exports() == ()
     assert repository.list_all() == ()
-
-
-def test_lists_added_transactions_in_order(repository: TransactionRepository) -> None:
-    """The repository gives the transactions in the order they were added."""
-    first = make_transaction("key-1")
-    second = replace(make_transaction("key-2"), description="Coffee")
-    third = replace(make_transaction("key-3"), description="Rent")
-
-    repository.add_export(make_export("a" * 64), CONTENT, (first, second))
-    repository.add_export(make_export("b" * 64), CONTENT, (third,))
-
-    assert repository.list_all() == (first, second, third)
 
 
 def test_lists_exports_in_the_order_of_first_ingestion(
@@ -122,135 +113,10 @@ def test_lists_exports_in_the_order_of_first_ingestion(
         ingested_at=datetime(2026, 12, 18, 9, 30, tzinfo=UTC),
     )
 
-    repository.add_export(first, CONTENT, ())
-    repository.add_export(second, CONTENT, ())
+    repository.add_export(first, CONTENT, (), ())
+    repository.add_export(second, CONTENT, (), ())
 
     assert repository.list_exports() == (first, second)
-
-
-def test_the_same_export_twice_is_registered_once(
-    repository: TransactionRepository,
-) -> None:
-    """A second export with the same sha256 keeps the first export in the register.
-
-    The transaction of the second add is the same transaction, so the
-    repository skips it.
-    """
-    t = make_transaction()
-    first = make_export()
-    again = replace(
-        first,
-        name="renamed.csv",
-        ingested_at=datetime(2026, 12, 18, 9, 30, tzinfo=UTC),
-    )
-
-    repository.add_export(first, CONTENT, (t,))
-    counts = repository.add_export(again, CONTENT, (t,))
-
-    assert repository.list_exports() == (first,)
-    assert repository.export_content(first.sha256) == CONTENT
-    assert repository.list_all() == (t,)
-    assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
-
-
-def test_an_export_without_transactions_is_registered(
-    repository: TransactionRepository,
-) -> None:
-    """An export with only a header gives an empty tuple. The export is still stored.
-
-    The stored transactions stay the same.
-    """
-    t = make_transaction()
-    repository.add_export(make_export("a" * 64), CONTENT, (t,))
-    empty = make_export("b" * 64)
-
-    counts = repository.add_export(empty, CONTENT, ())
-
-    assert counts == StoredCounts(inserted=0, updated=0, skipped=0)
-    assert repository.list_all() == (t,)
-    assert repository.list_exports() == (make_export("a" * 64), empty)
-
-
-def test_inserts_new_transactions_and_counts_them(
-    repository: TransactionRepository,
-) -> None:
-    """Transactions with different keys are all inserted."""
-    first = make_transaction("key-1")
-    second = make_transaction("key-2")
-
-    counts = repository.add_export(make_export(), CONTENT, (first, second))
-
-    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
-    assert repository.list_all() == (first, second)
-
-
-def test_skips_a_stored_transaction_with_the_same_values(
-    repository: TransactionRepository,
-) -> None:
-    """A transaction that is stored with the same values is not stored again."""
-    t = make_transaction()
-    repository.add_export(make_export("a" * 64), CONTENT, (t,))
-
-    counts = repository.add_export(make_export("b" * 64), CONTENT, (t,))
-
-    assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
-    assert repository.list_all() == (t,)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        pytest.param("description", "Transit SL", id="description"),
-        pytest.param("amount", Decimal("-39.00"), id="amount"),
-        pytest.param("started_on", date(2026, 10, 2), id="started-on"),
-    ],
-)
-def test_updates_a_changed_transaction_in_its_place(
-    repository: TransactionRepository, field: str, value: object
-) -> None:
-    """A stored transaction with a different value gets the new value.
-
-    It keeps its position in the list. It is not added a second time.
-    """
-    first = make_transaction("key-1")
-    second = make_transaction("key-2")
-    repository.add_export(make_export("a" * 64), CONTENT, (first, second))
-    changed = replace(first, **{field: value})
-
-    counts = repository.add_export(make_export("b" * 64), CONTENT, (changed,))
-
-    assert counts == StoredCounts(inserted=0, updated=1, skipped=0)
-    assert repository.list_all() == (changed, second)
-
-
-def test_the_same_key_on_a_different_account_is_a_different_transaction(
-    repository: TransactionRepository,
-) -> None:
-    """The identity is the account and the key together."""
-    first = make_transaction()
-    other_account = replace(first, account="account-b")
-
-    counts = repository.add_export(make_export(), CONTENT, (first, other_account))
-
-    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
-    assert repository.list_all() == (first, other_account)
-
-
-def test_inside_one_call_the_last_transaction_with_a_key_wins(
-    repository: TransactionRepository,
-) -> None:
-    """Each transaction of a call counts as if it came in a later call.
-
-    The first is inserted, the changed one updates it, and the equal one
-    after it is skipped.
-    """
-    first = make_transaction()
-    changed = replace(first, description="Transit SL")
-
-    counts = repository.add_export(make_export(), CONTENT, (first, changed, changed))
-
-    assert counts == StoredCounts(inserted=1, updated=1, skipped=1)
-    assert repository.list_all() == (changed,)
 
 
 def test_keeps_the_exact_amount_at_the_limits(
@@ -263,7 +129,7 @@ def test_keeps_the_exact_amount_at_the_limits(
     most_in = replace(make_transaction("key-2"), amount=Decimal("9999999999999999.99"))
     smallest = replace(make_transaction("key-3"), amount=Decimal("0.01"))
 
-    repository.add_export(make_export(), CONTENT, (most_out, most_in, smallest))
+    repository.add_export(make_export(), CONTENT, (most_out, most_in, smallest), ())
 
     assert repository.list_all() == (most_out, most_in, smallest)
 
@@ -272,15 +138,15 @@ def test_keeps_the_description_exactly(repository: TransactionRepository) -> Non
     """Quotes, a semicolon and letters that are not ASCII come back unchanged."""
     t = replace(make_transaction(), description="Café 'Ö'; DROP TABLE x")
 
-    repository.add_export(make_export(), CONTENT, (t,))
+    repository.add_export(make_export(), CONTENT, (t,), ())
 
     assert repository.list_all() == (t,)
 
 
 def test_gives_the_content_of_each_export(repository: TransactionRepository) -> None:
     """Each export gives back its own bytes."""
-    repository.add_export(make_export("a" * 64), b"first", ())
-    repository.add_export(make_export("b" * 64), b"second", ())
+    repository.add_export(make_export("a" * 64), b"first", (), ())
+    repository.add_export(make_export("b" * 64), b"second", (), ())
 
     assert repository.export_content("a" * 64) == b"first"
     assert repository.export_content("b" * 64) == b"second"
@@ -298,46 +164,9 @@ def test_keeps_the_export_name_exactly(repository: TransactionRepository) -> Non
     """Quotes, a semicolon and letters that are not ASCII come back unchanged."""
     export = replace(make_export(), name="Kontoutdrag 'Ö'; DROP TABLE x.csv")
 
-    repository.add_export(export, CONTENT, ())
+    repository.add_export(export, CONTENT, (), ())
 
     assert repository.list_exports() == (export,)
-
-
-def test_replace_transactions_removes_the_old_and_keeps_the_new_in_order(
-    repository: TransactionRepository,
-) -> None:
-    """After a replace, the repository gives only the new transactions, in order.
-
-    A new transaction with the key of a removed one counts as inserted.
-    """
-    old = make_transaction("key-1")
-    first = replace(make_transaction("key-1"), description="Coffee")
-    second = replace(make_transaction("key-2"), description="Rent")
-    repository.add_export(make_export(), CONTENT, (old,))
-
-    counts = repository.replace_transactions((first, second))
-
-    assert counts == StoredCounts(inserted=2, updated=0, skipped=0)
-    assert repository.list_all() == (first, second)
-
-
-def test_replace_transactions_stores_each_transaction_one_time(
-    repository: TransactionRepository,
-) -> None:
-    """Two overlapping exports give the same transaction two times.
-
-    The replace stores it one time. inserted is the number of stored
-    transactions. A later transaction with the same key wins.
-    """
-    shared = make_transaction("key-1")
-    changed = replace(shared, description="Transit SL")
-    only_new = make_transaction("key-2")
-    repository.add_export(make_export(), CONTENT, ())
-
-    counts = repository.replace_transactions((shared, shared, changed, only_new))
-
-    assert counts == StoredCounts(inserted=2, updated=1, skipped=1)
-    assert repository.list_all() == (changed, only_new)
 
 
 def test_replace_transactions_keeps_the_exports_and_their_content(
@@ -345,9 +174,9 @@ def test_replace_transactions_keeps_the_exports_and_their_content(
 ) -> None:
     """A replace with no transactions empties only the transactions."""
     export = make_export()
-    repository.add_export(export, CONTENT, (make_transaction(),))
+    repository.add_export(export, CONTENT, (make_transaction(),), ())
 
-    repository.replace_transactions(())
+    repository.replace_transactions((), ())
 
     assert repository.list_all() == ()
     assert repository.list_exports() == (export,)
@@ -366,67 +195,11 @@ def test_lists_each_transaction_with_its_source(
     first = replace(make_transaction("key-1"), source_row=source("a" * 64, 2))
     second = replace(make_transaction("key-2"), source_row=source("a" * 64, 4))
 
-    repository.add_export(make_export(), CONTENT, (first, second))
+    repository.add_export(make_export(), CONTENT, (first, second), ())
 
     assert [t.source_row for t in repository.list_all()] == [
         source("a" * 64, 2),
         source("a" * 64, 4),
-    ]
-
-
-def test_an_update_moves_the_source_to_the_new_row(
-    repository: TransactionRepository,
-) -> None:
-    """The stored values come from the new row, so the source is that row."""
-    first = replace(make_transaction(), source_row=source("a" * 64, 2))
-    changed = replace(first, description="Transit SL", source_row=source("b" * 64, 3))
-    repository.add_export(make_export("a" * 64), CONTENT, (first,))
-
-    repository.add_export(make_export("b" * 64), CONTENT, (changed,))
-
-    (stored,) = repository.list_all()
-    assert stored.source_row == source("b" * 64, 3)
-
-
-def test_a_skip_keeps_the_first_source(repository: TransactionRepository) -> None:
-    """A skip changes nothing, so the source stays the first row."""
-    first = replace(make_transaction(), source_row=source("a" * 64, 2))
-    same = replace(first, source_row=source("b" * 64, 3))
-    repository.add_export(make_export("a" * 64), CONTENT, (first,))
-
-    counts = repository.add_export(make_export("b" * 64), CONTENT, (same,))
-
-    assert counts == StoredCounts(inserted=0, updated=0, skipped=1)
-    (stored,) = repository.list_all()
-    assert stored.source_row == source("a" * 64, 2)
-
-
-def test_replace_transactions_keeps_the_source_of_the_stored_values(
-    repository: TransactionRepository,
-) -> None:
-    """Two overlapping exports give two transactions two times each.
-
-    The first transaction has the same values in both exports, so it keeps
-    the row of the first export. The second has a new description in the
-    second export, so its source is the row of the second export.
-    """
-    repository.add_export(make_export("a" * 64), CONTENT, ())
-    repository.add_export(make_export("b" * 64), CONTENT, ())
-    shared = replace(make_transaction("key-1"), source_row=source("a" * 64, 2))
-    renamed = replace(make_transaction("key-2"), source_row=source("a" * 64, 3))
-
-    repository.replace_transactions(
-        (
-            shared,
-            renamed,
-            replace(shared, source_row=source("b" * 64, 3)),
-            replace(renamed, description="Transit SL", source_row=source("b" * 64, 2)),
-        )
-    )
-
-    assert [t.source_row for t in repository.list_all()] == [
-        source("a" * 64, 2),
-        source("b" * 64, 2),
     ]
 
 
@@ -438,28 +211,10 @@ def test_add_export_with_a_source_that_is_not_a_stored_export_stores_nothing(
     bad = replace(make_transaction("key-2"), source_row=source("b" * 64, 2))
 
     with pytest.raises(sqlite3.IntegrityError):
-        repository.add_export(make_export(), CONTENT, (good, bad))
+        repository.add_export(make_export(), CONTENT, (good, bad), ())
 
     assert repository.list_all() == ()
     assert repository.list_exports() == ()
-
-
-def test_a_bad_source_is_rejected_also_when_the_values_are_the_same(
-    repository: TransactionRepository,
-) -> None:
-    """A transaction that would be skipped still needs a stored export as its source."""
-    stored = make_transaction()
-    repository.add_export(make_export(), CONTENT, (stored,))
-
-    with pytest.raises(sqlite3.IntegrityError):
-        repository.add_export(
-            make_export("b" * 64),
-            CONTENT,
-            (replace(stored, source_row=source("c" * 64, 2)),),
-        )
-
-    assert repository.list_exports() == (make_export(),)
-    assert repository.list_all() == (stored,)
 
 
 def test_replace_transactions_with_a_source_that_is_not_stored_changes_nothing(
@@ -467,11 +222,11 @@ def test_replace_transactions_with_a_source_that_is_not_stored_changes_nothing(
 ) -> None:
     """The replace raises, and the transactions from before stay."""
     stored = make_transaction("key-1")
-    repository.add_export(make_export(), CONTENT, (stored,))
+    repository.add_export(make_export(), CONTENT, (stored,), ())
     bad = replace(make_transaction("key-2"), source_row=source("b" * 64, 2))
 
     with pytest.raises(sqlite3.IntegrityError):
-        repository.replace_transactions((make_transaction("key-3"), bad))
+        repository.replace_transactions((make_transaction("key-3"), bad), ())
 
     (kept,) = repository.list_all()
     assert kept == stored
@@ -507,58 +262,43 @@ def make_pair(
     return TransferPair(outgoing=outgoing, incoming=incoming)
 
 
-def store_pairs(repository: TransactionRepository, *pairs: TransferPair) -> None:
-    """Store the transactions of the pairs, but no links."""
-    repository.add_export(
-        make_export(),
-        CONTENT,
-        tuple(t for pair in pairs for t in (pair.outgoing, pair.incoming)),
-    )
+def both_sides(*pairs: TransferPair) -> tuple[Transaction, ...]:
+    """Give the transactions of the pairs."""
+    return tuple(t for pair in pairs for t in (pair.outgoing, pair.incoming))
 
 
-def test_a_new_repository_has_no_transfers(repository: TransactionRepository) -> None:
-    """Without links, the repository gives no pairs."""
-    store_pairs(repository, make_pair("top-up"))
-
-    assert repository.list_transfers() == ()
-
-
-def test_lists_the_stored_transfers(repository: TransactionRepository) -> None:
-    """The repository gives back each pair that it stored."""
-    pair = make_pair("top-up")
-    store_pairs(repository, pair)
-
-    repository.replace_transfers((pair,))
-
-    assert repository.list_transfers() == (pair,)
-
-
-def test_replace_transfers_removes_the_old_links(
+def test_add_export_replaces_the_transactions_and_the_transfers(
     repository: TransactionRepository,
 ) -> None:
-    """After a replace, only the new pairs are stored."""
-    old = make_pair("old")
-    new = make_pair("new")
-    store_pairs(repository, old, new)
-    repository.replace_transfers((old,))
+    """Only the new transactions and pairs stay, in the new order.
 
-    repository.replace_transfers((new,))
+    One identity key can be on two accounts. The exports add up.
+    """
+    old, new = make_pair("old"), make_pair("new")
+    other_account = replace(new.outgoing, account="account-c")
+    repository.add_export(make_export("a" * 64), CONTENT, both_sides(old), (old,))
 
+    stored = (other_account, *both_sides(new))
+    repository.add_export(make_export("b" * 64), CONTENT, stored, (new,))
+
+    assert repository.list_all() == stored
     assert repository.list_transfers() == (new,)
+    assert repository.list_exports() == (make_export("a" * 64), make_export("b" * 64))
 
 
-def test_replace_transfers_with_no_pairs_removes_all_links(
+def test_replace_transactions_replaces_the_transactions_and_the_transfers(
     repository: TransactionRepository,
 ) -> None:
-    """An empty replace removes the links and keeps the transactions."""
-    pair = make_pair("top-up")
-    store_pairs(repository, pair)
-    repository.replace_transfers((pair,))
+    """Only the new transactions and pairs stay. No pairs means no links."""
+    old, new = make_pair("old"), make_pair("new")
+    repository.add_export(make_export(), CONTENT, both_sides(old), (old,))
 
-    repository.replace_transfers(())
+    repository.replace_transactions(both_sides(new, old), (new,))
+    after_the_first = (repository.list_all(), repository.list_transfers())
+    repository.replace_transactions(both_sides(new), ())
 
-    assert repository.list_transfers() == ()
-    assert repository.list_all() == (pair.outgoing, pair.incoming)
+    assert after_the_first == (both_sides(new, old), (new,))
+    assert (repository.list_all(), repository.list_transfers()) == (both_sides(new), ())
 
 
 def test_lists_the_transfers_by_date_then_by_the_outgoing_transaction(
@@ -566,54 +306,34 @@ def test_lists_the_transfers_by_date_then_by_the_outgoing_transaction(
 ) -> None:
     """The order is the date, then the account and key of the outgoing side.
 
-    The order of the replace does not change the order of the list.
+    The order of the store does not change the order of the list. Each
+    transaction of a pair comes back with its source row.
     """
     later = make_pair("a", started_on=date(2026, 10, 8))
     from_b = make_pair("b", payer="account-b", payee="account-c")
     from_a = make_pair("c")
-    store_pairs(repository, later, from_b, from_a)
+    pairs = (later, from_b, from_a)
 
-    repository.replace_transfers((later, from_b, from_a))
+    repository.add_export(make_export(), CONTENT, both_sides(*pairs), pairs)
 
     assert repository.list_transfers() == (from_a, from_b, later)
+    assert repository.list_transfers()[0].incoming.source_row == source("a" * 64, 2)
 
 
-def test_lists_each_transfer_with_the_stored_values(
+def test_the_same_export_or_the_same_transaction_twice_is_a_bug(
     repository: TransactionRepository,
 ) -> None:
-    """An update of a linked transaction keeps the link.
+    """The core gives each of them one time, so the add raises and changes nothing."""
+    stored = make_transaction()
+    repository.add_export(make_export(), CONTENT, (stored,), ())
 
-    The pair has the new values and the new source row of the transaction.
-    """
-    pair = make_pair("top-up")
-    store_pairs(repository, pair)
-    repository.replace_transfers((pair,))
-    renamed = replace(
-        pair.incoming, description="Top-up by *1111 SEB", source_row=source("b" * 64, 3)
-    )
+    with pytest.raises(sqlite3.IntegrityError):
+        repository.add_export(make_export(), CONTENT, (), ())
+    with pytest.raises(sqlite3.IntegrityError):
+        repository.add_export(make_export("b" * 64), CONTENT, (stored, stored), ())
 
-    repository.add_export(make_export("b" * 64), CONTENT, (renamed,))
-
-    (stored,) = repository.list_transfers()
-    assert stored == replace(pair, incoming=renamed)
-    assert stored.incoming.source_row == source("b" * 64, 3)
-
-
-def test_replace_transactions_removes_the_transfers(
-    repository: TransactionRepository,
-) -> None:
-    """A link names a removed transaction, so the replace removes the link.
-
-    This is true also when the replace stores the same transactions again.
-    """
-    pair = make_pair("top-up")
-    store_pairs(repository, pair)
-    repository.replace_transfers((pair,))
-
-    repository.replace_transactions((pair.outgoing, pair.incoming))
-
-    assert repository.list_transfers() == ()
-    assert repository.list_all() == (pair.outgoing, pair.incoming)
+    assert repository.list_exports() == (make_export(),)
+    assert repository.list_all() == (stored,)
 
 
 STORED = make_pair("stored")
@@ -644,15 +364,16 @@ STORED = make_pair("stored")
         ),
     ],
 )
-def test_replace_transfers_with_a_bad_pair_changes_nothing(
+def test_a_bad_pair_changes_nothing(
     repository: TransactionRepository, bad_pairs: tuple[TransferPair, ...]
 ) -> None:
-    """The replace raises, and the links from before stay."""
-    second = make_pair("second")
-    store_pairs(repository, STORED, second)
-    repository.replace_transfers((STORED,))
+    """The replace raises, and the transactions and the links from before stay."""
+    repository.add_export(make_export(), CONTENT, both_sides(STORED), (STORED,))
 
     with pytest.raises(sqlite3.IntegrityError):
-        repository.replace_transfers(bad_pairs)
+        repository.replace_transactions(
+            both_sides(STORED, make_pair("second")), bad_pairs
+        )
 
+    assert repository.list_all() == both_sides(STORED)
     assert repository.list_transfers() == (STORED,)

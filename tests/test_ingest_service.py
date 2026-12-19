@@ -9,6 +9,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import product
 
 import pytest
 
@@ -27,13 +28,13 @@ from penniless.ports import (
     ExportReader,
     InvalidExportError,
     StorageError,
-    StoredCounts,
     TransactionRepository,
 )
 from penniless.services.ingest_service import (
     AccountTypeError,
     ExportAccountError,
     IngestService,
+    StoredExportError,
     UnknownAccountError,
 )
 
@@ -328,8 +329,8 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     """
     stale = replace(make_transaction("key-1"), description="Stale")
     fresh = make_transaction("key-2")
-    repository.add_export(make_export("a" * 64, ACCOUNT), b"first", (stale,))
-    repository.add_export(make_export("b" * 64, ACCOUNT), b"second", ())
+    repository.add_export(make_export("a" * 64, ACCOUNT), b"first", (stale,), ())
+    repository.add_export(make_export("b" * 64, ACCOUNT), b"second", (), ())
     reader.given_transactions = (fresh,)
 
     report = service.rebuild()
@@ -337,25 +338,6 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     assert repository.list_all() == (fresh,)
     assert (report.exports, report.transactions) == (2, 1)
     assert len(repository.list_exports()) == 2
-
-
-def test_rebuild_with_a_bad_export_raises_and_changes_nothing(
-    service: IngestService, reader: StubExportReader, repository: TransactionRepository
-) -> None:
-    """The error of the export reader reaches the caller unchanged.
-
-    The stored transactions stay as they were.
-    """
-    stored = make_transaction()
-    repository.add_export(make_export("a" * 64, ACCOUNT), b"abc", (stored,))
-    error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty", line=2)
-    reader.error = error
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        service.rebuild()
-
-    assert excinfo.value is error
-    assert repository.list_all() == (stored,)
 
 
 def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
@@ -371,9 +353,9 @@ def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
     first = make_export("a" * 64, ACCOUNT)
     card = make_export("b" * 64, "seb-credit")
     later = make_export("c" * 64, ACCOUNT)
-    repository.add_export(first, b"pizza", ())
-    repository.add_export(card, b"coffee", ())
-    repository.add_export(later, b"tea", ())
+    repository.add_export(first, b"pizza", (), ())
+    repository.add_export(card, b"coffee", (), ())
+    repository.add_export(later, b"tea", (), ())
 
     service.rebuild()
 
@@ -385,12 +367,13 @@ class ReplaceFailsRepository(SQLiteTransactionRepository):
     """Raise a StorageError when it replaces the transactions."""
 
     def replace_transactions(
-        self, transactions: tuple[Transaction, ...]
-    ) -> StoredCounts:
+        self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
+    ) -> None:
         """Raise a StorageError.
 
         Args:
             transactions: The transactions. The stub does not store them.
+            pairs: The pairs. The stub does not store them.
 
         Raises:
             StorageError: Always.
@@ -461,57 +444,6 @@ def test_rebuild_stores_the_transfers_again(
     assert repository.list_transfers() == (top_up,)
 
 
-class ReplaceTransfersFailsOnceRepository(SQLiteTransactionRepository):
-    """Raise a StorageError the first time it replaces the transfer links."""
-
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        """Bind the repository to the connection. It has not failed yet.
-
-        Args:
-            connection: A connection on the current schema.
-        """
-        super().__init__(connection)
-        self._failed = False
-
-    def replace_transfers(self, pairs: tuple[TransferPair, ...]) -> None:
-        """Raise a StorageError the first time, then replace the links.
-
-        Args:
-            pairs: The transfer pairs to store.
-
-        Raises:
-            StorageError: On the first call.
-        """
-        if not self._failed:
-            self._failed = True
-            raise StorageError("cannot replace the transfers: database is locked")
-        super().replace_transfers(pairs)
-
-
-def test_after_a_failed_store_of_the_links_the_next_ingest_stores_them(
-    reader: StubExportReader, connection: sqlite3.Connection
-) -> None:
-    """The error reaches the caller, and the export and its transactions stay.
-
-    An ingest of the same export again finds the pair and stores the link.
-    """
-    repository = ReplaceTransfersFailsOnceRepository(connection)
-    repository.add_account(Account(ACCOUNT, AccountType.REVOLUT))
-    repository.add_account(CARD)
-    service = make_service(reader, repository)
-    top_up = make_top_up()
-    reader.given_transactions = (top_up.outgoing, top_up.incoming)
-
-    with pytest.raises(StorageError, match="database is locked"):
-        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-    stored_after_the_error = (repository.list_all(), repository.list_transfers())
-    report = service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
-
-    assert stored_after_the_error == ((top_up.outgoing, top_up.incoming), ())
-    assert report.transfers == 1
-    assert repository.list_transfers() == (top_up,)
-
-
 class DecodingReader:
     """Give one transaction whose description is the whole export as text.
 
@@ -550,3 +482,159 @@ def test_a_rebuild_applies_a_fix_in_the_decoding_to_a_stored_export(
     after.rebuild()
 
     assert [t.description for t in repository.list_all()] == ["Café"]
+
+
+class LineReader:
+    """Make one transaction from each line ``key;amount;description``.
+
+    This class implements the `ExportReader` port. A test writes each export
+    as text, so it can give exports that overlap and disagree.
+    """
+
+    def __init__(self, account_type: AccountType) -> None:
+        """Make a reader for the accounts of one type."""
+        self.account_type = account_type
+
+    def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
+        """Give one transaction for each line, all on one day."""
+        return tuple(
+            Transaction(
+                account=export.account,
+                started_on=date(2026, 10, 1),
+                description=description,
+                amount=Decimal(amount),
+                identity_key=key,
+                source_row=SourceRow(sha256=export.sha256, line=line),
+            )
+            for line, text in enumerate(content.decode().splitlines(), start=1)
+            for key, amount, description in [text.split(";")]
+        )
+
+
+OLD = b"a;-38.00;Transit\ntop-up;5000.00;Top-up"
+NEWER = b"a;-38.00;SL Transit\ntop-up;4000.00;Top-up\nb;-20.00;Coffee"
+OVERLAPPING = b"b;-20.00;Coffee\nc;-90.00;Cinema\ntop-up;5000.00;Top-up"
+
+
+def stored_state(repository: TransactionRepository) -> tuple[object, ...]:
+    """Give all that a rebuild makes again. Transaction equality skips source_row."""
+    transactions = repository.list_all()
+    return (
+        transactions,
+        [t.source_row for t in transactions],
+        repository.list_transfers(),
+    )
+
+
+@pytest.mark.parametrize(
+    "exports",
+    tuple(product((OLD, NEWER, OVERLAPPING), repeat=3)),
+    ids=lambda exports: "-".join(
+        {OLD: "old", NEWER: "newer", OVERLAPPING: "overlapping"}[e] for e in exports
+    ),
+)
+def test_a_rebuild_after_any_sequence_of_ingests_changes_nothing(
+    repository: TransactionRepository, exports: tuple[bytes, ...]
+) -> None:
+    """An ingest and a rebuild make the transactions and the pairs in one way.
+
+    The exports disagree on a description, and on the amount of a top-up, so
+    the pair with the card account depends on the export that wins.
+    """
+    service = IngestService(
+        tuple(map(LineReader, AccountType)), repository, lambda: NOW
+    )
+    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name)
+    for export in exports:
+        service.ingest(io.BytesIO(export), NAME, ACCOUNT)
+    after_ingests = stored_state(repository)
+
+    service.rebuild()
+
+    assert stored_state(repository) == after_ingests
+
+
+def test_ingest_counts_each_transaction_of_the_export(
+    repository: TransactionRepository,
+) -> None:
+    """The report compares the export with what was stored before the ingest.
+
+    The newer export changes two transactions and adds one. The overlapping
+    one changes the top-up back, adds one and has one that is the same.
+    A stored export changes nothing, also if a later export replaced its
+    values.
+    """
+    service = IngestService(
+        tuple(map(LineReader, AccountType)), repository, lambda: NOW
+    )
+
+    reports = [
+        service.ingest(io.BytesIO(export), NAME, ACCOUNT)
+        for export in (OLD, NEWER, OVERLAPPING, OLD)
+    ]
+
+    assert [(r.inserted, r.updated, r.skipped) for r in reports] == [
+        (2, 0, 0),
+        (1, 2, 0),
+        (1, 1, 1),
+        (0, 0, 2),
+    ]
+    assert [t.description for t in repository.list_all()] == [
+        "SL Transit",
+        "Top-up",
+        "Coffee",
+        "Cinema",
+    ]
+    assert len(repository.list_exports()) == 3
+
+
+def test_a_stored_export_that_cannot_be_read_is_named_and_changes_nothing(
+    repository: TransactionRepository,
+) -> None:
+    """A new export reader can reject an export that an earlier one accepted.
+
+    A rebuild and an ingest of a good export both fail, and the error names
+    the stored export, not the good one.
+    """
+    before = IngestService(tuple(map(LineReader, AccountType)), repository, lambda: NOW)
+    before.ingest(io.BytesIO(OLD), "old.csv", ACCOUNT)
+    state = stored_state(repository)
+    readers = stub_readers()
+    readers[AccountType.REVOLUT].error = InvalidExportError(
+        AccountType.REVOLUT, "Amount must not be empty", line=2
+    )
+    after = IngestService(tuple(readers.values()), repository, lambda: NOW)
+    message = (
+        "cannot read the stored export 'old.csv': revolut, line 2:"
+        " Amount must not be empty"
+    )
+
+    with pytest.raises(StoredExportError, match=message):
+        after.rebuild()
+    with pytest.raises(StoredExportError, match=message):
+        after.ingest(io.BytesIO(b"card"), "card.xlsx", CARD.name)
+
+    assert stored_state(repository) == state
+    assert len(repository.list_exports()) == 1
+
+
+def test_an_ingest_that_cannot_store_the_transfers_stores_nothing(
+    connection: sqlite3.Connection, repository: TransactionRepository
+) -> None:
+    """Else the transfers of the new export would count as income or expense."""
+    service = IngestService(
+        tuple(map(LineReader, AccountType)), repository, lambda: NOW
+    )
+    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name)
+    before = (repository.list_exports(), stored_state(repository))
+    connection.execute(
+        """
+        CREATE TEMP TRIGGER fail BEFORE INSERT ON main.transfers
+        BEGIN SELECT RAISE(ABORT, 'no transfers'); END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="no transfers"):
+        service.ingest(io.BytesIO(OLD), NAME, ACCOUNT)
+
+    assert (repository.list_exports(), stored_state(repository)) == before

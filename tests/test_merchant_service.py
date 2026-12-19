@@ -125,6 +125,7 @@ def store(connection: sqlite3.Connection, *descriptions: str) -> None:
             )
             for line, description in zip(lines, descriptions, strict=True)
         ),
+        (),
     )
 
 

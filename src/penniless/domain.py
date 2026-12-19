@@ -89,6 +89,11 @@ class Transaction:
                 f"started_on must be a date, got {type(self.started_on).__name__}"
             )
 
+    @property
+    def identity(self) -> tuple[str, str]:
+        """The account and the identity key, which tell transactions apart."""
+        return self.account, self.identity_key
+
 
 @dataclass(frozen=True, slots=True)
 class TransferPair:
@@ -104,6 +109,27 @@ class TransferPair:
 
     outgoing: Transaction
     incoming: Transaction
+
+
+def deduplicate(transactions: Iterable[Transaction]) -> tuple[Transaction, ...]:
+    """Keep each transaction one time, with the values that came last.
+
+    Two transactions are the same transaction if they have the same identity.
+    If the values of a later one are equal, the earlier one stays, with its
+    source row. If they are different, the later one takes its place.
+
+    Args:
+        transactions: The transactions of all exports, in the order of the
+            register.
+
+    Returns:
+        The transactions, in the order in which each identity came first.
+    """
+    by_identity: dict[tuple[str, str], Transaction] = {}
+    for transaction in transactions:
+        if by_identity.get(transaction.identity) != transaction:
+            by_identity[transaction.identity] = transaction
+    return tuple(by_identity.values())
 
 
 def match_transfers(transactions: Iterable[Transaction]) -> tuple[TransferPair, ...]:
