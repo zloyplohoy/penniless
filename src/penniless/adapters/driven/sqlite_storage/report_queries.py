@@ -12,6 +12,7 @@ from penniless.ports import (
     MerchantCount,
     MerchantKeyCount,
     MonthlyTotals,
+    UncategorizedTotal,
 )
 
 
@@ -88,6 +89,36 @@ class SQLiteReportQueries:
                 expense=Decimal(expense) * AMOUNT_QUANTUM,
             )
             for category, month, income, expense in result
+        )
+
+    def uncategorized_totals(self) -> tuple[UncategorizedTotal, ...]:
+        """Return the totals of what the owner can still give a category.
+
+        Returns:
+            One item for each merchant without a category, and one for each
+            merchant key without a merchant, that has a transaction that is not
+            a transfer. They are ordered by the total from the largest spend
+            up, then by the merchant or the merchant key.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("read the uncategorized totals"):
+            result = self._connection.execute(
+                """
+                SELECT merchant, unassigned_key, transactions, total
+                FROM uncategorized_totals
+                ORDER BY total, coalesce(merchant, unassigned_key) COLLATE NOCASE
+                """
+            ).fetchall()
+        return tuple(
+            UncategorizedTotal(
+                merchant=merchant,
+                merchant_key=key,
+                transactions=count,
+                total=Decimal(total) * AMOUNT_QUANTUM,
+            )
+            for merchant, key, count, total in result
         )
 
     def merchant_key_counts(self) -> tuple[MerchantKeyCount, ...]:

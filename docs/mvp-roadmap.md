@@ -114,7 +114,8 @@ decided at the step that first needs them.
     needed, because a view gives the category (decided 2026-12-19). **Check:** a test changes a category
     and an alias, and the counts of stored transactions change.
 31. Gold: spend per category per month, excluding transfers. **Check:** the table prints.
-32. Gold: uncategorized merchants ranked by spend. **Check:** the table prints.
+32. Gold: merchants without a category, and merchant keys without a merchant, ranked by spend.
+    **Check:** the table prints.
 
 ### After the MVP (optional)
 FastAPI with an upload page and a table page over the same services.

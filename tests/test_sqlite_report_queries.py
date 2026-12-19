@@ -41,6 +41,7 @@ from penniless.ports import (
     MerchantKeyCount,
     MonthlyTotals,
     StorageError,
+    UncategorizedTotal,
 )
 
 
@@ -370,6 +371,54 @@ def test_category_totals_net_refunds_and_leave_transfers_out(
     assert totals[2].total == Decimal("-20.50")
 
 
+def test_uncategorized_totals_list_merchants_and_unassigned_keys_by_spend(
+    connection: sqlite3.Connection,
+) -> None:
+    """The largest spend comes first, so income comes last.
+
+    The two keys of Kiosk count together, and its refund offsets its expense.
+    Grocer has a category, and the card bill is a transfer, so neither is in
+    the list. Bakery and Cafe have the same total, so their names give the
+    order, whichever of them is a merchant.
+    """
+    day = date(2026, 10, 7)
+    outgoing, incoming, *_ = store(
+        connection,
+        (
+            ("revolut", day, "Card bill", Decimal("-500.00")),
+            ("seb-credit", day, "Payment", Decimal("500.00")),
+            ("revolut", day, "Salary", Decimal("25000.00")),
+            ("revolut", day, "Cafe", Decimal("-40.00")),
+            ("revolut", day, "Bakery", Decimal("-40.00")),
+            ("revolut", day, "Grocer", Decimal("-700.00")),
+            ("revolut", day, "Kiosk", Decimal("-90.00")),
+            ("seb-credit", date(2026, 9, 1), "Kiosk North", Decimal("-30.50")),
+            ("revolut", day, "Kiosk", Decimal("20.00")),
+            ("revolut", day, "TAILOR 12", Decimal("-150.00")),
+            ("revolut", day, "Tailor", Decimal("-150.00")),
+        ),
+    )
+    link(connection, outgoing, incoming)
+    SQLiteMerchantRepository(connection).replace_merchant_list(
+        MerchantList(
+            frozenset({"Food"}),
+            (
+                Merchant("Cafe", frozenset({"cafe"})),
+                Merchant("Grocer", frozenset({"grocer"}), "Food"),
+                Merchant("Kiosk", frozenset({"kiosk", "kiosk north"})),
+            ),
+        )
+    )
+
+    assert SQLiteReportQueries(connection).uncategorized_totals() == (
+        UncategorizedTotal(None, "tailor", 2, Decimal("-300.00")),
+        UncategorizedTotal("Kiosk", None, 3, Decimal("-100.50")),
+        UncategorizedTotal(None, "bakery", 1, Decimal("-40.00")),
+        UncategorizedTotal("Cafe", None, 1, Decimal("-40.00")),
+        UncategorizedTotal(None, "salary", 1, Decimal("25000.00")),
+    )
+
+
 def on_one_day(*descriptions: str) -> tuple[tuple[str, date, str, Decimal], ...]:
     """Give the values of one expense on one account for each description."""
     return tuple(
@@ -592,6 +641,7 @@ def test_a_database_from_before_the_merchants_gets_the_merchant_keys(
 QUERIES: dict[str, Callable[[SQLiteReportQueries], object]] = {
     "read the monthly totals": lambda q: q.monthly_totals(),
     "read the category totals": lambda q: q.category_totals(),
+    "read the uncategorized totals": lambda q: q.uncategorized_totals(),
     "read the merchant keys": lambda q: q.merchant_key_counts(),
     "read the merchants": lambda q: q.merchant_counts(),
     "read the categories": lambda q: q.category_counts(),

@@ -1,6 +1,11 @@
 """The service that gives reports about the stored transactions."""
 
-from penniless.ports import CategoryTotals, MonthlyTotals, ReportQueries
+from penniless.ports import (
+    CategoryTotals,
+    MonthlyTotals,
+    ReportQueries,
+    UncategorizedTotal,
+)
 
 
 class ReportService:
@@ -45,3 +50,18 @@ class ReportService:
                 does not change the error of the port.
         """
         return self._queries.category_totals()
+
+    def uncategorized_totals(self) -> tuple[UncategorizedTotal, ...]:
+        """Return the totals of what the owner can still give a category.
+
+        Returns:
+            One item for each merchant without a category, and one for each
+            merchant key without a merchant, that has a transaction that is not
+            a transfer. They are ordered by the total from the largest spend
+            up, then by the merchant or the merchant key.
+
+        Raises:
+            StorageError: If the storage cannot read the report. The service
+                does not change the error of the port.
+        """
+        return self._queries.uncategorized_totals()
