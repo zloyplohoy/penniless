@@ -6,15 +6,20 @@ from decimal import Decimal
 
 from penniless.adapters.driven.sqlite_storage.database import storage_failures
 from penniless.domain import AMOUNT_QUANTUM
-from penniless.ports import MerchantCount, MerchantKeyCount, MonthlyTotals
+from penniless.ports import (
+    CategoryCount,
+    MerchantCount,
+    MerchantKeyCount,
+    MonthlyTotals,
+)
 
 
 class SQLiteReportQueries:
     """Read reports from the views of a caller-owned SQLite connection.
 
-    The views calculate each report from the transactions table, the kind of
-    each transaction and the merchant of each transaction. This class only
-    converts the rows of a query to the types of the core.
+    The views calculate each report from the transactions table, and the kind,
+    the merchant and the category of each transaction. This class only converts
+    the rows of a query to the types of the core.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -83,7 +88,7 @@ class SQLiteReportQueries:
         )
 
     def merchant_counts(self) -> tuple[MerchantCount, ...]:
-        """Count the aliases and the transactions of each merchant.
+        """Count the aliases and the transactions of each merchant, with its category.
 
         The merchant of each transaction comes from the transaction_merchants
         view.
@@ -101,16 +106,53 @@ class SQLiteReportQueries:
                 """
                 SELECT
                     m.name,
+                    c.name                        AS category,
                     (SELECT count(*) FROM merchant_aliases AS a
                      WHERE a.merchant_id = m.id)  AS aliases,
                     count(tm.transaction_id)      AS transactions
                 FROM merchants AS m
+                LEFT JOIN categories AS c ON c.id = m.category_id
                 LEFT JOIN transaction_merchants AS tm ON tm.merchant_id = m.id
                 GROUP BY m.id
                 ORDER BY transactions DESC, m.name
                 """
             ).fetchall()
         return tuple(
-            MerchantCount(merchant=name, aliases=aliases, transactions=count)
-            for name, aliases, count in result
+            MerchantCount(
+                merchant=name, category=category, aliases=aliases, transactions=count
+            )
+            for name, category, aliases, count in result
+        )
+
+    def category_counts(self) -> tuple[CategoryCount, ...]:
+        """Count the merchants and the transactions of each category.
+
+        The category of each transaction comes from the transaction_categories
+        view.
+
+        Returns:
+            One item for each stored category, also for a category without
+            merchants, sorted by the count of transactions from high to low,
+            then by the name.
+
+        Raises:
+            StorageError: The connection is closed, or the database is locked.
+        """
+        with storage_failures("read the categories"):
+            result = self._connection.execute(
+                """
+                SELECT
+                    c.name,
+                    (SELECT count(*) FROM merchants AS m
+                     WHERE m.category_id = c.id)  AS merchants,
+                    count(tc.transaction_id)      AS transactions
+                FROM categories AS c
+                LEFT JOIN transaction_categories AS tc ON tc.category_id = c.id
+                GROUP BY c.id
+                ORDER BY transactions DESC, c.name
+                """
+            ).fetchall()
+        return tuple(
+            CategoryCount(category=name, merchants=merchants, transactions=count)
+            for name, merchants, count in result
         )

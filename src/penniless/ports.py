@@ -8,7 +8,7 @@ from typing import BinaryIO, Protocol
 from penniless.domain import (
     ExportRow,
     IngestedExport,
-    Merchant,
+    MerchantList,
     Transaction,
     TransferPair,
 )
@@ -256,21 +256,24 @@ class TransactionRepository(Protocol):
 
 
 class MerchantRepository(Protocol):
-    """Keep the merchants that the owner adds, and their aliases.
+    """Keep the merchants that the owner adds, their aliases and the categories.
 
-    The merchants are owner data. A rebuild replaces the stored transactions,
-    and does not change the merchants. Each alias is a merchant key, and a
-    merchant key is an alias of at most one merchant.
+    The merchants and the categories are owner data. A rebuild replaces the
+    stored transactions, and does not change the merchants or the categories.
+    Each alias is a merchant key, and a merchant key is an alias of at most
+    one merchant. A merchant has at most one category.
+
+    One port keeps all of them, because an import replaces them together.
 
     The core uses only this port. A storage adapter, such as one for SQLite,
     supplies the implementation.
     """
 
-    def list_merchants(self) -> tuple[Merchant, ...]:
-        """Return the stored merchants with their aliases.
+    def merchant_list(self) -> MerchantList:
+        """Return the stored categories, and the merchants with their aliases.
 
         Returns:
-            The merchants, sorted by name.
+            The merchant list. It is empty if nothing is stored.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -279,9 +282,9 @@ class MerchantRepository(Protocol):
         ...
 
     def add_merchant(self, name: str) -> bool:
-        """Store a new merchant without aliases.
+        """Store a new merchant without aliases and without a category.
 
-        A merchant that is stored already keeps its aliases.
+        A merchant that is stored already keeps its aliases and its category.
 
         Args:
             name: The name of the merchant, valid as in ``Merchant``.
@@ -350,24 +353,72 @@ class MerchantRepository(Protocol):
         """
         ...
 
-    def replace_merchants(self, merchants: tuple[Merchant, ...]) -> None:
-        """Replace all stored merchants and aliases with these merchants.
+    def add_category(self, name: str) -> bool:
+        """Store a new category without merchants.
 
-        After the call, ``list_merchants`` gives these merchants. The
-        replacement is all or nothing.
-
-        The merchants must pass ``check_merchant_list``. A different list is a
-        bug. Then the method raises an error that is not a ``StorageError``,
-        and the stored merchants do not change.
+        A category that is stored already keeps its merchants.
 
         Args:
-            merchants: The new merchant list, in any order. The tuple can be
-                empty.
+            name: The name of the category, valid as in ``MerchantList``.
+
+        Returns:
+            True if the category is new, False if a category has the name
+            already.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
-                Then the stored merchants do not change.
+        """
+        ...
+
+    def delete_category(self, name: str) -> bool:
+        """Delete a category. Its merchants stay, without a category.
+
+        Args:
+            name: The name of the category.
+
+        Returns:
+            True if the category was deleted, False if no category has the
+            name.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def set_category(self, merchant: str, category: str | None) -> None:
+        """Give a merchant a category in place of the one that it has.
+
+        Args:
+            merchant: The name of the merchant.
+            category: The name of the category, or None to take the category
+                away.
+
+        Raises:
+            UnknownMerchantError: If no merchant has the name. Then nothing
+                changes.
+            UnknownCategoryError: If no category has the name. Then nothing
+                changes.
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then nothing changes.
+        """
+        ...
+
+    def replace_merchant_list(self, merchant_list: MerchantList) -> None:
+        """Replace all stored categories, merchants and aliases with this list.
+
+        After the call, ``merchant_list`` gives this list. The replacement is
+        all or nothing.
+
+        Args:
+            merchant_list: The new merchant list. It can be empty.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then the stored merchant list does not change.
         """
         ...
 
@@ -392,6 +443,26 @@ class UnknownMerchantError(Exception):
         self.name = name
 
 
+class UnknownCategoryError(Exception):
+    """Tell that no stored category has the name that a caller gave.
+
+    The core defines this error, and a ``MerchantRepository`` raises it for an
+    unknown name.
+
+    Attributes:
+        name: The name that the caller gave.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Make the error for one name.
+
+        Args:
+            name: The name that the caller gave.
+        """
+        super().__init__(f"category must be the name of a category, got {name!r}")
+        self.name = name
+
+
 @dataclass(frozen=True, slots=True)
 class MerchantKeyCount:
     """The number of stored transactions of one merchant key.
@@ -411,17 +482,36 @@ class MerchantKeyCount:
 
 @dataclass(frozen=True, slots=True)
 class MerchantCount:
-    """The number of aliases and stored transactions of one merchant.
+    """The category of one merchant, and its number of aliases and transactions.
 
     Attributes:
         merchant: The name of the merchant.
+        category: The name of the category of the merchant, or None if it has
+            no category.
         aliases: The number of aliases of the merchant.
         transactions: The number of stored transactions whose merchant key is
             an alias of the merchant. Transfers are counted too.
     """
 
     merchant: str
+    category: str | None
     aliases: int
+    transactions: int
+
+
+@dataclass(frozen=True, slots=True)
+class CategoryCount:
+    """The number of merchants and stored transactions of one category.
+
+    Attributes:
+        category: The name of the category.
+        merchants: The number of merchants with this category.
+        transactions: The number of stored transactions whose merchant has
+            this category. Transfers are counted too.
+    """
+
+    category: str
+    merchants: int
     transactions: int
 
 
@@ -487,12 +577,26 @@ class ReportQueries(Protocol):
         ...
 
     def merchant_counts(self) -> tuple[MerchantCount, ...]:
-        """Return each merchant with its number of aliases and transactions.
+        """Return each merchant with its category and its counts.
 
         Returns:
             One item for each stored merchant, also for a merchant without
             transactions, sorted by the count of transactions from high to
             low, then by the name.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+        """
+        ...
+
+    def category_counts(self) -> tuple[CategoryCount, ...]:
+        """Return each category with its number of merchants and transactions.
+
+        Returns:
+            One item for each stored category, also for a category without
+            merchants, sorted by the count of transactions from high to low,
+            then by the name.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -686,25 +790,26 @@ class InvalidExportError(Exception):
 class MerchantListFormat(Protocol):
     """Write the merchant list to a file, and read it back.
 
-    The owner keeps the file as a backup of the merchants and their aliases.
+    The owner keeps the file as a backup of the categories, the merchants and
+    their aliases.
     The core uses only this port. An adapter supplies one file format.
     """
 
-    def write(self, merchants: tuple[Merchant, ...], stream: BinaryIO) -> None:
+    def write(self, merchant_list: MerchantList, stream: BinaryIO) -> None:
         """Write the merchant list to the stream.
 
-        The same list gives the same bytes, also in a different order, so two
-        backups can be compared line by line.
+        The same list gives the same bytes, so two backups can be compared
+        line by line.
 
         Args:
-            merchants: The merchant list, valid for ``check_merchant_list``.
+            merchant_list: The merchant list.
             stream: A binary stream to write to. The caller owns the stream.
                 The method does not close it.
         """
         ...
 
-    def read(self, stream: BinaryIO) -> tuple[Merchant, ...]:
-        """Read a merchant list that ``write`` wrote.
+    def read(self, stream: BinaryIO) -> MerchantList:
+        """Read a merchant list that ``write`` wrote, also in an older version.
 
         Args:
             stream: A binary stream at the start of the file. The caller owns
@@ -712,14 +817,13 @@ class MerchantListFormat(Protocol):
                 it.
 
         Returns:
-            The merchants of the file. The list passes
-            ``check_merchant_list``.
+            The merchant list of the file.
 
         Raises:
             InvalidMerchantListError: If the file is not a merchant list of
                 this format, for example the wrong encoding, a different
-                format or version, or a merchant that is not valid. Also if the
-                list fails ``check_merchant_list``.
+                format, an unknown version, or a list that is not a valid
+                ``MerchantList``.
         """
         ...
 

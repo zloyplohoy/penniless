@@ -13,10 +13,10 @@ from penniless.domain import (
     ExportRow,
     IngestedExport,
     Merchant,
+    MerchantList,
     SourceRow,
     Transaction,
     TransferPair,
-    check_merchant_list,
     match_transfers,
     merchant_key,
 )
@@ -479,6 +479,25 @@ def test_merchant_rejects_a_bad_name(name: str, message: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("category", "message"),
+    [
+        pytest.param(" ", "category must not be blank, got ' '", id="blank"),
+        pytest.param(
+            "Food ",
+            "category must not start or end with white space, got 'Food '",
+            id="space-at-end",
+        ),
+    ],
+)
+def test_a_category_follows_the_rules_for_a_name(category: str, message: str) -> None:
+    """A bad category raises ValueError, in a merchant and in a merchant list."""
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        Merchant("Grocer", category=category)
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        MerchantList(categories=frozenset({category}))
+
+
+@pytest.mark.parametrize(
     ("alias", "message"),
     [
         pytest.param("", "alias must not be empty, got ''", id="empty"),
@@ -503,15 +522,20 @@ def test_merchant_rejects_an_alias_that_is_not_a_merchant_key(
         Merchant("Grocer", frozenset({"grocer", alias}))
 
 
-def test_merchant_list_allows_different_names_and_aliases() -> None:
-    """Merchants with different names and different aliases are a valid list."""
-    check_merchant_list(
-        (
-            Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
-            Merchant("Bakery", frozenset({"bakery"})),
-            Merchant("Cafe"),
-        )
-    )
+def test_merchant_list_puts_the_merchants_into_name_order() -> None:
+    """Two lists are equal, whatever the order of the merchants.
+
+    A merchant can have no category, and a category can have no merchants.
+    """
+    categories = frozenset({"Food", "Unused"})
+    bakery = Merchant("Bakery", frozenset({"bakery"}), "Food")
+    cafe = Merchant("Cafe")
+    grocer = Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food")
+
+    merchant_list = MerchantList(categories, (grocer, bakery, cafe))
+
+    assert merchant_list.merchants == (bakery, cafe, grocer)
+    assert merchant_list == MerchantList(categories, (cafe, grocer, bakery))
 
 
 def test_merchant_list_rejects_a_name_two_times() -> None:
@@ -520,8 +544,8 @@ def test_merchant_list_rejects_a_name_two_times() -> None:
         ValueError,
         match=r"^name must be different for each merchant, got 'Grocer' two times$",
     ):
-        check_merchant_list(
-            (Merchant("Grocer", frozenset({"grocer"})), Merchant("Grocer"))
+        MerchantList(
+            merchants=(Merchant("Grocer", frozenset({"grocer"})), Merchant("Grocer"))
         )
 
 
@@ -532,9 +556,18 @@ def test_merchant_list_rejects_an_alias_of_two_merchants() -> None:
         match=r"^alias must belong to one merchant, got 'grocer' in 'Grocer' and in"
         r" 'Shop'$",
     ):
-        check_merchant_list(
-            (
+        MerchantList(
+            merchants=(
                 Merchant("Grocer", frozenset({"grocer"})),
                 Merchant("Shop", frozenset({"shop", "grocer"})),
             )
         )
+
+
+def test_merchant_list_rejects_a_merchant_with_an_unknown_category() -> None:
+    """The owner keeps the list of categories. The message names the merchant."""
+    with pytest.raises(
+        ValueError,
+        match=r"^category must be in the list of categories, got 'Fod' in 'Grocer'$",
+    ):
+        MerchantList(frozenset({"Food"}), (Merchant("Grocer", category="Fod"),))

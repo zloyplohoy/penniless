@@ -84,15 +84,16 @@ def run_commands(
     return run_command
 
 
-def test_two_keys_aliased_to_one_merchant_and_a_backup_round_trip(
+def test_merchants_and_categories_and_a_backup_round_trip(
     tmp_path: Path, run_commands: Callable[..., str]
 ) -> None:
-    """The check of the roadmap step, through the real adapters.
+    """The checks of the roadmap steps, through the real adapters.
 
     Two keys aliased to one merchant show as one merchant with the sum of
-    their counts. The aliases apply to the transactions that were ingested
-    before them. Export, delete all merchants, import gives the same list and
-    the same file.
+    their counts, and its category counts the same transactions. The aliases
+    and the category apply to the transactions that were ingested before them.
+    Export, delete all merchants and categories, import gives the same list
+    and the same file, also for a category that no merchant has.
     """
     run_commands("add-merchant", "Errands")
     run_commands("add-merchant", "Unused")
@@ -100,25 +101,38 @@ def test_two_keys_aliased_to_one_merchant_and_a_backup_round_trip(
         "gave the merchant key 'transit' to 'Errands'\n"
     )
     run_commands("alias", "Errands", "Pizza Place")
+    run_commands("add-category", "Daily")
+    run_commands("add-category", "Rent")
+    run_commands("categorize", "Errands", "Daily")
     merchants = run_commands("merchants")
     assert merchants == (
-        "merchant  aliases  transactions\n"
-        "Errands         2             3\n"
-        "Unused          0             0\n"
+        "merchant  category  aliases  transactions\n"
+        "Errands   Daily           2             3\n"
+        "Unused                    0             0\n"
+    )
+    categories = run_commands("categories")
+    assert categories == (
+        "category  merchants  transactions\n"
+        "Daily             1             3\n"
+        "Rent              0             0\n"
     )
 
     backup = tmp_path / "merchants.json"
     assert run_commands("export-merchants", str(backup)) == (
-        f"exported 2 merchants with 2 aliases to {backup}\n"
+        f"exported 2 categories and 2 merchants with 2 aliases to {backup}\n"
     )
     run_commands("delete-merchant", "Errands")
     run_commands("delete-merchant", "Unused")
-    assert run_commands("merchants") == "merchant  aliases  transactions\n"
+    run_commands("delete-category", "Daily")
+    run_commands("delete-category", "Rent")
+    assert run_commands("merchants") == "merchant  category  aliases  transactions\n"
+    assert run_commands("categories") == "category  merchants  transactions\n"
 
     assert run_commands("import-merchants", str(backup)) == (
-        f"imported {backup}: now 2 merchants with 2 aliases\n"
+        f"imported {backup}: now 2 categories and 2 merchants with 2 aliases\n"
     )
     assert run_commands("merchants") == merchants
+    assert run_commands("categories") == categories
     second_backup = tmp_path / "merchants-again.json"
     run_commands("export-merchants", str(second_backup))
     assert second_backup.read_bytes() == backup.read_bytes()

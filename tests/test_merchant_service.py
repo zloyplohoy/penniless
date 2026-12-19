@@ -31,10 +31,12 @@ from penniless.domain import (
     ExportRow,
     IngestedExport,
     Merchant,
+    MerchantList,
     SourceRow,
     Transaction,
 )
 from penniless.ports import (
+    CategoryCount,
     InvalidMerchantListError,
     MerchantCount,
     MerchantKeyCount,
@@ -52,15 +54,15 @@ class StubMerchantListFormat:
 
     def __init__(self) -> None:
         """Start with nothing written and an empty list to read."""
-        self.written: list[tuple[Merchant, ...]] = []
-        self.to_read: tuple[Merchant, ...] | InvalidMerchantListError = ()
+        self.written: list[MerchantList] = []
+        self.to_read: MerchantList | InvalidMerchantListError = MerchantList()
 
-    def write(self, merchants: tuple[Merchant, ...], stream: BinaryIO) -> None:
-        """Keep the merchants, and write one marker byte to the stream."""
-        self.written.append(merchants)
+    def write(self, merchant_list: MerchantList, stream: BinaryIO) -> None:
+        """Keep the merchant list, and write one marker byte to the stream."""
+        self.written.append(merchant_list)
         stream.write(b"x")
 
-    def read(self, stream: BinaryIO) -> tuple[Merchant, ...]:
+    def read(self, stream: BinaryIO) -> MerchantList:
         """Read the stream to the end, then give the list or raise the error.
 
         Raises:
@@ -140,7 +142,7 @@ def test_two_keys_aliased_to_one_merchant_count_as_one_merchant(
         "grocer northside", None
     )
 
-    assert service.list_merchants() == (MerchantCount("Grocer", 2, 3),)
+    assert service.list_merchants() == (MerchantCount("Grocer", None, 2, 3),)
     assert service.list_merchant_keys() == (
         MerchantKeyCount("grocer", "Grocer", 2),
         MerchantKeyCount("cafe", None, 1),
@@ -152,7 +154,7 @@ def test_add_merchant_adds_a_name_one_time(service: MerchantService) -> None:
     """The second add of a name changes nothing."""
     assert service.add_merchant("Grocer") is True
     assert service.add_merchant("Grocer") is False
-    assert service.list_merchants() == (MerchantCount("Grocer", 0, 0),)
+    assert service.list_merchants() == (MerchantCount("Grocer", None, 0, 0),)
 
 
 def test_add_merchant_rejects_a_name_with_white_space_at_the_end(
@@ -184,8 +186,8 @@ def test_add_alias_tells_the_merchant_that_the_key_moved_from(
 
     assert service.add_alias("Grocer", "Grocer") == AddedAlias("grocer", "Shop")
     assert service.list_merchants() == (
-        MerchantCount("Grocer", 1, 0),
-        MerchantCount("Shop", 0, 0),
+        MerchantCount("Grocer", None, 1, 0),
+        MerchantCount("Shop", None, 0, 0),
     )
 
 
@@ -220,41 +222,52 @@ def test_remove_alias_makes_the_key_from_the_text(service: MerchantService) -> N
 
     assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", True)
     assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", False)
-    assert service.list_merchants() == (MerchantCount("Grocer", 0, 0),)
+    assert service.list_merchants() == (MerchantCount("Grocer", None, 0, 0),)
 
 
-MERCHANTS = (
-    Merchant("Bakery"),
-    Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
+MERCHANT_LIST = MerchantList(
+    frozenset({"Food", "Unused"}),
+    (
+        Merchant("Bakery"),
+        Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+    ),
 )
 
 
 def test_export_writes_the_stored_merchant_list(
     service: MerchantService, list_format: StubMerchantListFormat
 ) -> None:
-    """The format gets the stored merchants with their aliases."""
+    """The format gets the stored categories and merchants."""
+    service.add_category("Food")
+    service.add_category("Unused")
     service.add_merchant("Grocer")
     service.add_merchant("Bakery")
     service.add_alias("Grocer", "grocer")
     service.add_alias("Grocer", "grocer northside")
+    service.set_category("Grocer", "Food")
     stream = io.BytesIO()
 
-    assert service.export_merchants(stream) == MERCHANTS
-    assert list_format.written == [MERCHANTS]
+    assert service.export_merchants(stream) == MERCHANT_LIST
+    assert list_format.written == [MERCHANT_LIST]
     assert stream.getvalue() == b"x"
 
 
-def test_import_replaces_the_merchants_with_the_list_of_the_file(
+def test_import_replaces_the_stored_list_with_the_list_of_the_file(
     service: MerchantService, list_format: StubMerchantListFormat
 ) -> None:
-    """Merchants that the file does not have are deleted."""
+    """Categories and merchants that the file does not have are deleted."""
+    service.add_category("Old")
     service.add_merchant("Shop")
-    list_format.to_read = MERCHANTS
+    list_format.to_read = MERCHANT_LIST
 
-    assert service.import_merchants(io.BytesIO(b"x")) == MERCHANTS
+    assert service.import_merchants(io.BytesIO(b"x")) == MERCHANT_LIST
+    assert service.list_categories() == (
+        CategoryCount("Food", merchants=1, transactions=0),
+        CategoryCount("Unused", merchants=0, transactions=0),
+    )
     assert service.list_merchants() == (
-        MerchantCount("Bakery", 0, 0),
-        MerchantCount("Grocer", 2, 0),
+        MerchantCount("Bakery", None, 0, 0),
+        MerchantCount("Grocer", "Food", 2, 0),
     )
 
 
@@ -263,11 +276,11 @@ def test_a_bad_file_changes_nothing(
 ) -> None:
     """The error of the format reaches the caller, and the merchants stay."""
     service.add_merchant("Shop")
-    error = InvalidMerchantListError("version must be 1, got 2")
+    error = InvalidMerchantListError("version must be 1 or 2, got 3")
     list_format.to_read = error
 
     with pytest.raises(InvalidMerchantListError) as excinfo:
         service.import_merchants(io.BytesIO(b"x"))
 
     assert excinfo.value is error
-    assert service.list_merchants() == (MerchantCount("Shop", 0, 0),)
+    assert service.list_merchants() == (MerchantCount("Shop", None, 0, 0),)

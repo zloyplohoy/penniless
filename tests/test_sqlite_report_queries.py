@@ -29,11 +29,13 @@ from penniless.domain import (
     ExportRow,
     IngestedExport,
     Merchant,
+    MerchantList,
     SourceRow,
     Transaction,
     TransferPair,
 )
 from penniless.ports import (
+    CategoryCount,
     MerchantCount,
     MerchantKeyCount,
     MonthlyTotals,
@@ -363,21 +365,130 @@ def test_merchant_counts_sum_the_counts_of_the_aliases(
         on_one_day("GROCER 12", "Grocer", "Grocer Northside", "Cafe", "Zoo"),
     )
     merchants = SQLiteMerchantRepository(connection)
-    merchants.replace_merchants(
-        (
-            Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
-            Merchant("Cafe", frozenset({"cafe"})),
-            Merchant("Bakery", frozenset({"bakery"})),
-            Merchant("Arcade"),
+    merchants.replace_merchant_list(
+        MerchantList(
+            frozenset({"Food"}),
+            (
+                Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+                Merchant("Cafe", frozenset({"cafe"})),
+                Merchant("Bakery", frozenset({"bakery"}), "Food"),
+                Merchant("Arcade"),
+            ),
         )
     )
 
     assert SQLiteReportQueries(connection).merchant_counts() == (
-        MerchantCount("Grocer", aliases=2, transactions=3),
-        MerchantCount("Cafe", aliases=1, transactions=1),
-        MerchantCount("Arcade", aliases=0, transactions=0),
-        MerchantCount("Bakery", aliases=1, transactions=0),
+        MerchantCount("Grocer", "Food", aliases=2, transactions=3),
+        MerchantCount("Cafe", None, aliases=1, transactions=1),
+        MerchantCount("Arcade", None, aliases=0, transactions=0),
+        MerchantCount("Bakery", "Food", aliases=1, transactions=0),
     )
+
+
+def test_category_counts_sum_the_counts_of_the_merchants(
+    connection: sqlite3.Connection,
+) -> None:
+    """Each merchant and each transaction counts one time for its category.
+
+    A category without merchants is in the list with counts of 0. The largest
+    count of transactions comes first, then the names in order. Zoo has no
+    merchant, and Kiosk has no category, so no category counts them.
+    """
+    store(
+        connection,
+        on_one_day("GROCER 12", "Grocer", "Grocer Northside", "Bakery", "Kiosk", "Zoo"),
+    )
+    SQLiteMerchantRepository(connection).replace_merchant_list(
+        MerchantList(
+            frozenset({"Clothes", "Food", "Books"}),
+            (
+                Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+                Merchant("Bakery", frozenset({"bakery", "bread"}), "Food"),
+                Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
+                Merchant("Kiosk", frozenset({"kiosk"})),
+            ),
+        )
+    )
+
+    assert SQLiteReportQueries(connection).category_counts() == (
+        CategoryCount("Food", merchants=2, transactions=4),
+        CategoryCount("Books", merchants=0, transactions=0),
+        CategoryCount("Clothes", merchants=1, transactions=0),
+    )
+
+
+def test_the_category_view_gives_each_transaction_one_time(
+    connection: sqlite3.Connection,
+) -> None:
+    """A transaction without a merchant, or without a category, has NULL.
+
+    The category counts leave these transactions out, so only the view can
+    show them. Each report by category reads the category from this view.
+    """
+    store(connection, on_one_day("Grocer", "Kiosk", "Zoo"))
+    SQLiteMerchantRepository(connection).replace_merchant_list(
+        MerchantList(
+            frozenset({"Food"}),
+            (
+                Merchant("Grocer", frozenset({"grocer"}), "Food"),
+                Merchant("Kiosk", frozenset({"kiosk"})),
+            ),
+        )
+    )
+
+    categories = connection.execute(
+        """
+        SELECT t.description, c.name
+        FROM transaction_categories AS tc
+        JOIN transactions AS t ON t.id = tc.transaction_id
+        LEFT JOIN categories AS c ON c.id = tc.category_id
+        ORDER BY t.id
+        """
+    ).fetchall()
+
+    assert categories == [("Grocer", "Food"), ("Kiosk", None), ("Zoo", None)]
+
+
+def test_a_category_applies_to_the_transactions_stored_before_it(
+    connection: sqlite3.Connection,
+) -> None:
+    """The category of a transaction comes from its merchant when it is read.
+
+    Thus a change of a category or of an alias moves the counts of the old
+    transactions, and a rebuild keeps the categories.
+    """
+    transactions = store(connection, on_one_day("Grocer", "GROCER 7", "Cafe"))
+    queries = SQLiteReportQueries(connection)
+    merchants = SQLiteMerchantRepository(connection)
+    merchants.replace_merchant_list(
+        MerchantList(
+            frozenset({"Eating out", "Food"}),
+            (Merchant("Cafe", category="Eating out"), Merchant("Grocer")),
+        )
+    )
+    merchants.add_alias("grocer", "Grocer")
+
+    merchants.set_category("Grocer", "Food")
+    assert queries.category_counts() == (
+        CategoryCount("Food", merchants=1, transactions=2),
+        CategoryCount("Eating out", merchants=1, transactions=0),
+    )
+
+    merchants.set_category("Grocer", "Eating out")
+    assert queries.category_counts() == (
+        CategoryCount("Eating out", merchants=2, transactions=2),
+        CategoryCount("Food", merchants=0, transactions=0),
+    )
+
+    merchants.add_alias("cafe", "Cafe")
+    after_the_alias = (
+        CategoryCount("Eating out", merchants=2, transactions=3),
+        CategoryCount("Food", merchants=0, transactions=0),
+    )
+    assert queries.category_counts() == after_the_alias
+
+    SQLiteTransactionRepository(connection).replace_transactions(transactions)
+    assert queries.category_counts() == after_the_alias
 
 
 def test_an_alias_applies_to_the_transactions_stored_before_it(
@@ -392,26 +503,34 @@ def test_an_alias_applies_to_the_transactions_stored_before_it(
     queries = SQLiteReportQueries(connection)
     merchants = SQLiteMerchantRepository(connection)
     merchants.add_merchant("Grocer")
-    assert queries.merchant_counts() == (MerchantCount("Grocer", 0, 0),)
+    assert queries.merchant_counts() == (MerchantCount("Grocer", None, 0, 0),)
 
     merchants.add_alias("grocer", "Grocer")
-    assert queries.merchant_counts() == (MerchantCount("Grocer", 1, 2),)
+    assert queries.merchant_counts() == (MerchantCount("Grocer", None, 1, 2),)
 
     merchants.remove_alias("grocer")
-    assert queries.merchant_counts() == (MerchantCount("Grocer", 0, 0),)
+    assert queries.merchant_counts() == (MerchantCount("Grocer", None, 0, 0),)
 
 
-def test_merchant_counts_include_transfers(connection: sqlite3.Connection) -> None:
-    """A transaction in a transfer link still counts for its merchant."""
+def test_merchant_and_category_counts_include_transfers(
+    connection: sqlite3.Connection,
+) -> None:
+    """A transaction in a transfer link still counts for its merchant and category."""
     outgoing, incoming = store(connection, TOP_UP)
     link(connection, outgoing, incoming)
     merchants = SQLiteMerchantRepository(connection)
     merchants.add_merchant("Revolut")
     merchants.add_alias("revolut", "Revolut")
     merchants.add_alias("top up by", "Revolut")
+    merchants.add_category("Own accounts")
+    merchants.set_category("Revolut", "Own accounts")
+    queries = SQLiteReportQueries(connection)
 
-    assert SQLiteReportQueries(connection).merchant_counts() == (
-        MerchantCount("Revolut", aliases=2, transactions=2),
+    assert queries.merchant_counts() == (
+        MerchantCount("Revolut", "Own accounts", aliases=2, transactions=2),
+    )
+    assert queries.category_counts() == (
+        CategoryCount("Own accounts", merchants=1, transactions=2),
     )
 
 
@@ -470,23 +589,25 @@ def test_a_database_from_before_the_merchants_gets_the_merchant_keys(
             MerchantKeyCount("grocer", None, 2),
             MerchantKeyCount("are cafe", None, 1),
         )
-        assert SQLiteMerchantRepository(connection).list_merchants() == ()
+        assert SQLiteMerchantRepository(connection).merchant_list() == MerchantList()
 
 
 def test_the_merchant_counts_of_an_empty_database_are_empty(
     connection: sqlite3.Connection,
 ) -> None:
-    """Without transactions and merchants, both counts are empty."""
+    """Without transactions, merchants and categories, each count is empty."""
     queries = SQLiteReportQueries(connection)
 
     assert queries.merchant_key_counts() == ()
     assert queries.merchant_counts() == ()
+    assert queries.category_counts() == ()
 
 
 QUERIES: dict[str, Callable[[SQLiteReportQueries], object]] = {
     "read the monthly totals": lambda q: q.monthly_totals(),
     "read the merchant keys": lambda q: q.merchant_key_counts(),
     "read the merchants": lambda q: q.merchant_counts(),
+    "read the categories": lambda q: q.category_counts(),
 }
 
 

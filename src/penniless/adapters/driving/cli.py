@@ -6,11 +6,12 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from penniless.domain import Merchant
+from penniless.domain import MerchantList
 from penniless.ports import (
     InvalidExportError,
     InvalidMerchantListError,
     StorageError,
+    UnknownCategoryError,
     UnknownMerchantError,
 )
 from penniless.services.ingest_service import IngestService, UnknownAccountError
@@ -73,10 +74,33 @@ def _build_parser() -> argparse.ArgumentParser:
         "unalias", help="Take the merchant key of a text from its merchant."
     )
     unalias.add_argument("text", help="A description or a merchant key.")
+    add_category = commands.add_parser("add-category", help="Add a category.")
+    add_category.add_argument("name", help="The name of the category.")
+    delete_category = commands.add_parser(
+        "delete-category",
+        help="Delete a category. Its merchants stay, without a category.",
+    )
+    delete_category.add_argument("name", help="The name of the category.")
+    categorize = commands.add_parser(
+        "categorize",
+        help="Give a merchant a category. It replaces the category that the"
+        " merchant has.",
+    )
+    categorize.add_argument("merchant", help="The name of the merchant.")
+    categorize.add_argument("category", help="The name of the category.")
+    uncategorize = commands.add_parser(
+        "uncategorize", help="Take the category from a merchant."
+    )
+    uncategorize.add_argument("merchant", help="The name of the merchant.")
+    commands.add_parser(
+        "categories",
+        help="Print each category, its number of merchants and its number of"
+        " transactions as a table.",
+    )
     commands.add_parser(
         "merchants",
-        help="Print each merchant, its number of aliases and its number of"
-        " transactions as a table.",
+        help="Print each merchant, its category, its number of aliases and its"
+        " number of transactions as a table.",
     )
     commands.add_parser(
         "merchant-keys",
@@ -85,14 +109,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     export_merchants = commands.add_parser(
         "export-merchants",
-        help="Write the merchants and their aliases to a backup file.",
+        help="Write the categories, and the merchants with their aliases, to a"
+        " backup file.",
     )
     export_merchants.add_argument(
         "file", type=Path, help="The path of the file. An existing file is replaced."
     )
     import_merchants = commands.add_parser(
         "import-merchants",
-        help="Replace all merchants and aliases with those of a backup file.",
+        help="Replace all categories, merchants and aliases with those of a"
+        " backup file.",
     )
     import_merchants.add_argument("file", type=Path, help="The path of the file.")
 
@@ -129,8 +155,8 @@ def run(
         list_service: The service that the list, exports and accounts
             commands use.
         report_service: The service that the report command uses.
-        merchant_service: The service that the merchant and alias commands
-            use.
+        merchant_service: The service that the merchant, alias and category
+            commands use.
 
     Returns:
         The exit code. 0 tells that the command was successful.
@@ -160,6 +186,16 @@ def run(
         return _alias(args.name, args.text, merchant_service)
     if args.command == "unalias":
         return _unalias(args.text, merchant_service)
+    if args.command == "add-category":
+        return _add_category(args.name, merchant_service)
+    if args.command == "delete-category":
+        return _delete_category(args.name, merchant_service)
+    if args.command == "categorize":
+        return _categorize(args.merchant, args.category, merchant_service)
+    if args.command == "uncategorize":
+        return _categorize(args.merchant, None, merchant_service)
+    if args.command == "categories":
+        return _categories(merchant_service)
     if args.command == "merchants":
         return _merchants(merchant_service)
     if args.command == "merchant-keys":
@@ -334,6 +370,79 @@ def _unalias(text: str, merchant_service: MerchantService) -> int:
     return 0
 
 
+def _add_category(name: str, merchant_service: MerchantService) -> int:
+    try:
+        added = merchant_service.add_category(name)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+    except StorageError as err:
+        _print_error(f"failed to add the category: {err}")
+        return 1
+
+    print(
+        f"added the category {name!r}"
+        if added
+        else f"the category {name!r} exists already"
+    )
+    return 0
+
+
+def _delete_category(name: str, merchant_service: MerchantService) -> int:
+    try:
+        deleted = merchant_service.delete_category(name)
+    except StorageError as err:
+        _print_error(f"failed to delete the category: {err}")
+        return 1
+
+    if not deleted:
+        _print_error(
+            f"failed to delete the category: no category has the name {name!r}"
+        )
+        return 1
+    print(f"deleted the category {name!r}. Its merchants stay, without a category")
+    return 0
+
+
+def _categorize(
+    merchant: str, category: str | None, merchant_service: MerchantService
+) -> int:
+    try:
+        merchant_service.set_category(merchant, category)
+    except (UnknownMerchantError, UnknownCategoryError) as err:
+        noun = "merchant" if isinstance(err, UnknownMerchantError) else "category"
+        _print_error(
+            f"failed to set the category: {err}. To add the {noun}, use:"
+            f" penniless add-{noun} NAME"
+        )
+        return 1
+    except StorageError as err:
+        _print_error(f"failed to set the category: {err}")
+        return 1
+
+    print(
+        f"the merchant {merchant!r} has no category now"
+        if category is None
+        else f"gave the category {category!r} to {merchant!r}"
+    )
+    return 0
+
+
+def _categories(merchant_service: MerchantService) -> int:
+    try:
+        categories = merchant_service.list_categories()
+    except StorageError as err:
+        _print_error(f"failed to list the categories: {err}")
+        return 1
+
+    rows = [
+        (item.category, str(item.merchants), str(item.transactions))
+        for item in categories
+    ]
+    print(_table(("category", "merchants", "transactions"), rows, left_columns=1))
+    return 0
+
+
 def _merchants(merchant_service: MerchantService) -> int:
     try:
         merchants = merchant_service.list_merchants()
@@ -342,9 +451,19 @@ def _merchants(merchant_service: MerchantService) -> int:
         return 1
 
     rows = [
-        (item.merchant, str(item.aliases), str(item.transactions)) for item in merchants
+        (
+            item.merchant,
+            item.category or "",
+            str(item.aliases),
+            str(item.transactions),
+        )
+        for item in merchants
     ]
-    print(_table(("merchant", "aliases", "transactions"), rows, left_columns=1))
+    print(
+        _table(
+            ("merchant", "category", "aliases", "transactions"), rows, left_columns=2
+        )
+    )
     return 0
 
 
@@ -368,7 +487,7 @@ def _export_merchants(path: Path, merchant_service: MerchantService) -> int:
     # storage failure does not empty an earlier backup.
     content = io.BytesIO()
     try:
-        merchants = merchant_service.export_merchants(content)
+        merchant_list = merchant_service.export_merchants(content)
     except StorageError as err:
         _print_error(f"failed to export the merchants: {err}")
         return 1
@@ -378,7 +497,7 @@ def _export_merchants(path: Path, merchant_service: MerchantService) -> int:
         _print_error(f"cannot write {path}: {err.strerror}")
         return 2
 
-    print(f"exported {_merchant_list_size(merchants)} to {path}")
+    print(f"exported {_merchant_list_size(merchant_list)} to {path}")
     return 0
 
 
@@ -391,19 +510,20 @@ def _import_merchants(path: Path, merchant_service: MerchantService) -> int:
 
     try:
         with merchant_file:
-            merchants = merchant_service.import_merchants(merchant_file)
+            merchant_list = merchant_service.import_merchants(merchant_file)
     except (InvalidMerchantListError, StorageError) as err:
         _print_error(f"failed to import {path}: {err}")
         return 1
 
-    print(f"imported {path}: now {_merchant_list_size(merchants)}")
+    print(f"imported {path}: now {_merchant_list_size(merchant_list)}")
     return 0
 
 
-def _merchant_list_size(merchants: tuple[Merchant, ...]) -> str:
-    aliases = sum(len(merchant.aliases) for merchant in merchants)
+def _merchant_list_size(merchant_list: MerchantList) -> str:
+    aliases = sum(len(merchant.aliases) for merchant in merchant_list.merchants)
     return (
-        f"{_count(len(merchants), 'merchant')}"
+        f"{_count(len(merchant_list.categories), 'category', 'categories')} and"
+        f" {_count(len(merchant_list.merchants), 'merchant')}"
         f" with {_count(aliases, 'alias', 'aliases')}"
     )
 

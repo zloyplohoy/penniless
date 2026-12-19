@@ -129,6 +129,15 @@ Open item is decided, remove it from Open.
   merchant key and the aliases, so a change to the aliases applies to old and new transactions alike. A key
   without an alias has no merchant.
 
+### D18 — The category of a transaction is the category of its merchant  (2026-12-19)
+- **Why:** the owner decides what a merchant is, so one decision for each merchant covers all its
+  transactions. A category stored on a transaction would go stale each time the owner changed the category of
+  a merchant or an alias. It would then need a command to categorize again, after each ingest and rebuild too.
+- **Means:** the owner keeps a list of categories, as owner data that a rebuild does not touch, and gives each
+  merchant at most one of them. No transaction stores its category: one SQL view gives the category of each
+  transaction from its merchant, and the gold views read it from that view. A transaction without a merchant,
+  or whose merchant has no category, has no category. The core has no categorizer port.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
@@ -141,7 +150,6 @@ Open item is decided, remove it from Open.
 
 ## Open
 
-- Categorizer approach: rules in code vs YAML vs something smarter later.
 - PDF and OFX parsing approach.
 - Charts library.
 - Test layout and tooling.

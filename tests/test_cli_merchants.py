@@ -1,4 +1,4 @@
-"""Tests for the merchant commands of the command line.
+"""Tests for the merchant and category commands of the command line.
 
 The services run on the SQLite adapters of a database in memory, because only
 the storage gives the merchant of a transaction. The fixture export has the
@@ -42,24 +42,31 @@ def fail(
     return captured.err
 
 
-def test_add_merchant_adds_the_name_one_time(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("noun", ["merchant", "category"])
+def test_add_adds_the_name_one_time(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], noun: str
 ) -> None:
-    """The second add tells that the merchant exists, and succeeds."""
-    assert succeed(["add-merchant", "Grocer"], connection, capsys) == (
-        "added the merchant 'Grocer'\n"
+    """The second add tells that the name exists, and succeeds."""
+    assert succeed([f"add-{noun}", "Grocer"], connection, capsys) == (
+        f"added the {noun} 'Grocer'\n"
     )
-    assert succeed(["add-merchant", "Grocer"], connection, capsys) == (
-        "the merchant 'Grocer' exists already\n"
+    assert succeed([f"add-{noun}", "Grocer"], connection, capsys) == (
+        f"the {noun} 'Grocer' exists already\n"
     )
 
 
-def test_add_merchant_with_a_blank_name_is_a_usage_error(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("command", "field"), [("add-merchant", "name"), ("add-category", "category")]
+)
+def test_add_with_a_blank_name_is_a_usage_error(
+    connection: sqlite3.Connection,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    field: str,
 ) -> None:
     """A blank name gives the rule on stderr and code 2."""
-    assert fail(["add-merchant", " "], connection, capsys, 2) == (
-        "penniless: name must not be blank, got ' '\n"
+    assert fail([command, " "], connection, capsys, 2) == (
+        f"penniless: {field} must not be blank, got ' '\n"
     )
 
 
@@ -150,12 +157,87 @@ def test_merchant_keys_prints_each_key_with_its_merchant(
     )
 
 
+def test_categorize_and_uncategorize_change_the_tables(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The tables show the category of the transactions that are stored already.
+
+    A merchant without a category has an empty category cell. The delete of a
+    category tells that its merchants stay.
+    """
+    succeed(["add-account", "revolut-main"], connection, capsys)
+    succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
+    for name, text in (("Commute", "Transit"), ("Pizza", "Pizza Place")):
+        succeed(["add-merchant", name], connection, capsys)
+        succeed(["alias", name, text], connection, capsys)
+    for name in ("Eating out", "Travel"):
+        succeed(["add-category", name], connection, capsys)
+
+    assert succeed(["categorize", "Commute", "Travel"], connection, capsys) == (
+        "gave the category 'Travel' to 'Commute'\n"
+    )
+    succeed(["categorize", "Pizza", "Eating out"], connection, capsys)
+    assert succeed(["uncategorize", "Pizza"], connection, capsys) == (
+        "the merchant 'Pizza' has no category now\n"
+    )
+    assert succeed(["merchants"], connection, capsys) == (
+        "merchant  category  aliases  transactions\n"
+        "Commute   Travel          1             2\n"
+        "Pizza                     1             1\n"
+    )
+    assert succeed(["categories"], connection, capsys) == (
+        "category    merchants  transactions\n"
+        "Travel              1             2\n"
+        "Eating out          0             0\n"
+    )
+    assert succeed(["delete-category", "Travel"], connection, capsys) == (
+        "deleted the category 'Travel'. Its merchants stay, without a category\n"
+    )
+    assert succeed(["categories"], connection, capsys) == (
+        "category    merchants  transactions\nEating out          0             0\n"
+    )
+
+
+def test_an_unknown_merchant_or_category_tells_how_to_add_it(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unknown name gives code 1 and the command that adds it."""
+    unknown_merchant = (
+        "penniless: failed to set the category: name must be the name of a merchant,"
+        " got 'Grocer'. To add the merchant, use: penniless add-merchant NAME\n"
+    )
+    succeed(["add-category", "Food"], connection, capsys)
+    assert fail(["categorize", "Grocer", "Food"], connection, capsys, 1) == (
+        unknown_merchant
+    )
+    assert fail(["uncategorize", "Grocer"], connection, capsys, 1) == unknown_merchant
+
+    succeed(["add-merchant", "Grocer"], connection, capsys)
+    assert fail(["categorize", "Grocer", "Fod"], connection, capsys, 1) == (
+        "penniless: failed to set the category: category must be the name of a"
+        " category, got 'Fod'. To add the category, use: penniless add-category"
+        " NAME\n"
+    )
+
+
+def test_delete_of_an_unknown_category_fails(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unknown name fails with code 1."""
+    assert fail(["delete-category", "Food"], connection, capsys, 1) == (
+        "penniless: failed to delete the category: no category has the name 'Food'\n"
+    )
+
+
 def test_the_lists_of_an_empty_database_print_only_the_header(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Without merchants and transactions, each table has only its header."""
+    """Without stored data, each table has only its header."""
     assert succeed(["merchants"], connection, capsys) == (
-        "merchant  aliases  transactions\n"
+        "merchant  category  aliases  transactions\n"
+    )
+    assert succeed(["categories"], connection, capsys) == (
+        "category  merchants  transactions\n"
     )
     assert succeed(["merchant-keys"], connection, capsys) == (
         "merchant key  merchant  transactions\n"
@@ -176,7 +258,7 @@ def test_export_replaces_a_longer_file(
     succeed(["alias", "Grocer", "grocer northside"], connection, capsys)
 
     assert succeed(["export-merchants", str(backup)], connection, capsys) == (
-        f"exported 1 merchant with 2 aliases to {backup}\n"
+        f"exported 0 categories and 1 merchant with 2 aliases to {backup}\n"
     )
     succeed(["export-merchants", str(new_file)], connection, capsys)
     assert backup.read_bytes() == new_file.read_bytes()
@@ -187,13 +269,14 @@ def test_a_count_of_one_takes_the_singular_noun(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """One merchant with one alias reads "1 merchant with 1 alias"."""
+    """One of each reads "1 category and 1 merchant with 1 alias"."""
     backup = tmp_path / "merchants.json"
+    succeed(["add-category", "Food"], connection, capsys)
     succeed(["add-merchant", "Grocer"], connection, capsys)
     succeed(["alias", "Grocer", "grocer"], connection, capsys)
 
     assert succeed(["export-merchants", str(backup)], connection, capsys) == (
-        f"exported 1 merchant with 1 alias to {backup}\n"
+        f"exported 1 category and 1 merchant with 1 alias to {backup}\n"
     )
 
 
@@ -211,8 +294,8 @@ def test_import_of_a_bad_file_prints_the_problem_and_returns_1(
     )
 
     assert fail(["import-merchants", str(bad)], connection, capsys, 1) == (
-        f"penniless: failed to import {bad}: merchants: alias must belong to one"
-        " merchant, got 'grocer' in 'Grocer' and in 'Shop'\n"
+        f"penniless: failed to import {bad}: merchant list: alias must belong to"
+        " one merchant, got 'grocer' in 'Grocer' and in 'Shop'\n"
     )
 
 
@@ -257,6 +340,6 @@ def test_a_storage_error_of_an_import_prints_the_error_and_returns_1(
     err = fail(["import-merchants", str(backup)], closed, capsys, 1)
 
     assert err == (
-        f"penniless: failed to import {backup}: cannot replace the merchants:"
-        f" {STORAGE_FAILURE}\n"
+        f"penniless: failed to import {backup}: cannot replace the merchant"
+        f" list: {STORAGE_FAILURE}\n"
     )

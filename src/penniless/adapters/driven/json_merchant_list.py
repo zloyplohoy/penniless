@@ -4,14 +4,23 @@ import json
 from collections.abc import Sequence
 from typing import BinaryIO
 
-from penniless.domain import Merchant, check_merchant_list
+from penniless.domain import Merchant, MerchantList
 from penniless.ports import InvalidMerchantListError
 
 FORMAT = "penniless merchant list"
 """The value of the "format" key. It tells a merchant list from other JSON."""
 
-VERSION = 1
-"""The value of the "version" key. A change to the layout gets a new version."""
+VERSION = 2
+"""The "version" that write gives. A change to the layout gets a new version."""
+
+_KEYS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    1: (("format", "version", "merchants"), ("name", "aliases")),
+    2: (
+        ("format", "version", "categories", "merchants"),
+        ("name", "aliases", "category"),
+    ),
+}
+"""The keys of the file and the keys of each merchant, by the version of the file."""
 
 _JSON_TYPES: dict[type, str] = {
     dict: "an object",
@@ -27,50 +36,62 @@ _JSON_TYPES: dict[type, str] = {
 class JsonMerchantList:
     """Keep the merchant list in a UTF-8 JSON file that a person can read and diff.
 
-    The file is an object with the keys "format", "version" and "merchants".
+    The file is an object with the keys "format", "version", "categories" and
+    "merchants". "categories" is an array with the name of each category.
     "merchants" is an array with one object for each merchant, with the keys
-    "name" and "aliases"::
+    "name", "aliases" and "category". "category" is null if the merchant has
+    none::
 
         {
           "format": "penniless merchant list",
-          "version": 1,
+          "version": 2,
+          "categories": [
+            "Groceries"
+          ],
           "merchants": [
             {
               "name": "Grocer",
               "aliases": [
                 "grocer",
                 "grocer northside"
-              ]
+              ],
+              "category": "Groceries"
             }
           ]
         }
 
-    The merchants are sorted by name and the aliases of each merchant are
+    The categories, the merchants and the aliases of each merchant are
     sorted, so the same list always gives the same bytes. A read accepts only
-    this layout, and no other keys.
+    this layout and version 1, and no other keys. Version 1 is a backup from
+    before the categories: it has no "categories" and no "category".
     """
 
-    def write(self, merchants: tuple[Merchant, ...], stream: BinaryIO) -> None:
+    def write(self, merchant_list: MerchantList, stream: BinaryIO) -> None:
         """Write the merchant list as indented JSON, with a newline at the end.
 
         Letters outside ASCII stay as they are, not as escapes.
 
         Args:
-            merchants: The merchant list.
+            merchant_list: The merchant list.
             stream: A binary stream to write to. The caller owns the stream.
         """
         document = {
             "format": FORMAT,
             "version": VERSION,
+            "categories": sorted(merchant_list.categories),
             "merchants": [
-                {"name": merchant.name, "aliases": sorted(merchant.aliases)}
-                for merchant in sorted(merchants, key=lambda merchant: merchant.name)
+                {
+                    "name": merchant.name,
+                    "aliases": sorted(merchant.aliases),
+                    "category": merchant.category,
+                }
+                for merchant in merchant_list.merchants
             ],
         }
         text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
         stream.write(text.encode())
 
-    def read(self, stream: BinaryIO) -> tuple[Merchant, ...]:
+    def read(self, stream: BinaryIO) -> MerchantList:
         """Read and check a whole merchant list.
 
         Args:
@@ -78,13 +99,13 @@ class JsonMerchantList:
                 the stream.
 
         Returns:
-            The merchants, in the order of the file.
+            The merchant list. From a file of version 1, it has no categories.
 
         Raises:
             InvalidMerchantListError: If the file is not UTF-8 JSON in the
-                layout of this format, a merchant is not valid, or the list
-                fails check_merchant_list. The message names the location of
-                the problem, for example ``merchants[2].aliases[0]``.
+                layout of one of the versions, or it does not give a valid
+                MerchantList. The message names the location of the problem,
+                for example ``merchants[2].aliases[0]``.
         """
         try:
             document = json.loads(stream.read().decode())
@@ -99,46 +120,40 @@ class JsonMerchantList:
                 f" {err.lineno}, column {err.colno}: {err.msg}"
             ) from err
 
-        document = _object(
-            document, "merchant list", ("format", "version", "merchants")
-        )
+        document = _object(document, "merchant list", ("format", "version"))
         if document["format"] != FORMAT:
             raise InvalidMerchantListError(
                 f"format must be {FORMAT!r}, got {document['format']!r}"
             )
         version = document["version"]
-        if type(version) is not int or version != VERSION:
+        if type(version) is not int or version not in _KEYS:
             raise InvalidMerchantListError(
-                f"version must be {VERSION}, got {version!r}"
+                f"version must be {' or '.join(map(str, _KEYS))}, got {version!r}"
             )
+        document_keys, merchant_keys = _KEYS[version]
+        document = _exact_object(document, "merchant list", document_keys)
 
+        # Only a file of version 1 has no key for the categories here.
+        categories = _strings(document.get("categories", []), "categories")
         merchants = tuple(
-            _merchant(item, f"merchants[{index}]")
+            _merchant(item, f"merchants[{index}]", merchant_keys)
             for index, item in enumerate(_array(document["merchants"], "merchants"))
         )
         try:
-            check_merchant_list(merchants)
+            return MerchantList(categories, merchants)
         except ValueError as err:
-            raise InvalidMerchantListError(f"merchants: {err}") from err
-        return merchants
+            raise InvalidMerchantListError(f"merchant list: {err}") from err
 
 
-def _merchant(item: object, where: str) -> Merchant:
-    item = _object(item, where, ("name", "aliases"))
-    name = item["name"]
-    if not isinstance(name, str):
-        raise InvalidMerchantListError(
-            f"{where}.name must be a string, got {_json_type(name)}"
-        )
-    aliases: list[str] = []
-    for index, alias in enumerate(_array(item["aliases"], f"{where}.aliases")):
-        if not isinstance(alias, str):
-            raise InvalidMerchantListError(
-                f"{where}.aliases[{index}] must be a string, got {_json_type(alias)}"
-            )
-        aliases.append(alias)
+def _merchant(item: object, where: str, keys: Sequence[str]) -> Merchant:
+    item = _exact_object(item, where, keys)
+    name = _string(item["name"], f"{where}.name")
+    aliases = _strings(item["aliases"], f"{where}.aliases")
+    category = item.get("category")
+    if category is not None:
+        category = _string(category, f"{where}.category")
     try:
-        return Merchant(name, frozenset(aliases))
+        return Merchant(name, aliases, category)
     except ValueError as err:
         raise InvalidMerchantListError(f"{where}: {err}") from err
 
@@ -153,6 +168,11 @@ def _object(value: object, where: str, keys: Sequence[str]) -> dict[str, object]
             raise InvalidMerchantListError(
                 f"{where} must have the key {key!r}, got {_keys(value)}"
             )
+    return value
+
+
+def _exact_object(value: object, where: str, keys: Sequence[str]) -> dict[str, object]:
+    value = _object(value, where, keys)
     extra = sorted(value.keys() - set(keys))
     if extra:
         raise InvalidMerchantListError(
@@ -166,6 +186,21 @@ def _array(value: object, where: str) -> list[object]:
     if not isinstance(value, list):
         raise InvalidMerchantListError(
             f"{where} must be an array, got {_json_type(value)}"
+        )
+    return value
+
+
+def _strings(value: object, where: str) -> frozenset[str]:
+    return frozenset(
+        _string(item, f"{where}[{index}]")
+        for index, item in enumerate(_array(value, where))
+    )
+
+
+def _string(value: object, where: str) -> str:
+    if not isinstance(value, str):
+        raise InvalidMerchantListError(
+            f"{where} must be a string, got {_json_type(value)}"
         )
     return value
 

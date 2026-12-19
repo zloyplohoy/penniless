@@ -5,73 +5,100 @@ import io
 import pytest
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
-from penniless.domain import Merchant
+from penniless.domain import Merchant, MerchantList
 from penniless.ports import InvalidMerchantListError
 
-MERCHANTS = (
-    Merchant("Grocer", frozenset({"grocer northside", "grocer"})),
-    Merchant("Åre Café", frozenset({"are cafe"})),
-    Merchant("Bakery"),
+MERCHANT_LIST = MerchantList(
+    frozenset({"Unused", "Food"}),
+    (
+        Merchant("Grocer", frozenset({"grocer northside", "grocer"}), "Food"),
+        Merchant("Åre Café", frozenset({"are cafe"})),
+        Merchant("Bakery"),
+    ),
 )
 
 EXPECTED_FILE = """\
 {
   "format": "penniless merchant list",
-  "version": 1,
+  "version": 2,
+  "categories": [
+    "Food",
+    "Unused"
+  ],
   "merchants": [
     {
       "name": "Bakery",
-      "aliases": []
+      "aliases": [],
+      "category": null
     },
     {
       "name": "Grocer",
       "aliases": [
         "grocer",
         "grocer northside"
-      ]
+      ],
+      "category": "Food"
     },
     {
       "name": "Åre Café",
       "aliases": [
         "are cafe"
-      ]
+      ],
+      "category": null
     }
   ]
 }
 """
 
 
-def written(merchants: tuple[Merchant, ...]) -> bytes:
-    """Write the merchants to a new stream and return its bytes."""
+def written(merchant_list: MerchantList) -> bytes:
+    """Write the merchant list to a new stream and return its bytes."""
     stream = io.BytesIO()
-    JsonMerchantList().write(merchants, stream)
+    JsonMerchantList().write(merchant_list, stream)
     return stream.getvalue()
 
 
-def read(content: bytes) -> tuple[Merchant, ...]:
+def read(content: bytes) -> MerchantList:
     """Read a merchant list from the bytes."""
     return JsonMerchantList().read(io.BytesIO(content))
 
 
 def test_write_gives_sorted_indented_utf8_json() -> None:
-    """Merchants by name, aliases sorted, letters as they are, a newline at the end."""
-    assert written(MERCHANTS) == EXPECTED_FILE.encode()
+    """All names sorted, letters as they are, a newline at the end."""
+    assert written(MERCHANT_LIST) == EXPECTED_FILE.encode()
 
 
-def test_write_of_an_empty_list_has_an_empty_array() -> None:
-    """A list without merchants is still a valid file."""
-    assert read(written(())) == ()
+def test_write_of_an_empty_list_gives_a_valid_file() -> None:
+    """A list without categories and merchants is still a valid file."""
+    assert read(written(MerchantList())) == MerchantList()
 
 
-def test_read_gives_back_the_written_merchants() -> None:
-    """Each merchant comes back with its aliases, in the order of the file."""
-    assert read(EXPECTED_FILE.encode()) == (MERCHANTS[2], MERCHANTS[0], MERCHANTS[1])
+def test_read_gives_back_the_written_list() -> None:
+    """Each merchant comes back with its aliases and its category.
+
+    A category without merchants comes back too.
+    """
+    assert read(EXPECTED_FILE.encode()) == MERCHANT_LIST
+
+
+def test_read_accepts_a_file_of_version_1() -> None:
+    """A backup from before the categories gives merchants without a category."""
+    content = document(
+        version="1",
+        categories="",
+        merchants='[{"name": "Grocer", "aliases": ["grocer"]}]',
+    )
+
+    assert read(content) == MerchantList(
+        merchants=(Merchant("Grocer", frozenset({"grocer"})),)
+    )
 
 
 VALID = {
     "format": '"penniless merchant list"',
-    "version": "1",
-    "merchants": '[{"name": "Grocer", "aliases": ["grocer"]}]',
+    "version": "2",
+    "categories": '["Food"]',
+    "merchants": '[{"name": "Grocer", "aliases": ["grocer"], "category": "Food"}]',
 }
 
 
@@ -125,14 +152,32 @@ def merchants(*items: str) -> bytes:
         pytest.param(
             document(version=""),
             "merchant list must have the key 'version', got the keys 'format',"
-            " 'merchants'",
+            " 'categories', 'merchants'",
             id="no-version",
         ),
         pytest.param(
             document(note='"mine"'),
             "merchant list must have only the keys 'format', 'version',"
-            " 'merchants', got also 'note'",
+            " 'categories', 'merchants', got also 'note'",
             id="extra-key",
+        ),
+        pytest.param(
+            document(categories=""),
+            "merchant list must have the key 'categories', got the keys 'format',"
+            " 'version', 'merchants'",
+            id="no-categories",
+        ),
+        pytest.param(
+            document(version="1"),
+            "merchant list must have only the keys 'format', 'version',"
+            " 'merchants', got also 'categories'",
+            id="version-1-with-categories",
+        ),
+        pytest.param(
+            document(version="1", categories=""),
+            "merchants[0] must have only the keys 'name', 'aliases', got also"
+            " 'category'",
+            id="version-1-merchant-with-category",
         ),
         pytest.param(
             document(format='"penniless category list"'),
@@ -140,15 +185,22 @@ def merchants(*items: str) -> bytes:
             id="other-format",
         ),
         pytest.param(
-            document(version="2"), "version must be 1, got 2", id="newer-version"
+            document(version="3"), "version must be 1 or 2, got 3", id="newer-version"
         ),
         pytest.param(
             document(version="true"),
-            "version must be 1, got True",
+            "version must be 1 or 2, got True",
             id="version-boolean",
         ),
         pytest.param(
-            document(version="1.0"), "version must be 1, got 1.0", id="version-float"
+            document(version="1.0"),
+            "version must be 1 or 2, got 1.0",
+            id="version-float",
+        ),
+        pytest.param(
+            document(categories='["Food", 12]'),
+            "categories[1] must be a string, got a number",
+            id="category-number",
         ),
         pytest.param(
             document(merchants='{"name": "Grocer"}'),
@@ -166,41 +218,51 @@ def merchants(*items: str) -> bytes:
             id="no-aliases",
         ),
         pytest.param(
-            merchants('{"name": "Grocer", "aliases": [], "category": "Food"}'),
-            "merchants[0] must have only the keys 'name', 'aliases', got also"
-            " 'category'",
-            id="merchant-extra-key",
+            merchants('{"name": "Grocer", "aliases": []}'),
+            "merchants[0] must have the key 'category', got the keys 'name', 'aliases'",
+            id="no-category",
         ),
         pytest.param(
-            merchants('{"name": null, "aliases": []}'),
+            merchants('{"name": "Grocer", "aliases": [], "category": 12}'),
+            "merchants[0].category must be a string, got a number",
+            id="merchant-category-number",
+        ),
+        pytest.param(
+            merchants('{"name": "Grocer", "aliases": [], "category": "Fod"}'),
+            "merchant list: category must be in the list of categories, got 'Fod'"
+            " in 'Grocer'",
+            id="unknown-category",
+        ),
+        pytest.param(
+            merchants('{"name": null, "aliases": [], "category": null}'),
             "merchants[0].name must be a string, got null",
             id="name-null",
         ),
         pytest.param(
-            merchants('{"name": "Grocer", "aliases": "grocer"}'),
+            merchants('{"name": "Grocer", "aliases": "grocer", "category": null}'),
             "merchants[0].aliases must be an array, got a string",
             id="aliases-string",
         ),
         pytest.param(
             merchants(
-                '{"name": "Bakery", "aliases": []}',
-                '{"name": "Grocer", "aliases": ["grocer", 12]}',
+                '{"name": "Bakery", "aliases": [], "category": null}',
+                '{"name": "Grocer", "aliases": ["grocer", 12], "category": null}',
             ),
             "merchants[1].aliases[1] must be a string, got a number",
             id="alias-number",
         ),
         pytest.param(
-            merchants('{"name": "Grocer", "aliases": ["GROCER 12"]}'),
+            merchants('{"name": "Grocer", "aliases": ["GROCER 12"], "category": null}'),
             "merchants[0]: alias must be a merchant key, got 'GROCER 12', whose"
             " merchant key is 'grocer'",
             id="alias-not-a-key",
         ),
         pytest.param(
             merchants(
-                '{"name": "Grocer", "aliases": ["grocer"]}',
-                '{"name": "Shop", "aliases": ["grocer"]}',
+                '{"name": "Grocer", "aliases": ["grocer"], "category": null}',
+                '{"name": "Shop", "aliases": ["grocer"], "category": null}',
             ),
-            "merchants: alias must belong to one merchant, got 'grocer' in"
+            "merchant list: alias must belong to one merchant, got 'grocer' in"
             " 'Grocer' and in 'Shop'",
             id="alias-of-two-merchants",
         ),
@@ -216,4 +278,6 @@ def test_read_rejects_a_bad_file(content: bytes, message: str) -> None:
 
 def test_the_valid_document_of_the_bad_file_cases_reads() -> None:
     """The cases above fail only by the value that each one changes."""
-    assert read(document()) == (Merchant("Grocer", frozenset({"grocer"})),)
+    assert read(document()) == MerchantList(
+        frozenset({"Food"}), (Merchant("Grocer", frozenset({"grocer"}), "Food"),)
+    )

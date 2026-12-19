@@ -23,6 +23,8 @@ depends on something still Open, it is marked **(provisional)**.
 | **merchant key** | Text that the core makes from a description, so that the spellings of one merchant become one text. A rebuild makes it again. | merchant id, normalized name |
 | **merchant** | A shop or a counterparty that the owner adds by name. Its aliases tell which transactions are its transactions. It is not stored on a transaction. | payee, vendor, store, description (the text the source gives) |
 | **alias** | A merchant key that the owner gives to one merchant. Each transaction with that merchant key is a transaction of that merchant. | mapping, rename rule, pattern |
+| **category** | A label that the owner keeps in a list and gives to merchants, such as groceries or rent. A merchant has at most one category, and it is the category of each transaction of that merchant. It is not stored on a transaction. | tag, group, kind (income, expense or transfer), budget |
+| **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. Its backup file holds all of it, and an import replaces all of it. | rules, mapping |
 | **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
 
 ## Ingestion terms
@@ -66,9 +68,3 @@ These names exist only inside export readers. They are listed so nobody mistakes
 | SEB credit | `Datum` | started on |
 | SEB credit | `Bokfört` | posted on |
 | SEB credit | `Belopp` | amount, with the sign flipped (SEB credit: positive = purchase) |
-
-## Open terms
-
-These terms are not defined yet:
-
-- **category**: a label for a transaction, such as groceries or rent. Not designed yet.
