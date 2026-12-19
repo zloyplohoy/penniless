@@ -141,6 +141,8 @@ CALLS: dict[str, Callable[[SQLiteTransactionRepository], object]] = {
         EXPORT, b"", (), ()
     ),
     "replace the transactions": lambda r: r.replace_transactions((), ()),
+    "move the export": lambda r: r.move_export("a" * 64, "account-a", (), ()),
+    "remove the export": lambda r: r.remove_export("a" * 64, (), ()),
     "read the transactions": lambda r: r.list_all(),
     "read the transfers": lambda r: r.list_transfers(),
     "register the account": lambda r: r.add_account(ACCOUNT),

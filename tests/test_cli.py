@@ -420,3 +420,91 @@ def test_ingest_without_registered_accounts_tells_that_there_are_none(
     run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], connection)
 
     assert "Registered accounts: none." in capsys.readouterr().err
+
+
+def test_move_export_prints_both_accounts(
+    database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The command takes the start of the hash that the exports command prints."""
+    run_cli(["add-account", "revolut-b", "--type", "revolut"], database)
+    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
+    capsys.readouterr()
+
+    exit_code = run_cli(["move-export", start, "revolut-b"], database)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        f"moved the export 'revolut-export.csv' from {ACCOUNT!r} to 'revolut-b'\n"
+    )
+
+
+def test_remove_export_prints_the_removed_export(
+    database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """After the command, the list has no transactions."""
+    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
+    capsys.readouterr()
+
+    exit_code = run_cli(["remove-export", start], database)
+    run_cli(["list"], database)
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == (
+        f"removed the export 'revolut-export.csv' from {ACCOUNT!r}\n"
+        "listed 0 transactions\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        pytest.param(
+            ["move-export", "START", "card"],
+            "failed to move the export: cannot read the stored export"
+            " 'revolut-export.csv': seb-credit: ",
+            id="move-to-another-type",
+        ),
+        pytest.param(
+            ["move-export", "START", "nobody"],
+            "failed to move the export: account must be a registered account, got"
+            " 'nobody'. Registered accounts: card, revolut-main. To add one, use:"
+            " penniless add-account NAME --type TYPE",
+            id="move-to-an-unknown-account",
+        ),
+        pytest.param(
+            ["move-export", "x", "card"],
+            "failed to move the export: sha256 must be the start of the hash of"
+            " exactly one stored export, got 'x', which matches 0",
+            id="move-an-unknown-export",
+        ),
+        pytest.param(
+            ["remove-export", "x"],
+            "failed to remove the export: sha256 must be the start of the hash of"
+            " exactly one stored export, got 'x', which matches 0",
+            id="remove-an-unknown-export",
+        ),
+    ],
+)
+def test_a_bad_move_or_removal_prints_the_error_and_returns_1(
+    database: sqlite3.Connection,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    message: str,
+) -> None:
+    """The error is one line on stderr. The export stays."""
+    run_cli(["add-account", "card", "--type", "seb-credit"], database)
+    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
+    capsys.readouterr()
+
+    exit_code = run_cli([start if a == "START" else a for a in command], database)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err.startswith(f"penniless: {message}")
+    assert captured.err.count("\n") == 1
+    (export,) = SQLiteTransactionRepository(database).list_exports()
+    assert export.account == ACCOUNT

@@ -150,11 +150,11 @@ reaches an export that was already ingested.
 
 **Architecture.** Replaced D5 with D19: bronze is the export file as received.
 
-### 3. Link accounts to sources, and let the owner undo (part one is done)
+### 3. Link accounts to sources, and let the owner undo (done)
 
-Done: each account has an `AccountType`, an export belongs to one account, and `ingest` makes both refusals. The
-type took the place of the source, so `recognizes` and the stored source are gone (D20). **Still to do, after step
-1:** `move-export` and `remove-export`. Both derive everything again in one database transaction, which step 1 adds.
+Each account has an `AccountType`, which took the place of the source, so `recognizes` and the stored source are
+gone (D20). `move-export` moves an export only between accounts of one type, because the reader of a different
+type rejects it.
 
 **Problem.** An account is only a name. An SEB export can be stored under a Revolut account. If the owner ingests a
 file under the wrong account and then under the right one, both get its transactions, and the next rebuild

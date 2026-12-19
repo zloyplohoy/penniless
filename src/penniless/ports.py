@@ -83,6 +83,54 @@ class TransactionRepository(Protocol):
         """
         ...
 
+    def move_export(
+        self,
+        sha256: str,
+        account: str,
+        transactions: tuple[Transaction, ...],
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Give a stored export to an account, and replace all transactions and links.
+
+        The export keeps its place in the order of ``list_exports``. The
+        method then does what ``replace_transactions`` does. It does all of
+        this or nothing. An account that is not registered is a bug.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            account: The name of the new account.
+            transactions: All transactions of all exports after the move.
+            pairs: All transfer pairs in these transactions.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app.
+                Then the method changes nothing.
+        """
+        ...
+
+    def remove_export(
+        self,
+        sha256: str,
+        transactions: tuple[Transaction, ...],
+        pairs: tuple[TransferPair, ...],
+    ) -> None:
+        """Delete a stored export, and replace all transactions and links.
+
+        The method deletes the bytes of the export too. It does all of this
+        or nothing. A transaction whose source row is in the deleted export is
+        a bug.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            transactions: All transactions of the other exports.
+            pairs: All transfer pairs in these transactions.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app.
+                Then the method changes nothing.
+        """
+        ...
+
     def list_transfers(self) -> tuple[TransferPair, ...]:
         """Return the stored transfer links as pairs.
 
