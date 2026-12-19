@@ -6,16 +6,14 @@ data row is line 2. SEB writes the rows newest first.
 """
 
 import csv
-import io
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import IngestedExport, SourceRow, Transaction
 from penniless.ports import ExportReader, InvalidExportError
 
 ACCOUNT = "seb-debit-a"
@@ -44,9 +42,9 @@ def row(
     return f"{booking};{value};{voucher};{text};{amount};{balance}"
 
 
-def export_of(*rows: str, header: str = HEADER, bom: str = BOM) -> io.BytesIO:
+def export_of(*rows: str, header: str = HEADER, bom: str = BOM) -> bytes:
     """Make an export from text lines. SEB starts the file with a byte order mark."""
-    return io.BytesIO((bom + "\n".join([header, *rows])).encode("utf-8"))
+    return (bom + "\n".join([header, *rows])).encode("utf-8")
 
 
 def assert_line_error(
@@ -63,12 +61,9 @@ def assert_line_error(
     assert rest in err.problem
 
 
-def read(reader: ExportReader, export: BinaryIO) -> tuple[Transaction, ...]:
-    """Split the export into rows and convert the rows, as the ingest service does.
-
-    The rows come from EXPORT.
-    """
-    return reader.transactions(reader.rows(export), EXPORT)
+def read(reader: ExportReader, export: bytes) -> tuple[Transaction, ...]:
+    """Read the export with the register entry EXPORT."""
+    return reader.read(export, EXPORT)
 
 
 @pytest.fixture
@@ -127,8 +122,7 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
     The fixture starts with a byte order mark. It has a weekend Swish payment
     and two equal Swish payments on one day. Its balances form a correct chain.
     """
-    with FIXTURE.open("rb") as export:
-        result = read(reader, export)
+    result = read(reader, FIXTURE.read_bytes())
 
     assert [t.identity_key for t in result] == [
         "2026-10-30|2026-10-30|5490990825|-849|1",
@@ -141,7 +135,7 @@ def test_reads_fixture_export(reader: ExportReader) -> None:
     assert sum((t.amount for t in result), Decimal(0)) == Decimal("39993.00")
 
 
-def keys(reader: ExportReader, export: BinaryIO) -> list[str]:
+def keys(reader: ExportReader, export: bytes) -> list[str]:
     """Read the export and give the identity key of each transaction."""
     return [t.identity_key for t in read(reader, export)]
 
@@ -266,78 +260,48 @@ def test_an_overlapping_export_gives_the_same_keys(reader: ExportReader) -> None
     assert overlapping[0] not in first
 
 
-def test_rows_of_the_fixture_are_its_lines_after_the_header(
-    reader: ExportReader,
-) -> None:
-    """Each line after the header gives one row.
-
-    The fixture has no quoted cells, so a split on ";" gives the cells. The
-    utf-8-sig codec removes the byte order mark from the expected header.
-    """
-    header, *lines = FIXTURE.read_text(encoding="utf-8-sig").splitlines()
-    expected = tuple(
-        ExportRow(
-            line=number,
-            cells=dict(zip(header.split(";"), line.split(";"), strict=True)),
-        )
-        for number, line in enumerate(lines, start=2)
-    )
-
-    with FIXTURE.open("rb") as export:
-        rows = reader.rows(export)
-
-    assert rows == expected
-
-
-@pytest.mark.parametrize(
-    "bom", [pytest.param(BOM, id="with-bom"), pytest.param("", id="without-bom")]
-)
-def test_rows_name_the_first_column_without_the_byte_order_mark(
-    reader: ExportReader, bom: str
-) -> None:
+def test_the_byte_order_mark_is_optional(reader: ExportReader) -> None:
     """The byte order mark is not part of the first column name."""
-    (only,) = reader.rows(export_of(row(), bom=bom))
+    without_bom = export_of(row(), bom="")
 
-    assert next(iter(only.cells)) == "Booking date"
+    assert read(reader, without_bom) == read(reader, export_of(row(), bom=BOM))
 
 
-def test_rows_keep_the_text_of_each_cell(reader: ExportReader) -> None:
-    """A cell keeps its text after CSV unquoting. A number is not changed."""
+def test_the_text_and_the_voucher_number_keep_their_text(reader: ExportReader) -> None:
+    """A cell keeps its text after CSV unquoting, also the zeros of a number."""
     export = export_of(row(text='"CAFÉ ""Ö""; SÖDER"', voucher="0012345678"))
 
-    (only,) = reader.rows(export)
+    (only,) = read(reader, export)
 
-    assert only.cells["Text"] == 'CAFÉ "Ö"; SÖDER'
-    assert only.cells["Voucher number"] == "0012345678"
-    assert only.cells["Amount"] == "-680.000"
+    assert only.description == 'CAFÉ "Ö"; SÖDER'
+    assert only.identity_key == "2026-10-26|2026-10-23|0012345678|-680|1"
 
 
-def test_rows_keep_a_column_that_is_not_an_seb_debit_column(
+def test_a_column_that_is_not_an_seb_debit_column_does_not_stop_the_read(
     reader: ExportReader,
 ) -> None:
-    """A new column in the export stays in the rows and does not stop the read."""
-    rows = reader.rows(export_of(row() + ";Lunch", header=HEADER + ";Note"))
+    """A new column in the export changes no transaction."""
+    with_note = export_of(row() + ";Lunch", header=HEADER + ";Note")
 
-    assert list(rows[0].cells.items())[-1] == ("Note", "Lunch")
-    assert len(reader.transactions(rows, EXPORT)) == 1
+    assert read(reader, with_note) == read(reader, export_of(row()))
 
 
 def test_a_blank_line_is_not_a_row(reader: ExportReader) -> None:
     """A blank line gives no row. The next row keeps its own line."""
-    rows = reader.rows(export_of(row(), "", row()))
+    result = read(reader, export_of(row(), "", row(balance="66837.210")))
 
-    assert [row.line for row in rows] == [2, 4]
-
-
-def test_header_only_export_gives_no_rows(reader: ExportReader) -> None:
-    """An export with only a header is valid and has no rows."""
-    assert reader.rows(export_of()) == ()
+    assert [t.source_row.line for t in result] == [2, 4]
 
 
-def test_rows_rejects_a_column_two_times(reader: ExportReader) -> None:
+def test_header_only_export_gives_no_transactions(reader: ExportReader) -> None:
+    """An export with only a header is valid."""
+    assert read(reader, export_of()) == ()
+
+
+def test_rejects_a_column_two_times(reader: ExportReader) -> None:
     """Two columns with one name would lose a cell, so the header is bad."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(row() + ";0.000", header=HEADER + ";Amount"))
+        read(reader, export_of(row() + ";0.000", header=HEADER + ";Amount"))
 
     assert excinfo.value.line is None
     assert "Amount" in excinfo.value.problem
@@ -368,7 +332,7 @@ def test_rejects_wrong_header(reader: ExportReader, header: str, missing: str) -
 def test_rejects_export_without_a_header(reader: ExportReader) -> None:
     """An export with only a byte order mark is not an SEB debit export."""
     with pytest.raises(InvalidExportError) as excinfo:
-        read(reader, io.BytesIO(BOM.encode()))
+        read(reader, BOM.encode())
 
     assert excinfo.value.line is None
     assert "header" in excinfo.value.problem
@@ -376,7 +340,7 @@ def test_rejects_export_without_a_header(reader: ExportReader) -> None:
 
 def test_rejects_export_that_is_not_utf8(reader: ExportReader) -> None:
     """SEB debit exports are UTF-8. The text is decoded in blocks, so no line."""
-    export = io.BytesIO("\n".join([HEADER, row(text="LÖN")]).encode("latin-1"))
+    export = "\n".join([HEADER, row(text="LÖN")]).encode("latin-1")
 
     with pytest.raises(InvalidExportError) as excinfo:
         read(reader, export)
@@ -467,32 +431,14 @@ def test_rejects_amount_that_the_core_cannot_hold(
         pytest.param(row() + ";extra", "7", id="extra-cell"),
     ],
 )
-def test_rows_rejects_a_row_with_a_wrong_cell_count(
+def test_rejects_a_row_with_a_wrong_cell_count(
     reader: ExportReader, line: str, cell_count: str
 ) -> None:
     """Each row must have one cell for each column of the header."""
     with pytest.raises(InvalidExportError) as excinfo:
-        reader.rows(export_of(row(), line))
+        read(reader, export_of(row(), line))
 
     assert_line_error(excinfo.value, 3, "row", cell_count)
-
-
-def test_transactions_rejects_a_row_without_an_seb_debit_column(
-    reader: ExportReader,
-) -> None:
-    """A row that does not come from this reader can lack a column.
-
-    The error names the line of that row and the missing column.
-    """
-    (complete,) = reader.rows(export_of(row()))
-    cells = {
-        column: text for column, text in complete.cells.items() if column != "Text"
-    }
-
-    with pytest.raises(InvalidExportError) as excinfo:
-        reader.transactions((ExportRow(line=5, cells=cells),), EXPORT)
-
-    assert_line_error(excinfo.value, 5, "Text", "missing")
 
 
 def test_rejects_row_that_is_not_valid_csv(reader: ExportReader) -> None:
@@ -539,11 +485,11 @@ def test_rejects_broken_balance_chain(reader: ExportReader) -> None:
         ),
     ],
 )
-def test_recognizes_a_header_that_rows_accepts(
+def test_recognizes_a_header_that_read_accepts(
     reader: ExportReader, content: bytes
 ) -> None:
-    """Only the header decides. A bad later line is an error of rows."""
-    assert reader.recognizes(io.BytesIO(content)) is True
+    """Only the header decides. A bad later line is an error of read."""
+    assert reader.recognizes(content) is True
 
 
 @pytest.mark.parametrize(
@@ -559,4 +505,4 @@ def test_recognizes_a_header_that_rows_accepts(
 )
 def test_does_not_recognize_other_content(reader: ExportReader, content: bytes) -> None:
     """Content without the SEB debit header gives False and no error."""
-    assert reader.recognizes(io.BytesIO(content)) is False
+    assert reader.recognizes(content) is False

@@ -1,6 +1,5 @@
-"""Read and write transactions, ingested exports and rows in a SQLite database."""
+"""Read and write transactions and ingested exports in a SQLite database."""
 
-import json
 import sqlite3
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -11,7 +10,6 @@ from penniless.adapters.driven.sqlite_storage.database import (
 )
 from penniless.domain import (
     AMOUNT_QUANTUM,
-    ExportRow,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -30,24 +28,23 @@ _STORED_TRANSACTIONS = """
             transactions.amount,
             transactions.identity_key,
             exports.sha256,
-            export_rows.line
+            transactions.line
         FROM transactions
-        JOIN export_rows ON export_rows.id = transactions.export_row_id
-        JOIN exports ON exports.id = export_rows.export_id
+        JOIN exports ON exports.id = transactions.export_id
     )
 """
 
 
 class SQLiteTransactionRepository:
-    """Keep transactions, exports and rows in a caller-owned SQLite connection.
+    """Keep transactions and exports in a caller-owned SQLite connection.
 
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
-    transaction amount. export_row_id holds the id of the row in export_rows
-    that is the source row of the transaction. merchant_key holds the merchant
+    transaction amount. export_id and line hold the source row of the
+    transaction. merchant_key holds the merchant
     key of the description, written with each insert and update, so the
     merchant views can join the aliases on it. ingested_at holds ISO 8601 text in
-    UTC. cells holds a JSON object of the cells of one row, in column order.
+    UTC. content holds the bytes of the export file.
     transfers holds the ids of the outgoing and the incoming transaction of
     each transfer link.
     """
@@ -63,13 +60,13 @@ class SQLiteTransactionRepository:
     def add_export(
         self,
         export: IngestedExport,
-        rows: tuple[ExportRow, ...],
+        content: bytes,
         transactions: tuple[Transaction, ...],
     ) -> StoredCounts:
-        """Store the export, its rows and transactions in one database transaction.
+        """Store the export and its transactions in one database transaction.
 
-        If the exports table has a row with the same sha256, keep that row and
-        its rows, and do not insert the rows again. Store the transactions by
+        If the exports table has a row with the same sha256, keep that row.
+        Store the transactions by
         their account and identity key: insert a new one, update a stored one
         that has a different value, and skip a stored one that has the same
         values. An insert and an update store the source row, and a skip keeps
@@ -79,8 +76,8 @@ class SQLiteTransactionRepository:
         transaction.
 
         Args:
-            export: The export that the rows and the transactions came from.
-            rows: All rows of the export. The tuple can be empty.
+            export: The export that the transactions came from.
+            content: The bytes of the export file.
             transactions: Transactions in the order to store them. The tuple
                 can be empty.
 
@@ -91,19 +88,19 @@ class SQLiteTransactionRepository:
             StorageError: The connection is closed, or the database is locked.
                 Nothing is stored.
             sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source row is not a stored row, or two rows
-                have the same line. Nothing is stored.
+                example because its source row is not in a stored export.
+                Nothing is stored.
         """
         with (
             storage_failures("store the export and its transactions"),
             database_transaction(self._connection),
         ):
-            new_export_ids = self._connection.execute(
+            self._connection.execute(
                 """
-                INSERT INTO exports (sha256, name, ingested_at, account, source)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO exports
+                    (sha256, name, ingested_at, account, source, content)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (sha256) DO NOTHING
-                RETURNING id
                 """,
                 (
                     export.sha256,
@@ -111,24 +108,9 @@ class SQLiteTransactionRepository:
                     export.ingested_at.astimezone(UTC).isoformat(),
                     export.account,
                     export.source,
+                    content,
                 ),
-            ).fetchall()
-            if new_export_ids:
-                ((export_id,),) = new_export_ids
-                self._connection.executemany(
-                    """
-                    INSERT INTO export_rows (export_id, line, cells)
-                    VALUES (?, ?, ?)
-                    """,
-                    [
-                        (
-                            export_id,
-                            row.line,
-                            json.dumps(row.cells, ensure_ascii=False),
-                        )
-                        for row in rows
-                    ],
-                )
+            )
             return self._store_transactions(transactions)
 
     def replace_transactions(
@@ -137,7 +119,7 @@ class SQLiteTransactionRepository:
         """Delete all transactions and store these, in one database transaction.
 
         Store the transactions by their account and identity key, as
-        add_export does. The exports and export_rows tables do not change.
+        add_export does. The exports table does not change.
         The delete of the transactions also deletes all transfer links.
         Call replace_transactions only when the connection has no open
         database transaction.
@@ -153,7 +135,7 @@ class SQLiteTransactionRepository:
             StorageError: The connection is closed, or the database is locked.
                 The transactions table does not change.
             sqlite3.IntegrityError: A constraint rejects one transaction, for
-                example because its source row is not a stored row. The
+                example because its source row is not in a stored export. The
                 transactions table does not change.
         """
         with (
@@ -174,19 +156,17 @@ class SQLiteTransactionRepository:
             """
             INSERT INTO transactions
                 (account, identity_key, started_on, description, merchant_key,
-                 amount, export_row_id)
+                 amount, export_id, line)
             VALUES (?, ?, ?, ?, ?, ?, (
-                SELECT export_rows.id
-                FROM export_rows
-                JOIN exports ON exports.id = export_rows.export_id
-                WHERE exports.sha256 = ? AND export_rows.line = ?
-            ))
+                SELECT id FROM exports WHERE sha256 = ?
+            ), ?)
             ON CONFLICT (account, identity_key) DO UPDATE
             SET started_on    = excluded.started_on,
                 description   = excluded.description,
                 merchant_key  = excluded.merchant_key,
                 amount        = excluded.amount,
-                export_row_id = excluded.export_row_id
+                export_id     = excluded.export_id,
+                line          = excluded.line
             WHERE (started_on, description, amount)
                 IS NOT (excluded.started_on, excluded.description, excluded.amount)
             """,
@@ -222,7 +202,7 @@ class SQLiteTransactionRepository:
         """Build a Transaction for each stored transaction, oldest first.
 
         started_on comes back from ISO text. amount comes back from the integer
-        step count. source_row comes back from the stored row and its export.
+        step count. source_row comes back from the stored line and its export.
 
         Returns:
             The stored transactions, in the order of their first insert.
@@ -392,34 +372,29 @@ class SQLiteTransactionRepository:
             for sha256, name, ingested_at, account, source in result
         )
 
-    def list_rows(self, sha256: str) -> tuple[ExportRow, ...]:
-        """Build an ExportRow for each stored row of one export, in line order.
-
-        cells comes back from JSON text, in column order.
+    def export_content(self, sha256: str) -> bytes:
+        """Return the content column of one export.
 
         Args:
-            sha256: The SHA-256 hash of the export.
+            sha256: The SHA-256 hash of a stored export.
 
         Returns:
-            The rows of the export, or an empty tuple for an unknown sha256.
+            The bytes of the export file.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
+            ValueError: No stored export has this sha256.
         """
-        with storage_failures("read the rows"):
-            result = self._connection.execute(
+        with storage_failures("read the export"):
+            ((content,),) = self._connection.execute(
                 """
-                SELECT export_rows.line, export_rows.cells
-                FROM export_rows
-                JOIN exports ON exports.id = export_rows.export_id
-                WHERE exports.sha256 = ?
-                ORDER BY export_rows.line
+                SELECT content
+                FROM exports
+                WHERE sha256 = ?
                 """,
                 (sha256,),
             ).fetchall()
-        return tuple(
-            ExportRow(line=line, cells=json.loads(cells)) for line, cells in result
-        )
+        return content
 
 
 def _transaction(

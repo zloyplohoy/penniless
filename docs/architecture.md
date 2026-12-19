@@ -17,13 +17,6 @@ Open item is decided, remove it from Open.
 - **Means:** a package or file appears with the first code that needs it. Interfaces start in one
   `ports.py` and split when it gets crowded. No predefined repo tree.
 
-### D5 — Medallion data layout, gold as views  (2026-11-22)
-- **Why:** reprocess raw data after parser or rule fixes without re-uploading; trace every transaction to
-  its source file; a clear step where deduplication happens.
-- **Means:** **bronze** = parsed rows exactly as read, plus source-file tracking. **silver** = typed,
-  deduplicated transactions that services work with. **gold** = plain SQL views over silver, added when a
-  screen needs one; no materialized gold tables unless a view gets slow or a frozen snapshot is needed.
-
 ### D7 — Reloading reconciles, not only skips  (2026-11-22)
 - **Why:** exports overlap and change over time: pending rows complete, Revolut rewrites merchant names,
   and SEB adds purchases late as they post (see [data-sources.md](data-sources.md)). A reload that only
@@ -137,6 +130,15 @@ Open item is decided, remove it from Open.
   merchant at most one of them. No transaction stores its category: one SQL view gives the category of each
   transaction from its merchant, and the gold views read it from that view. A transaction without a merchant,
   or whose merchant has no category, has no category. The core has no categorizer port.
+
+### D19 — Medallion data layout, bronze as the export file  (2026-12-19)
+- **Why:** a fix in any part of an export reader, including decoding and splitting into rows, must reach
+  exports that are already ingested, without uploading them again; trace every transaction to its source file;
+  a clear step where deduplication happens.
+- **Means:** **bronze** = the bytes of each export exactly as received, plus source-file tracking. Parsed rows
+  are not stored: an export reader makes transactions from the bytes each time. **silver** = typed, deduplicated
+  transactions that services work with. **gold** = plain SQL views over silver, added when a screen needs one; no
+  materialized gold tables unless a view gets slow or a frozen snapshot is needed.
 
 ## Leaning
 

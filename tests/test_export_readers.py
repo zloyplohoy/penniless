@@ -1,6 +1,5 @@
 """Tests that hold for each adapter of the ExportReader port."""
 
-import io
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import permutations
@@ -68,14 +67,15 @@ each_source = pytest.mark.parametrize(
 )
 
 
-@each_source
-def test_does_not_close_the_stream(source: Source) -> None:
-    """The caller owns the stream, so the adapter leaves it open."""
-    export = io.BytesIO(source.export)
-
-    source.reader.rows(export)
-
-    assert not export.closed
+def export_from(source: Source) -> IngestedExport:
+    """Build the register entry of an export from the source."""
+    return IngestedExport(
+        sha256="d" * 64,
+        name="export",
+        ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+        account="account",
+        source=source.name,
+    )
 
 
 @each_source
@@ -85,7 +85,7 @@ def test_source_is_the_source_of_its_errors(source: Source) -> None:
     An empty export has no header, so the error has no line.
     """
     with pytest.raises(InvalidExportError) as excinfo:
-        source.reader.rows(io.BytesIO(b""))
+        source.reader.read(b"", export_from(source))
 
     assert source.reader.source == excinfo.value.source == source.name
     assert excinfo.value.line is None
@@ -94,17 +94,8 @@ def test_source_is_the_source_of_its_errors(source: Source) -> None:
 @each_source
 def test_keeps_library_error_as_cause(source: Source) -> None:
     """The adapter raises with "from err", so a traceback shows the first error."""
-    rows = source.reader.rows(io.BytesIO(source.bad_number))
-    export = IngestedExport(
-        sha256="d" * 64,
-        name="export",
-        ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
-        account="account",
-        source=source.name,
-    )
-
     with pytest.raises(InvalidExportError) as excinfo:
-        source.reader.transactions(rows, export)
+        source.reader.read(source.bad_number, export_from(source))
 
     assert excinfo.value.__cause__ is not None
 
@@ -120,4 +111,4 @@ def test_does_not_recognize_an_export_of_another_source(
     source: Source, other: Source
 ) -> None:
     """Each reader gives False for the exports of the other sources."""
-    assert source.reader.recognizes(io.BytesIO(other.export)) is False
+    assert source.reader.recognizes(other.export) is False

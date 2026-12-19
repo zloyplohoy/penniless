@@ -5,13 +5,11 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from io import TextIOWrapper
-from typing import BinaryIO
+from io import BytesIO, TextIOWrapper
 
 from penniless.domain import (
     AMOUNT_LIMIT,
     AMOUNT_QUANTUM,
-    ExportRow,
     IngestedExport,
     SourceRow,
     Transaction,
@@ -34,7 +32,7 @@ _DATE_FORMAT = "%Y-%m-%d"
 
 
 class SebDebitExportReader:
-    """Read an export of the SEB debit CSV and give its rows and transactions.
+    """Read an export of the SEB debit CSV and give its transactions.
 
     This class implements the `ExportReader` port. SEB exports only booked
     rows, and their values are final, so each row gives a transaction. The
@@ -69,88 +67,48 @@ class SebDebitExportReader:
     source = _SOURCE
 
     @staticmethod
-    def recognizes(export: BinaryIO) -> bool:
+    def recognizes(content: bytes) -> bool:
         """Tell if the export has the header of the SEB debit CSV.
 
         Args:
-            export: The export as a binary stream, at its start. The method
-                reads only its first line. The caller owns the stream. This
-                method does not close it.
+            content: The bytes of the export file. The method reads only the
+                first line.
 
         Returns:
-            True if ``rows`` accepts the header of the export, else False.
+            True if ``read`` accepts the header of the export, else False.
         """
         try:
-            _checked_header(export)
+            _checked_header(BytesIO(content))
         except InvalidExportError:
             return False
         return True
 
     @staticmethod
-    def rows(export: BinaryIO) -> tuple[ExportRow, ...]:
-        """Split one SEB debit export into its rows.
+    def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
+        """Convert one SEB debit export to transactions.
 
         Args:
-            export: The export as a binary stream of UTF-8 text, with or
-                without a byte order mark. The caller owns the stream. This
-                method does not close it.
-
-        Returns:
-            All rows of the export, in the order of the file. Each row has a
-            cell for each column of the header. A blank line is not a row.
-
-        Raises:
-            InvalidExportError: If the export is not UTF-8 or not valid CSV,
-                if the header is missing, has a column two times, or does not
-                have an SEB debit column, or if a row has too few or too many
-                cells.
-        """
-        header = _checked_header(export)
-        export_text = TextIOWrapper(export, encoding="utf-8", newline="")
-        csv_reader = csv.reader(export_text, delimiter=_DELIMITER)
-        try:
-            rows = (
-                _export_row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
-                for cells in csv_reader
-                if cells
-            )
-            return tuple(rows)
-        except UnicodeDecodeError as err:
-            raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
-        except csv.Error as err:
-            raise InvalidExportError(
-                _SOURCE,
-                f"row must be valid CSV, got the error {str(err)!r}",
-                line=csv_reader.line_num + _HEADER_LINE_COUNT,
-            ) from err
-        finally:
-            export_text.detach()
-
-    @staticmethod
-    def transactions(
-        rows: tuple[ExportRow, ...], export: IngestedExport
-    ) -> tuple[Transaction, ...]:
-        """Convert the rows of one SEB debit export to transactions.
-
-        Args:
-            rows: The rows of one export, in the order of the file.
-            export: The ingested export that the rows come from. Each
-                transaction gets the account of the export.
+            content: The bytes of the export file, as UTF-8 text with or
+                without a byte order mark.
+            export: The register entry of the export. Each transaction gets
+                the account of the export.
 
         Returns:
             One transaction for each row, in the order of the rows. The
             started-on date is the Value date, because that is the date the
             transaction was made. The Booking date can be later. The source
             of each transaction is the sha256 of the export and the line of
-            its row.
+            its row. A blank line is not a row.
 
         Raises:
-            InvalidExportError: If a row is bad. A row is bad if it does not
-                have an SEB debit column, has a cell that is empty or not
-                valid, an Amount that is not a multiple of 0.01, or a Balance
-                that does not agree with the row before it.
+            InvalidExportError: If the export is not UTF-8 or not valid CSV,
+                or if the header is missing, has a column two times, or does
+                not have an SEB debit column. Also if a row is bad. A row is
+                bad if it has too few or too many cells, a cell that is empty
+                or not valid, an Amount that is not a multiple of 0.01, or a
+                Balance that does not agree with the row before it.
         """
-        parsed_rows = _parsed_rows(rows)
+        parsed_rows = _parsed_rows(_rows(content))
         identity_counts = Counter(row.identity for row in parsed_rows)
         seen: Counter[tuple[str, ...]] = Counter()
         transactions = []
@@ -172,7 +130,7 @@ class SebDebitExportReader:
         return tuple(transactions)
 
 
-def _checked_header(export: BinaryIO) -> list[str]:
+def _checked_header(export: BytesIO) -> list[str]:
     try:
         header_text = export.readline().decode("utf-8-sig")
     except UnicodeDecodeError as err:
@@ -200,14 +158,35 @@ def _checked_header(export: BinaryIO) -> list[str]:
     return header
 
 
-def _export_row(header: list[str], cells: list[str], line: int) -> ExportRow:
+def _rows(content: bytes) -> tuple[_Row, ...]:
+    export = BytesIO(content)
+    header = _checked_header(export)
+    export_text = TextIOWrapper(export, encoding="utf-8", newline="")
+    csv_reader = csv.reader(export_text, delimiter=_DELIMITER)
+    try:
+        return tuple(
+            _row(header, cells, csv_reader.line_num + _HEADER_LINE_COUNT)
+            for cells in csv_reader
+            if cells
+        )
+    except UnicodeDecodeError as err:
+        raise InvalidExportError(_SOURCE, "the export must be UTF-8") from err
+    except csv.Error as err:
+        raise InvalidExportError(
+            _SOURCE,
+            f"row must be valid CSV, got the error {str(err)!r}",
+            line=csv_reader.line_num + _HEADER_LINE_COUNT,
+        ) from err
+
+
+def _row(header: list[str], cells: list[str], line: int) -> _Row:
     if len(cells) != len(header):
         raise InvalidExportError(
             _SOURCE,
             f"row must have {len(header)} cells, got {len(cells)}",
             line=line,
         )
-    return ExportRow(line=line, cells=dict(zip(header, cells, strict=True)))
+    return _Row(line, dict(zip(header, cells, strict=True)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,12 +198,10 @@ class _ParsedRow:
     identity: tuple[str, ...]
 
 
-def _parsed_rows(rows: tuple[ExportRow, ...]) -> list[_ParsedRow]:
+def _parsed_rows(rows: tuple[_Row, ...]) -> list[_ParsedRow]:
     parsed_rows = []
     older_balance: Decimal | None = None
-    for export_row in rows:
-        row = _Row(export_row)
-
+    for row in rows:
         booking_date = row.date_of("Booking date")
         value_date = row.date_of("Value date")
         voucher_number = row.non_empty_cell("Voucher number")
@@ -240,7 +217,7 @@ def _parsed_rows(rows: tuple[ExportRow, ...]) -> list[_ParsedRow]:
 
         parsed_rows.append(
             _ParsedRow(
-                line=export_row.line,
+                line=row.line,
                 value_date=value_date,
                 text=text,
                 amount=amount,
@@ -262,12 +239,9 @@ def _identity_number(number: Decimal) -> str:
 
 
 class _Row:
-    def __init__(self, export_row: ExportRow) -> None:
-        self.line = export_row.line
-        for column in _REQUIRED_COLUMNS:
-            if column not in export_row.cells:
-                raise self.error(f"{column} is missing")
-        self._cells = export_row.cells
+    def __init__(self, line: int, cells: dict[str, str]) -> None:
+        self.line = line
+        self._cells = cells
 
     def error(self, problem: str) -> InvalidExportError:
         return InvalidExportError(_SOURCE, problem, line=self.line)

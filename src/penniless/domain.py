@@ -362,7 +362,7 @@ class IngestedExport:
             not always name its account.
         source: The name of the source of the export, for example
             ``"Revolut CSV"``. It is the source of the export reader that read
-            the export. Only that export reader can convert the stored rows
+            the export. Only that export reader can read the stored export
             again.
     """
 
@@ -410,53 +410,13 @@ class IngestedExport:
 
 
 @dataclass(frozen=True, slots=True)
-class ExportRow:
-    """One row of an export, with the text of its cells exactly as read.
-
-    A row is raw data. It keeps the rules of its source, so the core does not
-    read its cells. An export reader converts rows to transactions.
-
-    Attributes:
-        line: The line in the export file where the row is. The first line
-            of the file is line 1. In a sheet, a line is a sheet row.
-        cells: The text of each cell, by the name of its column, in the
-            order of the columns in the export. The source gives the column
-            names, for example the header of a CSV file or the column letters
-            of a sheet.
-    """
-
-    line: int
-    cells: dict[str, str]
-
-    def __post_init__(self) -> None:
-        """Check the fields. Reject a value that is not valid.
-
-        Raises:
-            TypeError: If line is not an int, cells is not a dict, or a column
-                name or a cell text is not a str.
-            ValueError: If line is less than 1.
-        """
-        _check_line(self.line)
-
-        if not isinstance(self.cells, dict):
-            raise TypeError(f"cells must be a dict, got {type(self.cells).__name__}")
-        for column, text in self.cells.items():
-            if not isinstance(column, str):
-                raise TypeError(
-                    f"cells column must be a str, got {type(column).__name__}"
-                )
-            if not isinstance(text, str):
-                raise TypeError(f"cells text must be a str, got {type(text).__name__}")
-
-
-@dataclass(frozen=True, slots=True)
 class SourceRow:
     """The row of an ingested export that gave a transaction.
 
     Attributes:
         sha256: The SHA-256 hash of the export, as in ``IngestedExport``.
-        line: The line of the row in the export, as in ``ExportRow``. The
-            first line of the file is line 1.
+        line: The line of the row in the export. The first line of the file
+            is line 1. In a sheet, a line is a sheet row.
     """
 
     sha256: str

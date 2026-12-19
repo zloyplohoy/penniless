@@ -119,7 +119,10 @@ export changes nothing. `rebuild` stays as a command.
 
 **Architecture.** D7 keeps its meaning. Its "changed rows are updated" may need new words.
 
-### 2. Store the export file, not its rows
+### 2. Store the export file, not its rows (done)
+
+Done before step 1, as the owner asked. `exports` no longer prints a row count, and D19 replaced D5. The
+migration rejects a database that has exports, because nobody stored their bytes.
 
 **Problem.** `export_rows` holds cells that the reader has already decoded, split and converted to text. A bug in
 that part survives a rebuild. The original file is not kept.
@@ -145,7 +148,7 @@ class ExportReader(Protocol):
 **Done when.** A rebuild works from the stored bytes alone, and a test with a changed reader shows that its fix
 reaches an export that was already ingested.
 
-**Architecture.** Replaces the bronze part of D5: bronze is the export file as received.
+**Architecture.** Replaced D5 with D19: bronze is the export file as received.
 
 ### 3. Link accounts to sources, and let the owner undo
 
@@ -193,7 +196,7 @@ delete it. `ReportService` loads the ledger and calls these functions.
 
 **Done when.** No view is left in the schema, and every report prints the same text as before for the same data.
 
-**Architecture.** Replaces the gold part of D5, and "one SQL view" in D15, D17 and D18. The rest of D17 and D18 stays.
+**Architecture.** Replaces the gold part of D19, and "one SQL view" in D15, D17 and D18. The rest of D17 and D18 stays.
 
 ### 5. Give each category a kind
 

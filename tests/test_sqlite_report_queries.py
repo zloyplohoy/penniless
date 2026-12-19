@@ -6,7 +6,6 @@ report from the view on the same connection.
 
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -14,11 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.sqlite_storage.database import migrate, open_database
+from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
-from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
 from penniless.adapters.driven.sqlite_storage.report_queries import (
     SQLiteReportQueries,
 )
@@ -26,7 +24,6 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.domain import (
-    ExportRow,
     IngestedExport,
     Merchant,
     MerchantList,
@@ -75,9 +72,7 @@ def store(
         Transaction(*value, f"key-{line}", SourceRow(EXPORT.sha256, line))
         for value, line in zip(values, lines, strict=True)
     )
-    SQLiteTransactionRepository(connection).add_export(
-        EXPORT, tuple(ExportRow(line=line, cells={}) for line in lines), transactions
-    )
+    SQLiteTransactionRepository(connection).add_export(EXPORT, b"export", transactions)
     return transactions
 
 
@@ -204,115 +199,6 @@ def test_monthly_totals_give_a_transfer_apart_from_income_and_expense(
             transfer=Decimal("-5000.00"),
         ),
     )
-
-
-def test_a_database_from_before_the_kinds_keeps_its_transactions(
-    tmp_path: Path,
-) -> None:
-    """A database from before the kind view gets the report by kind.
-
-    The new script changes only views, so the stored transactions stay.
-    """
-    path = tmp_path / "penniless.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        migrate(connection, MIGRATIONS[:8])
-        connection.execute(
-            """
-            INSERT INTO exports (sha256, name, ingested_at, account, source)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                EXPORT.sha256,
-                EXPORT.name,
-                "2026-12-17T10:00:00+00:00",
-                "seb",
-                "SEB debit CSV",
-            ),
-        )
-        connection.execute(
-            "INSERT INTO export_rows (export_id, line, cells) VALUES (1, 2, '{}')"
-        )
-        connection.execute(
-            "INSERT INTO export_rows (export_id, line, cells) VALUES (1, 3, '{}')"
-        )
-        connection.execute(
-            """
-            INSERT INTO transactions
-                (account, started_on, description, amount, identity_key,
-                 export_row_id)
-            VALUES
-                ('seb', '2026-10-01', 'Salary', 2500000, 'key-2', 1),
-                ('seb', '2026-10-02', 'Rent', -900000, 'key-3', 2)
-            """
-        )
-
-    with open_database(path) as connection:
-        assert [
-            transaction.description
-            for transaction in SQLiteTransactionRepository(connection).list_all()
-        ] == ["Salary", "Rent"]
-        assert SQLiteReportQueries(connection).monthly_totals() == (
-            MonthlyTotals(
-                "seb",
-                date(2026, 10, 1),
-                Decimal("25000.00"),
-                Decimal("-9000.00"),
-                Decimal(0),
-            ),
-        )
-
-
-def test_a_database_from_before_transfer_links_keeps_its_transactions(
-    tmp_path: Path,
-) -> None:
-    """A database from before the links has no links, and keeps its transactions.
-
-    Each transaction keeps its kind by sign until a link names it.
-    """
-    path = tmp_path / "penniless.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        migrate(connection, MIGRATIONS[:9])
-        connection.execute(
-            """
-            INSERT INTO exports (sha256, name, ingested_at, account, source)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                EXPORT.sha256,
-                EXPORT.name,
-                "2026-12-17T10:00:00+00:00",
-                "revolut",
-                "Revolut CSV",
-            ),
-        )
-        connection.execute(
-            "INSERT INTO export_rows (export_id, line, cells) VALUES (1, 2, '{}')"
-        )
-        connection.execute(
-            """
-            INSERT INTO transactions
-                (account, started_on, description, amount, identity_key,
-                 export_row_id)
-            VALUES
-                ('seb-credit', '2026-10-07', 'REVOLUT**1111*', -500000, 'key-2', 1),
-                ('revolut', '2026-10-07', 'Top-up by *1111', 500000, 'key-3', 1)
-            """
-        )
-
-    with open_database(path) as connection:
-        repository = SQLiteTransactionRepository(connection)
-        assert repository.list_transfers() == ()
-        assert kinds(connection) == [
-            ("seb-credit", "REVOLUT**1111*", "expense"),
-            ("revolut", "Top-up by *1111", "income"),
-        ]
-
-        link(connection, *repository.list_all())
-
-        assert kinds(connection) == [
-            ("seb-credit", "REVOLUT**1111*", "transfer"),
-            ("revolut", "Top-up by *1111", "transfer"),
-        ]
 
 
 def test_monthly_totals_of_an_empty_database_is_empty(
@@ -587,55 +473,12 @@ def test_a_new_description_gives_the_transaction_a_new_merchant_key(
     (transaction,) = store(connection, on_one_day("Grocer"))
 
     SQLiteTransactionRepository(connection).add_export(
-        EXPORT, (), (replace(transaction, description="Bakery 4"),)
+        EXPORT, b"export", (replace(transaction, description="Bakery 4"),)
     )
 
     assert SQLiteReportQueries(connection).merchant_key_counts() == (
         MerchantKeyCount("bakery", None, 1),
     )
-
-
-def test_a_database_from_before_the_merchants_gets_the_merchant_keys(
-    tmp_path: Path,
-) -> None:
-    """The script that adds merchants gives each stored transaction its key."""
-    path = tmp_path / "penniless.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        migrate(connection, MIGRATIONS[:11])
-        connection.execute(
-            """
-            INSERT INTO exports (sha256, name, ingested_at, account, source)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                EXPORT.sha256,
-                EXPORT.name,
-                "2026-12-17T10:00:00+00:00",
-                "revolut",
-                "Revolut CSV",
-            ),
-        )
-        connection.execute(
-            "INSERT INTO export_rows (export_id, line, cells) VALUES (1, 2, '{}')"
-        )
-        connection.execute(
-            """
-            INSERT INTO transactions
-                (account, started_on, description, amount, identity_key,
-                 export_row_id)
-            VALUES
-                ('revolut', '2026-10-01', 'GROCER 12', -1000, 'key-2', 1),
-                ('revolut', '2026-10-02', 'Q*Grocer', -1000, 'key-3', 1),
-                ('revolut', '2026-10-03', 'Åre Café', -1000, 'key-4', 1)
-            """
-        )
-
-    with open_database(path) as connection:
-        assert SQLiteReportQueries(connection).merchant_key_counts() == (
-            MerchantKeyCount("grocer", None, 2),
-            MerchantKeyCount("are cafe", None, 1),
-        )
-        assert SQLiteMerchantRepository(connection).merchant_list() == MerchantList()
 
 
 QUERIES: dict[str, Callable[[SQLiteReportQueries], object]] = {

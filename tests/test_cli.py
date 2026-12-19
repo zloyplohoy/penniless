@@ -19,7 +19,7 @@ from cli_runner import NOW, run_cli
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.domain import ExportRow, IngestedExport, SourceRow, Transaction
+from penniless.domain import IngestedExport, SourceRow, Transaction
 from penniless.ports import StoredCounts
 
 ACCOUNT = "revolut-main"
@@ -131,14 +131,14 @@ class FailingRepository(SQLiteTransactionRepository):
     def add_export(
         self,
         export: IngestedExport,
-        rows: tuple[ExportRow, ...],
+        content: bytes,
         transactions: tuple[Transaction, ...],
     ) -> StoredCounts:
         """Raise an OSError.
 
         Args:
             export: The export. The stub does not store it.
-            rows: The rows. The stub does not store them.
+            content: The bytes. The stub does not store them.
             transactions: The transactions. The stub does not store them.
 
         Raises:
@@ -194,7 +194,7 @@ def test_rebuild_prints_the_counts(
     )
 
 
-def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
+def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An InvalidExportError with a line becomes one line on stderr and code 1."""
@@ -206,7 +206,7 @@ def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
             account=ACCOUNT,
             source="Revolut CSV",
         ),
-        (ExportRow(line=2, cells={"Amount": "-38.00"}),),
+        FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
         (),
     )
 
@@ -217,7 +217,7 @@ def test_rebuild_with_a_bad_stored_row_prints_the_error_and_returns_1(
     assert captured.out == ""
     assert captured.err == (
         "penniless: failed to rebuild the transactions:"
-        " Revolut CSV, line 2: Type is missing\n"
+        " Revolut CSV, line 2: Amount must be a number, got 'abc'\n"
     )
 
 
@@ -233,7 +233,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
             account=ACCOUNT,
             source="Revolut CSV",
         ),
-        (ExportRow(line=2, cells={}), ExportRow(line=3, cells={})),
+        b"export",
         (
             Transaction(
                 account=ACCOUNT,
@@ -269,9 +269,8 @@ def test_exports_prints_each_ingested_file_once(
 ) -> None:
     """The table of exports has one line for each export, in the order of ingestion.
 
-    The line has the time, the start of the hash, the source, the file name
-    and the row count. The name is the file name without its folder. The
-    fixture has 7 rows after its header, and the overlap fixture 4.
+    The line has the time, the start of the hash, the source and the file
+    name. The name is the file name without its folder.
     """
     hashes = [
         hashlib.sha256(export.read_bytes()).hexdigest()[:12]
@@ -285,12 +284,10 @@ def test_exports_prints_each_ingested_file_once(
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        source       name"
-        "                        rows\n"
-        f"2026-12-17 10:00:00+00:00  {hashes[0]}  Revolut CSV  revolut-export.csv"
-        "             7\n"
+        "ingested at                sha256        source       name\n"
+        f"2026-12-17 10:00:00+00:00  {hashes[0]}  Revolut CSV  revolut-export.csv\n"
         f"2026-12-17 10:00:00+00:00  {hashes[1]}  Revolut CSV"
-        "  revolut-export-overlap.csv     4\n"
+        "  revolut-export-overlap.csv\n"
     )
 
 
