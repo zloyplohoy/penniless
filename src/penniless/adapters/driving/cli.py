@@ -187,9 +187,10 @@ def run(
             move-export and remove-export commands use.
         list_service: The service that the list, exports and accounts
             commands use.
-        report_service: The service that the report command uses.
-        merchant_service: The service that the merchant, alias and category
-            commands use.
+        report_service: The service that the report, merchants, categories and
+            merchant-keys commands use.
+        merchant_service: The service that the commands that change or back up
+            the merchant list use.
 
     Returns:
         The exit code. 0 tells that the command was successful.
@@ -233,11 +234,11 @@ def run(
         if args.command == "uncategorize":
             return _categorize(args.merchant, None, merchant_service)
         if args.command == "categories":
-            return _categories(merchant_service)
+            return _categories(report_service)
         if args.command == "merchants":
-            return _merchants(merchant_service)
+            return _merchants(report_service)
         if args.command == "merchant-keys":
-            return _merchant_keys(merchant_service)
+            return _merchant_keys(report_service)
         if args.command == "export-merchants":
             return _export_merchants(args.file, merchant_service)
         if args.command == "import-merchants":
@@ -466,8 +467,8 @@ def _categorize(
     return 0
 
 
-def _categories(merchant_service: MerchantService) -> int:
-    categories = merchant_service.list_categories()
+def _categories(report_service: ReportService) -> int:
+    categories = report_service.category_counts()
 
     rows = [
         (item.category, str(item.merchants), str(item.transactions))
@@ -477,8 +478,8 @@ def _categories(merchant_service: MerchantService) -> int:
     return 0
 
 
-def _merchants(merchant_service: MerchantService) -> int:
-    merchants = merchant_service.list_merchants()
+def _merchants(report_service: ReportService) -> int:
+    merchants = report_service.merchant_counts()
 
     rows = [
         (
@@ -497,8 +498,8 @@ def _merchants(merchant_service: MerchantService) -> int:
     return 0
 
 
-def _merchant_keys(merchant_service: MerchantService) -> int:
-    merchant_keys = merchant_service.list_merchant_keys()
+def _merchant_keys(report_service: ReportService) -> int:
+    merchant_keys = report_service.merchant_key_counts()
 
     rows = [
         (item.merchant_key, item.merchant or "", str(item.transactions))

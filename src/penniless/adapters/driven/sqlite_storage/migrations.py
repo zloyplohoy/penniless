@@ -210,6 +210,15 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE exports DROP COLUMN account;
     ALTER TABLE exports ADD COLUMN account TEXT NOT NULL REFERENCES accounts (name);
     """,
+    """
+    DROP VIEW uncategorized_totals;
+    DROP VIEW category_totals;
+    DROP VIEW monthly_totals;
+    DROP VIEW transaction_categories;
+    DROP VIEW transaction_merchants;
+    DROP VIEW transaction_kinds;
+    ALTER TABLE transactions DROP COLUMN merchant_key;
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

@@ -10,9 +10,6 @@ from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportRead
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
-from penniless.adapters.driven.sqlite_storage.report_queries import (
-    SQLiteReportQueries,
-)
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -45,7 +42,7 @@ def run_cli(
         The exit code of the command.
     """
     transactions = repository or SQLiteTransactionRepository(connection)
-    queries = SQLiteReportQueries(connection)
+    merchants = SQLiteMerchantRepository(connection)
     return cli.run(
         argv,
         ingest_service=IngestService(
@@ -54,8 +51,6 @@ def run_cli(
             lambda: NOW,
         ),
         list_service=ListService(transactions),
-        report_service=ReportService(queries),
-        merchant_service=MerchantService(
-            SQLiteMerchantRepository(connection), queries, JsonMerchantList()
-        ),
+        report_service=ReportService(transactions, merchants),
+        merchant_service=MerchantService(merchants, JsonMerchantList()),
     )

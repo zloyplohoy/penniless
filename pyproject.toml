@@ -73,7 +73,7 @@ layers = [
     "penniless.main",
     "penniless.adapters.driving",
     "penniless.services | penniless.adapters.driven",
-    "penniless.ports",
+    "penniless.ports | penniless.ledger",
     "penniless.domain",
 ]
 

@@ -1,17 +1,10 @@
-"""The service that keeps the merchant list and counts its transactions."""
+"""The service that keeps the merchant list."""
 
 from dataclasses import dataclass
 from typing import BinaryIO
 
 from penniless.domain import Merchant, MerchantList, merchant_key
-from penniless.ports import (
-    CategoryCount,
-    MerchantCount,
-    MerchantKeyCount,
-    MerchantListFormat,
-    MerchantRepository,
-    ReportQueries,
-)
+from penniless.ports import MerchantListFormat, MerchantRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +35,7 @@ class RemovedAlias:
 
 
 class MerchantService:
-    """Keep the merchant list, count its transactions, and back it up.
+    """Keep the merchant list, and back it up.
 
     The owner gives a merchant key to a merchant as an alias. The service
     makes the key from any text with the merchant key rule, so the owner can
@@ -50,27 +43,19 @@ class MerchantService:
     and gives each merchant at most one of them.
 
     The service uses only the ports. The composition root gives it the
-    adapters. The counts come from the report port, because the storage gives
-    the merchant of each transaction from the aliases, and the category of the
-    transaction from its merchant.
+    adapters.
     """
 
     def __init__(
-        self,
-        repository: MerchantRepository,
-        queries: ReportQueries,
-        list_format: MerchantListFormat,
+        self, repository: MerchantRepository, list_format: MerchantListFormat
     ) -> None:
         """Make the service with its dependencies.
 
         Args:
             repository: Keeps the merchants, their aliases and the categories.
-            queries: Counts the transactions of each merchant key, merchant and
-                category.
             list_format: Writes and reads the backup file of the merchant list.
         """
         self._repository = repository
-        self._queries = queries
         self._list_format = list_format
 
     def add_merchant(self, name: str) -> bool:
@@ -197,45 +182,6 @@ class MerchantService:
                 service does not change the error of the repository.
         """
         self._repository.set_category(merchant, category)
-
-    def list_categories(self) -> tuple[CategoryCount, ...]:
-        """Return each category with its number of merchants and transactions.
-
-        Returns:
-            One item for each category, sorted by the count of transactions
-            from high to low, then by the name.
-
-        Raises:
-            StorageError: If the storage cannot count. The service does not
-                change the error of the port.
-        """
-        return self._queries.category_counts()
-
-    def list_merchants(self) -> tuple[MerchantCount, ...]:
-        """Return each merchant with its category and its counts.
-
-        Returns:
-            One item for each merchant, sorted by the count of transactions
-            from high to low, then by the name.
-
-        Raises:
-            StorageError: If the storage cannot count. The service does not
-                change the error of the port.
-        """
-        return self._queries.merchant_counts()
-
-    def list_merchant_keys(self) -> tuple[MerchantKeyCount, ...]:
-        """Return each merchant key of the stored transactions, with its count.
-
-        Returns:
-            One item for each merchant key, sorted by the count from high to
-            low, then by the merchant key.
-
-        Raises:
-            StorageError: If the storage cannot count. The service does not
-                change the error of the port.
-        """
-        return self._queries.merchant_key_counts()
 
     def export_merchants(self, stream: BinaryIO) -> MerchantList:
         """Write the merchant list to a backup file.
