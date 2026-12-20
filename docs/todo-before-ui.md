@@ -106,20 +106,7 @@ caller of a class that decides nothing.
 
 **Done when.** `list_service.py` is gone, and the three commands print the same text as before.
 
-## 5. Correct income and expense in the glossary
-
-**What.** Make the glossary entries **income** and **expense** agree with D22.
-
-**Why.** The entries say that the sign alone decides, and that "a refund is income". Since D22, the kind of the
-category comes before the sign, and a refund in an expense category makes the expense smaller. The UI will show these
-words as labels.
-
-**Details.** The entry **kind** in `docs/glossary.md` already has the correct order. The docstrings in `ledger.py`
-are correct too.
-
-**Done when.** The three entries give the same rule.
-
-## 6. Build the services in one place for both adapters
+## 5. Build the services in one place for both adapters
 
 **What.** Move the code that builds the repositories and the services out of `main()` into a function in `main.py`
 that takes an open connection.
@@ -139,7 +126,7 @@ for each request. Without a shared function, the two lists of adapters can becom
 
 **Done when.** `main()` uses the function, and the CLI behaves as before. Add the web part with the first screen (D4).
 
-## 7. Confirm the UI framework
+## 6. Confirm the UI framework
 
 **What.** Ask the owner to confirm FastAPI, Jinja2 and HTMX, or to choose a different framework.
 
