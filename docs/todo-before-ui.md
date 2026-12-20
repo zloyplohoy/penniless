@@ -15,8 +15,7 @@ transactions under one write lock.
 
 **Why.** With a web UI, two requests can run at the same time, for example two quick uploads. Today the second
 request can delete the transactions of the first one. In a forced overlap of two ingests, both exports were stored,
-but all 6 transactions of the first one to finish were missing until the next rebuild. No error was raised. This
-breaks D7.
+but all 6 transactions of the first one to finish were missing until the next rebuild. No error was raised.
 
 **Details.**
 
@@ -52,7 +51,7 @@ would copy the problem and show bugs as invalid input.
 - The invalid values are a name that `Account`, `Merchant` or `Category` rejects, and a blank alias.
 - Convert the error in the service, and only around the step that checks the input of the owner. If the domain types
   raised the new error, invalid stored data would also look like a mistake of the owner.
-- The domain types keep `ValueError` and the message pattern of D9.
+- The domain types keep `ValueError` and their message pattern.
 
 **Done when.** The messages and the exit code 2 are the same as before, and a test shows that the CLI does not catch
 a `ValueError` from a bug in a service.
@@ -66,8 +65,7 @@ caller of a class that decides nothing.
 
 **Details.**
 
-- The import rules already let a driving adapter import `penniless.ports`. D3 does not require a service for each
-  read.
+- The import rules already let a driving adapter import `penniless.ports`. A read does not need a service.
 - Give `cli.run` the repository in place of the service. Update `main.py` and `tests/cli_runner.py`.
 - The other methods that only forward a call are a
   [later item](todo-later.md#4-remove-the-other-methods-and-docs-that-only-repeat-the-port).

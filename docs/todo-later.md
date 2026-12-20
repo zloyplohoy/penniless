@@ -28,7 +28,9 @@ Do not propose these again:
 - Merchants, aliases and categories in a file that is edited by hand. The owner rejected it. They stay in SQLite, with
   a JSON backup.
 - An in-memory repository for tests. It was deleted on purpose. Tests use SQLite in memory.
-- A wider date window for transfer pairs. A search 1 to 4 days apart found no pair that the rule of D16 missed.
+- A wider date window for transfer pairs. A search 1 to 4 days apart found no pair that the same-day rule missed. From 5
+  days, it paired an unrelated incoming Swish with a restaurant purchase. A wrong pair hides a real income or expense,
+  so a missed pair is the safer error.
 
 ## 1. Show transactions with their kind, merchant and category
 
@@ -55,7 +57,7 @@ and the merchant.
 transfer pair or mark a missed one. Build it after item 1, because a click on a row names the transaction. `list`
 prints no identifier that a command could use.
 
-**Needs a decision.** This adds an exception to D16, D22, D23 and D24. The order of the kind becomes: the category of
+**Needs a decision.** This adds an exception to D22, D23 and D24. The order of the kind becomes: the category of
 the correction, the transfer pair, the category of the merchant, the sign.
 
 **Questions for the owner.**
@@ -138,8 +140,6 @@ The real exports had 328 descriptions on 2026-12-20, and it takes long to group 
 **Why.** A rebuild makes these two tables again, but each change to them still needs a frozen migration with a hash. Of
 the 20 migrations, 9 touch only derived tables or views.
 
-**Needs a decision.** This narrows D12.
-
 **Details.**
 
 - When the script changes, drop the two tables, create them again and rebuild.
@@ -198,7 +198,7 @@ sum of all transactions.
 **Why.** Branch coverage is 100%, but it does not prove that a result is correct. Coverage was also 100% when overlapping
 ingests lost transactions.
 
-**Details.** Test through the services, over several orders of events. The test of D7 that ingests three exports in every
+**Details.** Test through the services, over several orders of events. The test that ingests three exports in every
 order is the model. Prefer one test at the service over the same test in three layers.
 
 **Done when.** Both tests pass, and each one fails when you break its rule on purpose.
@@ -225,8 +225,7 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 **Details.**
 
 - **Type checks in `domain.py`.** `uv check` already proves most of them for the code in `src`, and only tests trigger
-  them. Keep the check of `started_on`, because a `datetime` is also a `date`. D9 uses a type check as its example, so
-  this needs a decision.
+  them. Keep the check of `started_on`, because a `datetime` is also a `date`.
 - **The time zone in the Revolut reader.** `_Row.started_at` sets the Stockholm time zone, but no code reads it. It is
   there so that the ruff rule DTZ007 passes.
 - **`tests/test_code_words.py`.** It could be a `git grep` recipe in `just check`, next to `no-suppressions`.
@@ -243,8 +242,7 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 **Why.** The old migrations build and drop tables, views and columns that no code uses now. Only migration 12 still
 needs a `merchant_key` function, which nothing else uses.
 
-**Needs a decision.** This is a one-time exception to D12, because a database on an older version cannot be opened after
-it.
+**Ask the owner first.** A database on an older version cannot be opened after this change.
 
 **Details.**
 
