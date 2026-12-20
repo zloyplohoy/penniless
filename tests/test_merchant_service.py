@@ -227,6 +227,41 @@ def test_set_category_rejects_a_name_that_no_merchant_has(
     assert merchants(repository) == before
 
 
+def test_merchant_gives_the_merchant_that_has_the_name(
+    connection: sqlite3.Connection, service: MerchantService
+) -> None:
+    """Case and extra spaces do not matter, and automatic merchants count.
+
+    "Corner Shop" is also an alias of a different merchant, but the name wins.
+    """
+    store_transactions(connection, "Spotify  AB", "Kiosk")
+    service.add_category("Food", Kind.EXPENSE)
+    service.add_alias("Corner Shop", "Kiosk")
+    service.set_category("corner shop", "Food")
+    service.add_alias("Kiosk Group", "corner  SHOP")
+
+    assert service.merchant(" spotify ab") == Merchant("Spotify AB")
+    assert service.merchant("CORNER  shop") == Merchant(
+        "Corner Shop", frozenset({"Kiosk"}), "Food"
+    )
+    assert service.merchant("kiosk group") == Merchant(
+        "Kiosk Group", frozenset({"corner  SHOP"})
+    )
+
+
+def test_merchant_rejects_a_name_that_no_merchant_has(
+    connection: sqlite3.Connection, service: MerchantService
+) -> None:
+    """A description with an alias names no merchant."""
+    store_transactions(connection, "Kiosk")
+    service.add_alias("Corner Shop", "Kiosk")
+
+    for name in ("Corner Shp", "Kiosk"):
+        with pytest.raises(UnknownMerchantError) as excinfo:
+            service.merchant(name)
+        assert excinfo.value.name == name
+
+
 def test_rename_merchant_keeps_its_aliases_category_and_transactions(
     connection: sqlite3.Connection,
     service: MerchantService,
