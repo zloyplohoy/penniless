@@ -25,7 +25,7 @@ from penniless.domain import (
     Transaction,
     TransferPair,
 )
-from penniless.ledger import CategoryCount, MerchantKeyCount, MonthlyTotals
+from penniless.ledger import CategoryCount, MerchantCount, MonthlyTotals
 from penniless.services.report_service import ReportService
 
 EXPORT = IngestedExport(
@@ -57,11 +57,10 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
     stored = (expense(2, "Grocer"), expense(3, "GROCER 7"), expense(4, "Cafe"))
     transactions.add_export(EXPORT, b"export", stored, ())
     merchants = SQLiteMerchantRepository(connection)
-    for name in ("Cafe", "Grocer"):
-        merchants.add_merchant(name)
     for category in ("Eating out", "Food"):
         merchants.add_category(Category(category, Kind.EXPENSE))
     merchants.add_alias("grocer", "Grocer")
+    merchants.add_alias("grocer 7", "Grocer")
     service = ReportService(transactions, merchants)
 
     merchants.set_category("Grocer", "Food")
@@ -71,8 +70,8 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
     )
 
     merchants.set_category("Grocer", "Eating out")
-    merchants.set_category("Cafe", "Eating out")
-    merchants.add_alias("cafe", "Cafe")
+    merchants.add_alias("cafe", "Lunch")
+    merchants.set_category("Lunch", "Eating out")
     assert service.category_counts() == (
         CategoryCount("Eating out", Kind.EXPENSE, merchants=2, transactions=3),
         CategoryCount("Food", Kind.EXPENSE, merchants=0, transactions=0),
@@ -81,9 +80,9 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
     transactions.replace_transactions(
         (*stored[:2], replace(stored[2], description="Bakery 4")), ()
     )
-    assert service.merchant_key_counts() == (
-        MerchantKeyCount("grocer", "Grocer", 2),
-        MerchantKeyCount("bakery", None, 1),
+    assert service.merchant_counts() == (
+        MerchantCount("Grocer", "Eating out", aliases=2, transactions=2),
+        MerchantCount("Bakery 4", None, aliases=0, transactions=1),
     )
 
 

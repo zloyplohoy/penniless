@@ -52,5 +52,5 @@ def run_cli(
         ),
         list_service=ListService(transactions),
         report_service=ReportService(transactions, merchants),
-        merchant_service=MerchantService(merchants, JsonMerchantList()),
+        merchant_service=MerchantService(merchants, JsonMerchantList(), transactions),
     )

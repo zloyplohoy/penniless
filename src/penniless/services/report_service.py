@@ -36,10 +36,6 @@ class ReportService:
         """Return the totals of what the owner can still give a category."""
         return ledger.uncategorized_totals(self._ledger())
 
-    def merchant_key_counts(self) -> tuple[ledger.MerchantKeyCount, ...]:
-        """Return each merchant key with its merchant and its count."""
-        return ledger.merchant_key_counts(self._ledger())
-
     def merchant_counts(self) -> tuple[ledger.MerchantCount, ...]:
         """Return each merchant with its category and its counts."""
         return ledger.merchant_counts(self._ledger())

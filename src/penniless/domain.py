@@ -1,7 +1,6 @@
 """Core types. Transactions use one money convention."""
 
 import re
-import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -212,63 +211,21 @@ def _by_account_in_key_order(
     return by_account
 
 
-_PROCESSOR_CODE = re.compile(r"[a-z]{0,3}")
-_NOT_LETTER_OR_DIGIT = re.compile(r"[^a-z0-9]+")
+def comparison_text(text: str) -> str:
+    """Give the form of a text in which merchant names and descriptions are compared.
 
-
-def merchant_key(description: str) -> str:
-    """Make the merchant key of a description.
-
-    Sources spell the description of one merchant in different ways. The
-    merchant key is one text for these spellings, so that the transactions of
-    one merchant can be counted and categorized together. The same rule
-    applies to the descriptions of all sources. No transaction stores its
-    key, so a change of this rule applies to all transactions at once.
-
-    The steps, in order:
-
-    1. Casefold, and remove accents and other marks from letters. Sources
-       differ in case and in Swedish letters: "Åre Café" and "ARE CAFE" get
-       the same key.
-    2. If the description contains "*", keep only one side of the first "*".
-       Payment processors put a code of 1 to 3 letters before the "*", such as
-       "NYX*" or "Q*". Then the merchant is after the "*", so the text after
-       it is kept. This also applies when nothing is before the "*". In other
-       descriptions, the text after the "*" is a trip, a city or a card
-       number, so the text before it is kept: "TAXI *TRIP" gets "taxi".
-    3. Replace each run of characters other than a to z and 0 to 9 with one
-       space, and split the text into words. Thus "shop.example" and
-       "SHOP EXAMPLE" get the same key.
-    4. While more than one word is left, remove the last word if it contains
-       a digit. Sources add store numbers and order codes at the end:
-       "BAKERY 238" and "Bakery" get the same key. A description of only one
-       word, such as a phone number, keeps that word.
-
-    A wrong merge is worse than a missed merge, because it puts the
-    transactions of two merchants under one category. Thus the rule does not
-    remove a store name or a place after the merchant: "GROCER NORTHSIDE" and
-    "Grocer" get different keys. A general rule cannot tell such a word from
-    a part of the name of the merchant.
+    Two texts are the same if they differ only in case and extra spaces. No
+    other difference is ignored, because only the owner decides that two
+    descriptions belong to one merchant. This form is not stored, so a change
+    of the rule needs no change of the stored data.
 
     Args:
-        description: The description of a transaction.
+        text: The name of a merchant, an alias or a description.
 
     Returns:
-        The words of the merchant key, separated by one space. A description
-        without letters or digits gives an empty text.
+        The text in casefolded letters, with one space between its words.
     """
-    text = "".join(
-        character
-        for character in unicodedata.normalize("NFKD", description.casefold())
-        if not unicodedata.combining(character)
-    )
-    before, star, after = text.partition("*")
-    if star:
-        text = after if _PROCESSOR_CODE.fullmatch(before.strip()) else before
-    words = _NOT_LETTER_OR_DIGIT.sub(" ", text).split()
-    while len(words) > 1 and any(character.isdigit() for character in words[-1]):
-        words.pop()
-    return " ".join(words)
+    return " ".join(text.casefold().split())
 
 
 class Kind(StrEnum):
@@ -309,19 +266,20 @@ class Category:
 
 @dataclass(frozen=True, slots=True)
 class Merchant:
-    """A shop or a counterparty that the owner adds by name.
+    """A shop or a counterparty, with the descriptions that belong to it.
 
-    No transaction stores its merchant. A transaction is a transaction of the
-    merchant that has its merchant key as an alias. Thus a new alias applies
-    to the transactions that are stored already.
+    The owner makes a merchant by giving it an alias or a category. Each other
+    description belongs to an automatic merchant, which has the description as
+    its name, no aliases and no category. An automatic merchant is not stored.
+
+    No transaction stores its merchant. Thus a new alias applies to the
+    transactions that are stored already.
 
     Attributes:
-        name: The name that the owner gives the merchant. It is not blank and
-            has no white space at its start or end.
-        aliases: The merchant keys that the owner gives the merchant. Each
-            alias is a whole merchant key, so it is not empty and
-            ``merchant_key(alias)`` gives the alias again. A merchant can have
-            no aliases.
+        name: The name of the merchant. It is not blank and has no white space
+            at its start or end.
+        aliases: The descriptions that the owner gives the merchant, as the
+            owner or the source wrote them. None of them is blank.
         category: The name of the category that the owner gives the merchant,
             or None. It is the category of each transaction of the merchant.
             MerchantList checks that it is in the list of categories.
@@ -336,27 +294,23 @@ class Merchant:
 
         Raises:
             ValueError: If the name is blank or has white space at its start or
-                end, or an alias is empty or is not a merchant key.
+                end, or an alias is blank.
         """
         _check_name("name", self.name)
 
         for alias in sorted(self.aliases):
-            if alias == "":
-                raise ValueError(f"alias must not be empty, got {alias!r}")
-            if merchant_key(alias) != alias:
-                raise ValueError(
-                    f"alias must be a merchant key, got {alias!r},"
-                    f" whose merchant key is {merchant_key(alias)!r}"
-                )
+            if alias.strip() == "":
+                raise ValueError(f"alias must not be blank, got {alias!r}")
 
 
 @dataclass(frozen=True, slots=True)
 class MerchantList:
     """The categories and the merchants that the owner keeps.
 
-    A merchant key has at most one merchant, so that each transaction has at
-    most one merchant. Storage, and the export and import of a backup file,
-    rely on the checks of this type.
+    A description belongs to one merchant, so that each transaction has one
+    merchant. Names and aliases are compared as ``comparison_text`` gives
+    them. Storage, and the export and import of a backup file, rely on the
+    checks of this type.
 
     Attributes:
         categories: The categories, sorted by name after construction. A
@@ -374,9 +328,10 @@ class MerchantList:
 
         Raises:
             ValueError: If two categories or two merchants have the same name,
-                an alias belongs to two merchants, or the category of a
-                merchant is not in categories. The message names the alias and
-                both merchants, or the category and its merchant.
+                a merchant has no aliases, an alias belongs to two merchants,
+                or the category of a merchant is not in categories. The
+                message names the alias and both merchants, or the category
+                and its merchant.
         """
         categories = tuple(sorted(self.categories, key=lambda category: category.name))
         object.__setattr__(self, "categories", categories)
@@ -393,14 +348,19 @@ class MerchantList:
         names: set[str] = set()
         owners: dict[str, str] = {}
         for merchant in merchants:
-            if merchant.name in names:
+            name = comparison_text(merchant.name)
+            if name in names:
                 raise ValueError(
                     f"name must be different for each merchant, got {merchant.name!r}"
                     " two times"
                 )
-            names.add(merchant.name)
+            names.add(name)
+            if not merchant.aliases:
+                raise ValueError(
+                    f"merchant must have an alias, got none in {merchant.name!r}"
+                )
             for alias in sorted(merchant.aliases):
-                owner = owners.setdefault(alias, merchant.name)
+                owner = owners.setdefault(comparison_text(alias), merchant.name)
                 if owner != merchant.name:
                     raise ValueError(
                         f"alias must belong to one merchant, got {alias!r} in"
@@ -413,6 +373,33 @@ class MerchantList:
                     "category must be in the list of categories, got"
                     f" {merchant.category!r} in {merchant.name!r}"
                 )
+
+    def merchants_of(self, descriptions: Iterable[str]) -> tuple[Merchant, ...]:
+        """Give the merchant of each description.
+
+        The first of these applies: the merchant that has the description as
+        an alias, the merchant that has the description as its name, or an
+        automatic merchant.
+
+        Args:
+            descriptions: The descriptions of transactions. None is blank.
+
+        Returns:
+            One merchant for each description, in the same order. Descriptions
+            that are the same in ``comparison_text`` give the same merchant.
+            The first of them names an automatic merchant.
+        """
+        merchants = {comparison_text(m.name): m for m in self.merchants}
+        merchants |= {
+            comparison_text(alias): m for m in self.merchants for alias in m.aliases
+        }
+        result: list[Merchant] = []
+        for description in descriptions:
+            text = comparison_text(description)
+            if text not in merchants:
+                merchants[text] = Merchant(" ".join(description.split()))
+            result.append(merchants[text])
+        return tuple(result)
 
 
 class AccountType(StrEnum):

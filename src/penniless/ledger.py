@@ -16,7 +16,6 @@ from penniless.domain import (
     MerchantList,
     Transaction,
     TransferPair,
-    merchant_key,
 )
 
 _ZERO = Decimal("0.00")
@@ -31,19 +30,18 @@ class LedgerEntry:
         kind: Transfer if a transfer pair names the transaction. Else the kind
             of its category. Without a category, income if the amount is zero
             or more, and expense if it is less.
-        merchant_key: The merchant key of the description.
-        merchant: The merchant that has the key as an alias, or None.
+        merchant: The merchant that the description belongs to. It can be an
+            automatic merchant.
     """
 
     transaction: Transaction
     kind: Kind
-    merchant_key: str
-    merchant: Merchant | None
+    merchant: Merchant
 
     @property
     def category(self) -> str | None:
-        """The category of the merchant, or None without a merchant or a category."""
-        return None if self.merchant is None else self.merchant.category
+        """The category of the merchant, or None if it has no category."""
+        return self.merchant.category
 
 
 class Ledger:
@@ -75,24 +73,19 @@ class Ledger:
         in_transfer = {
             side.identity for pair in pairs for side in (pair.outgoing, pair.incoming)
         }
-        merchants = {
-            alias: merchant
-            for merchant in merchant_list.merchants
-            for alias in merchant.aliases
-        }
+        transactions = tuple(transactions)
+        merchants = merchant_list.merchants_of(t.description for t in transactions)
         kinds = {category.name: category.kind for category in merchant_list.categories}
         self.merchant_list = merchant_list
         entries: list[LedgerEntry] = []
-        for transaction in transactions:
-            key = merchant_key(transaction.description)
-            merchant = merchants.get(key)
-            category = None if merchant is None else merchant.category
+        for transaction, merchant in zip(transactions, merchants, strict=True):
+            category = merchant.category
             kind = _kind(
                 transaction,
                 in_transfer=transaction.identity in in_transfer,
                 category_kind=None if category is None else kinds[category],
             )
-            entries.append(LedgerEntry(transaction, kind, key, merchant))
+            entries.append(LedgerEntry(transaction, kind, merchant))
         self.entries = tuple(entries)
 
 
@@ -107,23 +100,6 @@ def _kind(
 
 
 @dataclass(frozen=True, slots=True)
-class MerchantKeyCount:
-    """The number of transactions of one merchant key.
-
-    Attributes:
-        merchant_key: The merchant key of the descriptions.
-        merchant: The name of the merchant that has the key as an alias, or
-            None if no merchant has it.
-        transactions: The number of transactions with this merchant
-            key. Transfers are counted too.
-    """
-
-    merchant_key: str
-    merchant: str | None
-    transactions: int
-
-
-@dataclass(frozen=True, slots=True)
 class MerchantCount:
     """The category of one merchant, and its number of aliases and transactions.
 
@@ -131,9 +107,10 @@ class MerchantCount:
         merchant: The name of the merchant.
         category: The name of the category of the merchant, or None if it has
             no category.
-        aliases: The number of aliases of the merchant.
-        transactions: The number of transactions whose merchant key is
-            an alias of the merchant. Transfers are counted too.
+        aliases: The number of aliases of the merchant. An automatic merchant
+            has none.
+        transactions: The number of transactions of the merchant. Transfers
+            are counted too.
     """
 
     merchant: str
@@ -212,19 +189,15 @@ class CategoryTotals:
 
 @dataclass(frozen=True, slots=True)
 class UncategorizedTotal:
-    """The total of one merchant without a category, or of one unassigned key.
+    """The total of one merchant without a category.
 
     Attributes:
-        merchant: The name of the merchant, or None for a merchant key that no
-            merchant has.
-        merchant_key: The merchant key that no merchant has, or None for a
-            merchant.
+        merchant: The name of the merchant.
         transactions: The number of transactions, without transfers.
         total: The sum of their amounts. A refund offsets an expense.
     """
 
-    merchant: str | None
-    merchant_key: str | None
+    merchant: str
     transactions: int
     total: Decimal
 
@@ -301,63 +274,21 @@ def uncategorized_totals(ledger: Ledger) -> tuple[UncategorizedTotal, ...]:
         ledger: The ledger.
 
     Returns:
-        One item for each merchant without a category, and one for each
-        merchant key without a merchant, that has a transaction that is not a
-        transfer. They are ordered by the total from the largest spend up,
-        then by the merchant or the merchant key. This order ignores the case
-        of the letters a to z. A merchant key comes before a merchant with
-        the same text.
+        One item for each merchant without a category that has a transaction
+        that is not a transfer, also for an automatic merchant. They are
+        ordered by the total from the largest spend up, then by the name
+        without regard to case.
     """
-    groups: defaultdict[tuple[str | None, str | None], list[Decimal]] = defaultdict(
-        list
-    )
+    groups: defaultdict[str, list[Decimal]] = defaultdict(list)
     for entry in ledger.entries:
         if entry.kind is not Kind.TRANSFER and entry.category is None:
-            group = (
-                (None, entry.merchant_key)
-                if entry.merchant is None
-                else (entry.merchant.name, None)
-            )
-            groups[group].append(entry.transaction.amount)
+            groups[entry.merchant.name].append(entry.transaction.amount)
     totals = [
-        UncategorizedTotal(
-            merchant=merchant,
-            merchant_key=key,
-            transactions=len(amounts),
-            total=sum(amounts, start=_ZERO),
-        )
-        for (merchant, key), amounts in groups.items()
-    ]
-
-    def order(item: UncategorizedTotal) -> tuple[Decimal, bytes, str]:
-        name = item.merchant or item.merchant_key or ""
-        # lower() of bytes changes only the letters A to Z.
-        return item.total, name.encode().lower(), item.merchant or ""
-
-    return tuple(sorted(totals, key=order))
-
-
-def merchant_key_counts(ledger: Ledger) -> tuple[MerchantKeyCount, ...]:
-    """Count the transactions of each merchant key, and give its merchant.
-
-    Args:
-        ledger: The ledger.
-
-    Returns:
-        One item for each merchant key that a transaction has, sorted by the
-        count from high to low, then by the merchant key.
-    """
-    counts = Counter((entry.merchant_key, entry.merchant) for entry in ledger.entries)
-    items = [
-        MerchantKeyCount(
-            merchant_key=key,
-            merchant=None if merchant is None else merchant.name,
-            transactions=count,
-        )
-        for (key, merchant), count in counts.items()
+        UncategorizedTotal(merchant, len(amounts), sum(amounts, start=_ZERO))
+        for merchant, amounts in groups.items()
     ]
     return tuple(
-        sorted(items, key=lambda item: (-item.transactions, item.merchant_key))
+        sorted(totals, key=lambda item: (item.total, item.merchant.casefold()))
     )
 
 
@@ -368,9 +299,9 @@ def merchant_counts(ledger: Ledger) -> tuple[MerchantCount, ...]:
         ledger: The ledger.
 
     Returns:
-        One item for each merchant, also for a merchant without transactions,
-        sorted by the count of transactions from high to low, then by the
-        name.
+        One item for each merchant that has a transaction, also for an
+        automatic merchant, sorted by the count of transactions from high to
+        low, then by the name.
     """
     counts = Counter(entry.merchant for entry in ledger.entries)
     items = [
@@ -378,9 +309,9 @@ def merchant_counts(ledger: Ledger) -> tuple[MerchantCount, ...]:
             merchant=merchant.name,
             category=merchant.category,
             aliases=len(merchant.aliases),
-            transactions=counts[merchant],
+            transactions=count,
         )
-        for merchant in ledger.merchant_list.merchants
+        for merchant, count in counts.items()
     ]
     items.sort(key=lambda item: (-item.transactions, item.merchant))
     return tuple(items)

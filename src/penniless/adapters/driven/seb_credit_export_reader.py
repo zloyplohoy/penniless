@@ -427,7 +427,7 @@ class _Row:
 
     def non_empty_cell(self, column: str, field: str | None = None) -> str:
         cell_text = self.cells.get(column, "")
-        if cell_text == "":
+        if cell_text.strip() == "":
             raise self.error(f"{field or _COLUMN_NAMES[column]} must not be empty")
         return cell_text
 

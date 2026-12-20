@@ -64,7 +64,9 @@ def main(
         list_service = ListService(transaction_repository)
         merchant_repository = SQLiteMerchantRepository(connection)
         report_service = ReportService(transaction_repository, merchant_repository)
-        merchant_service = MerchantService(merchant_repository, JsonMerchantList())
+        merchant_service = MerchantService(
+            merchant_repository, JsonMerchantList(), transaction_repository
+        )
 
         return cli.run(
             argv,

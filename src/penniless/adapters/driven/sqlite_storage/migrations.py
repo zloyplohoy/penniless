@@ -224,10 +224,14 @@ MIGRATIONS: tuple[str, ...] = (
     -- stops, and does not guess the kind of a category.
     ALTER TABLE categories ADD COLUMN kind TEXT NOT NULL;
     """,
+    """
+    ALTER TABLE merchant_aliases RENAME COLUMN merchant_key TO alias;
+    DELETE FROM merchants WHERE id NOT IN (SELECT merchant_id FROM merchant_aliases);
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 
 Put a new script after the last script. After a database has run a script,
-leave that script as it is. A script can call the SQL function merchant_key,
-which open_database registers on the connection.
+leave that script as it is. An old script calls the SQL function merchant_key,
+which open_database registers on the connection. Do not call it in a new one.
 """

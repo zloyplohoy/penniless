@@ -58,8 +58,8 @@ class JsonMerchantList:
             {
               "name": "Grocer",
               "aliases": [
-                "grocer",
-                "grocer northside"
+                "GROCER 12",
+                "Grocer Northside"
               ],
               "category": "Groceries"
             }

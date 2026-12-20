@@ -90,16 +90,15 @@ def test_merchants_and_categories_and_a_backup_round_trip(
 ) -> None:
     """The merchant list works through the real adapters.
 
-    Two keys aliased to one merchant show as one merchant with the sum of
+    Two descriptions of one merchant show as one merchant with the sum of
     their counts, and its category counts the same transactions. The aliases
     and the category apply to the transactions that were ingested before them.
     Export, delete all merchants and categories, import gives the same list
     and the same file, also for a category that no merchant has.
     """
-    run_commands("add-merchant", "Errands")
-    run_commands("add-merchant", "Unused")
-    assert run_commands("alias", "Errands", "TRANSIT 42") == (
-        "gave the merchant key 'transit' to 'Errands'\n"
+    automatic = run_commands("merchants")
+    assert run_commands("alias", "Errands", "TRANSIT") == (
+        "gave the alias 'TRANSIT' to 'Errands'\n"
     )
     run_commands("alias", "Errands", "Pizza Place")
     run_commands("add-category", "Daily", "--kind", "expense")
@@ -107,9 +106,10 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     run_commands("categorize", "Errands", "Daily")
     merchants = run_commands("merchants")
     assert merchants == (
-        "merchant  category  aliases  transactions\n"
-        "Errands   Daily           2             3\n"
-        "Unused                    0             0\n"
+        "merchant         category  aliases  transactions\n"
+        "Errands          Daily           2             3\n"
+        "Software Co                      0             1\n"
+        "Top-up by *1111                  0             1\n"
     )
     categories = run_commands("categories")
     assert categories == (
@@ -120,17 +120,16 @@ def test_merchants_and_categories_and_a_backup_round_trip(
 
     backup = tmp_path / "merchants.json"
     assert run_commands("export-merchants", str(backup)) == (
-        f"exported 2 categories and 2 merchants with 2 aliases to {backup}\n"
+        f"exported 2 categories and 1 merchant with 2 aliases to {backup}\n"
     )
     run_commands("delete-merchant", "Errands")
-    run_commands("delete-merchant", "Unused")
     run_commands("delete-category", "Daily")
     run_commands("delete-category", "Rent")
-    assert run_commands("merchants") == "merchant  category  aliases  transactions\n"
+    assert run_commands("merchants") == automatic
     assert run_commands("categories") == ("category  kind  merchants  transactions\n")
 
     assert run_commands("import-merchants", str(backup)) == (
-        f"imported {backup}: now 2 categories and 2 merchants with 2 aliases\n"
+        f"imported {backup}: now 2 categories and 1 merchant with 2 aliases\n"
     )
     assert run_commands("merchants") == merchants
     assert run_commands("categories") == categories

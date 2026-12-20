@@ -6,9 +6,10 @@ writes, and gives a fixed list or error when it reads.
 """
 
 import io
-import re
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import BinaryIO
 
@@ -18,21 +19,25 @@ from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
+)
 from penniless.domain import (
+    Account,
+    AccountType,
     Category,
+    IngestedExport,
     Kind,
     Merchant,
     MerchantList,
+    SourceRow,
+    Transaction,
 )
-from penniless.ports import (
-    InvalidMerchantListError,
-    UnknownMerchantError,
-)
+from penniless.ports import InvalidMerchantListError, RemovedAlias
 from penniless.services.merchant_service import (
-    AddedAlias,
     CategoryKindError,
     MerchantService,
-    RemovedAlias,
+    UnknownMerchantError,
 )
 
 
@@ -82,10 +87,14 @@ def repository(connection: sqlite3.Connection) -> SQLiteMerchantRepository:
 
 @pytest.fixture
 def service(
-    repository: SQLiteMerchantRepository, list_format: StubMerchantListFormat
+    connection: sqlite3.Connection,
+    repository: SQLiteMerchantRepository,
+    list_format: StubMerchantListFormat,
 ) -> MerchantService:
     """Build the service on the new database and the stub file format."""
-    return MerchantService(repository, list_format)
+    return MerchantService(
+        repository, list_format, SQLiteTransactionRepository(connection)
+    )
 
 
 def merchants(repository: SQLiteMerchantRepository) -> tuple[Merchant, ...]:
@@ -93,104 +102,123 @@ def merchants(repository: SQLiteMerchantRepository) -> tuple[Merchant, ...]:
     return repository.merchant_list().merchants
 
 
-def test_add_alias_makes_the_key_from_the_text(
+def test_add_alias_stores_the_text_as_it_is(
     service: MerchantService, repository: SQLiteMerchantRepository
 ) -> None:
-    """The owner can give a description as the source spells it."""
-    service.add_merchant("Grocer")
-
-    assert service.add_alias("Grocer", "GROCER 99") == AddedAlias("grocer", None)
-    assert service.add_alias("Grocer", "grocer northside") == AddedAlias(
-        "grocer northside", None
-    )
+    """The first alias adds the merchant. A text of a different merchant moves."""
+    assert service.add_alias("Grocer", "GROCER 99") is None
+    assert service.add_alias("Grocer", "Grocer  Northside") is None
+    assert service.add_alias("Shop", "grocer 99") == RemovedAlias("Grocer", False)
 
     assert merchants(repository) == (
-        Merchant("Grocer", frozenset({"grocer", "grocer northside"})),
+        Merchant("Grocer", frozenset({"Grocer  Northside"})),
+        Merchant("Shop", frozenset({"grocer 99"})),
     )
 
 
-def test_add_merchant_adds_a_name_one_time(
-    service: MerchantService, repository: SQLiteMerchantRepository
+@pytest.mark.parametrize(
+    ("name", "alias", "message"),
+    [
+        ("Grocer ", "grocer", "^name must not start or end with"),
+        ("Grocer", " ", "^alias must not be blank, got ' '$"),
+    ],
+)
+def test_add_alias_rejects_a_bad_name_or_alias(
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+    name: str,
+    alias: str,
+    message: str,
 ) -> None:
-    """The second add of a name changes nothing."""
-    assert service.add_merchant("Grocer") is True
-    assert service.add_merchant("Grocer") is False
-    assert merchants(repository) == (Merchant("Grocer"),)
-
-
-def test_add_merchant_rejects_a_name_with_white_space_at_the_end(
-    service: MerchantService, repository: SQLiteMerchantRepository
-) -> None:
-    """The name is checked as for a Merchant, and nothing is stored."""
-    with pytest.raises(ValueError, match=r"^name must not start or end with"):
-        service.add_merchant("Grocer ")
+    """Both are checked as for a Merchant, and nothing is stored."""
+    with pytest.raises(ValueError, match=message):
+        service.add_alias(name, alias)
 
     assert merchants(repository) == ()
 
 
-def test_delete_merchant_deletes_it_one_time(
+def test_remove_alias_and_delete_merchant_find_a_merchant_one_time(
     service: MerchantService, repository: SQLiteMerchantRepository
 ) -> None:
-    """The first delete removes the merchant. The second finds nothing."""
-    service.add_merchant("Grocer")
-
-    assert service.delete_merchant("Grocer") is True
-    assert service.delete_merchant("Grocer") is False
-    assert merchants(repository) == ()
-
-
-def test_add_alias_tells_the_merchant_that_the_key_moved_from(
-    service: MerchantService, repository: SQLiteMerchantRepository
-) -> None:
-    """A key has at most one merchant, so it moves."""
-    service.add_merchant("Grocer")
-    service.add_merchant("Shop")
-    service.add_alias("Shop", "grocer")
-
-    assert service.add_alias("Grocer", "Grocer") == AddedAlias("grocer", "Shop")
-    assert merchants(repository) == (
-        Merchant("Grocer", frozenset({"grocer"})),
-        Merchant("Shop"),
-    )
-
-
-@pytest.mark.parametrize("text", ["", "***", "ø"])
-def test_an_alias_without_a_merchant_key_is_rejected(
-    service: MerchantService, text: str
-) -> None:
-    """A text that gives an empty merchant key cannot be an alias."""
-    service.add_merchant("Grocer")
-
-    with pytest.raises(
-        ValueError,
-        match=re.escape(
-            f"alias must have a merchant key that is not empty, got {text!r}"
-        ),
-    ):
-        service.add_alias("Grocer", text)
-    with pytest.raises(ValueError, match=r"^alias must have a merchant key"):
-        service.remove_alias(text)
-
-
-def test_add_alias_to_an_unknown_merchant_raises(service: MerchantService) -> None:
-    """The error of the repository reaches the caller unchanged."""
-    with pytest.raises(UnknownMerchantError):
-        service.add_alias("Grocer", "grocer")
-
-
-def test_remove_alias_makes_the_key_from_the_text(
-    service: MerchantService, repository: SQLiteMerchantRepository
-) -> None:
-    """Only the merchant key of the text is removed. The other alias stays."""
-    service.add_merchant("Grocer")
+    """The second call finds nothing."""
     service.add_alias("Grocer", "grocer")
-    service.add_alias("Grocer", "grocer northside")
+    service.add_alias("Shop", "shop")
 
-    assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", True)
-    assert service.remove_alias("GROCER 12") == RemovedAlias("grocer", False)
-    assert merchants(repository) == (
-        Merchant("Grocer", frozenset({"grocer northside"})),
+    assert service.remove_alias("GROCER") == RemovedAlias("Grocer", True)
+    assert service.remove_alias("GROCER") is None
+    assert service.delete_merchant("Shop") is True
+    assert service.delete_merchant("Shop") is False
+    assert merchants(repository) == ()
+
+
+def store_transactions(connection: sqlite3.Connection, *descriptions: str) -> None:
+    """Store one transaction with each description."""
+    export = IngestedExport(
+        sha256="a" * 64,
+        name="export.csv",
+        ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        account="account-a",
     )
+    transactions = SQLiteTransactionRepository(connection)
+    transactions.add_account(Account("account-a", AccountType.REVOLUT))
+    transactions.add_export(
+        export,
+        b"export",
+        tuple(
+            Transaction(
+                account="account-a",
+                started_on=date(2026, 10, 1),
+                description=description,
+                amount=Decimal("-10.00"),
+                identity_key=f"key-{line}",
+                source_row=SourceRow(export.sha256, line),
+            )
+            for line, description in enumerate(descriptions, start=2)
+        ),
+        (),
+    )
+
+
+def test_set_category_stores_an_automatic_merchant(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """The merchant gets the name that the app shows, whatever case is given.
+
+    To take the category from an automatic merchant stores nothing.
+    """
+    store_transactions(connection, "Spotify", "Kiosk")
+    service.add_category("Music", Kind.EXPENSE)
+
+    service.set_category("Kiosk", None)
+    service.set_category("SPOTIFY", "Music")
+
+    assert merchants(repository) == (
+        Merchant("Spotify", frozenset({"Spotify"}), "Music"),
+    )
+
+
+def test_set_category_rejects_a_name_that_no_merchant_has(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """A spelling mistake adds no merchant.
+
+    "Kiosk" is no merchant either, because the description has an alias.
+    """
+    store_transactions(connection, "Kiosk")
+    service.add_category("Food", Kind.EXPENSE)
+    service.add_alias("Corner Shop", "Kiosk")
+    before = merchants(repository)
+
+    for name in ("Corner Shp", "Kiosk"):
+        with pytest.raises(UnknownMerchantError) as excinfo:
+            service.set_category(name, "Food")
+        assert excinfo.value.name == name
+
+    assert merchants(repository) == before
 
 
 def test_add_category_does_not_change_the_kind_of_a_stored_category(
@@ -213,7 +241,7 @@ MERCHANT_LIST = MerchantList(
         Category("Unused", Kind.EXPENSE),
     ),
     (
-        Merchant("Bakery"),
+        Merchant("Bakery", frozenset({"bakery"})),
         Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
     ),
 )
@@ -225,8 +253,7 @@ def test_export_writes_the_stored_merchant_list(
     """The format gets the stored categories and merchants."""
     service.add_category("Food", Kind.EXPENSE)
     service.add_category("Unused", Kind.EXPENSE)
-    service.add_merchant("Grocer")
-    service.add_merchant("Bakery")
+    service.add_alias("Bakery", "bakery")
     service.add_alias("Grocer", "grocer")
     service.add_alias("Grocer", "grocer northside")
     service.set_category("Grocer", "Food")
@@ -244,7 +271,7 @@ def test_import_replaces_the_stored_list_with_the_list_of_the_file(
 ) -> None:
     """Categories and merchants that the file does not have are deleted."""
     service.add_category("Old", Kind.EXPENSE)
-    service.add_merchant("Shop")
+    service.add_alias("Shop", "shop")
     list_format.to_read = MERCHANT_LIST
 
     assert service.import_merchants(io.BytesIO(b"x")) == MERCHANT_LIST
@@ -257,7 +284,7 @@ def test_a_bad_file_changes_nothing(
     repository: SQLiteMerchantRepository,
 ) -> None:
     """The error of the format reaches the caller, and the merchants stay."""
-    service.add_merchant("Shop")
+    service.add_alias("Shop", "shop")
     error = InvalidMerchantListError("version must be 1 or 2, got 3")
     list_format.to_read = error
 
@@ -265,4 +292,4 @@ def test_a_bad_file_changes_nothing(
         service.import_merchants(io.BytesIO(b"x"))
 
     assert excinfo.value is error
-    assert merchants(repository) == (Merchant("Shop"),)
+    assert merchants(repository) == (Merchant("Shop", frozenset({"shop"})),)

@@ -25,19 +25,22 @@ class Source:
     """A source, its export reader, and two exports of it.
 
     ``export`` is valid. ``bad_number`` has text in the first amount cell, so
-    the reader gets an error from the number parser.
+    the reader gets an error from the number parser. ``blank_description`` has
+    only a space as the description of one transaction.
     """
 
     reader: ExportReader
     export: bytes
     bad_number: bytes
+    blank_description: bytes
 
 
-def seb_credit_with_text_belopp() -> bytes:
-    """Make the SEB credit fixture with text in Belopp of its first purchase."""
+def seb_credit_with(column: int, value: str) -> bytes:
+    """Make the SEB credit fixture with a different cell in its first purchase."""
     rows = list(FIXTURE_ROWS)
-    purchase = rows[SEB_CREDIT_GROCERY_LINE - 1]
-    rows[SEB_CREDIT_GROCERY_LINE - 1] = [*purchase[:6], "abc", *purchase[7:]]
+    purchase = list(rows[SEB_CREDIT_GROCERY_LINE - 1])
+    purchase[column] = value
+    rows[SEB_CREDIT_GROCERY_LINE - 1] = purchase
     return xlsx(rows)
 
 
@@ -46,16 +49,19 @@ SOURCES = {
         RevolutExportReader(),
         REVOLUT_EXPORT,
         REVOLUT_EXPORT.replace(b"-237.00", b"abc"),
+        REVOLUT_EXPORT.replace(b"Pizza Place", b" "),
     ),
     "seb-debit": Source(
         SebDebitExportReader(),
         SEB_DEBIT_EXPORT,
         SEB_DEBIT_EXPORT.replace(b"-849.000", b"abc"),
+        SEB_DEBIT_EXPORT.replace(b"PHONE COMPANY", b" "),
     ),
     "seb-credit": Source(
         SebCreditExportReader(),
         xlsx(FIXTURE_ROWS),
-        seb_credit_with_text_belopp(),
+        seb_credit_with(6, "abc"),
+        seb_credit_with(2, " "),
     ),
 }
 each_source = pytest.mark.parametrize(
@@ -78,6 +84,13 @@ def test_keeps_library_error_as_cause(source: Source) -> None:
         source.reader.read(source.bad_number, EXPORT)
 
     assert excinfo.value.__cause__ is not None
+
+
+@each_source
+def test_rejects_a_description_of_only_spaces(source: Source) -> None:
+    """A description names a merchant, so it must have text."""
+    with pytest.raises(InvalidExportError, match="must not be empty"):
+        source.reader.read(source.blank_description, EXPORT)
 
 
 @pytest.mark.parametrize(

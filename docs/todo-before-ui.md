@@ -42,15 +42,14 @@ cover the other three methods too.
 **What.** Raise an error that the core defines when the owner gives invalid input, and catch only that error in the
 CLI.
 
-**Why.** `cli.py` catches `ValueError` in five places and reports it as a mistake of the owner. A `ValueError` from a
+**Why.** `cli.py` catches `ValueError` in three places and reports it as a mistake of the owner. A `ValueError` from a
 bug in a service looks the same. D10 lets a driving adapter catch only errors that the core defines. The web adapter
 would copy the problem and show bugs as invalid input.
 
 **Details.**
 
-- The five places are `_add_account`, `_add_merchant`, `_alias`, `_unalias` and `_add_category`.
-- The invalid values are a name that `Account`, `Merchant` or `Category` rejects, and a text whose merchant key is
-  empty (`_alias` in `merchant_service.py`).
+- The three places are `_add_account`, `_alias` and `_add_category`.
+- The invalid values are a name that `Account`, `Merchant` or `Category` rejects, and a blank alias.
 - Convert the error in the service, and only around the step that checks the input of the owner. If the domain types
   raised the new error, invalid stored data would also look like a mistake of the owner.
 - The domain types keep `ValueError` and the message pattern of D9.
@@ -58,38 +57,7 @@ would copy the problem and show bugs as invalid input.
 **Done when.** The messages and the exit code 2 are the same as before, and a test shows that the CLI does not catch
 a `ValueError` from a bug in a service.
 
-## 3. Store each alias as the owner typed it
-
-**What.** Store the text of an alias, and make its merchant key when the merchant list is loaded.
-
-**Why.** An alias is stored as a merchant key, which is the output of the `merchant_key` rule in `domain.py`. When
-that rule changes, a stored key can stop being valid. `Merchant` then raises an uncaught `ValueError`. In a test with
-a changed rule, `report monthly`, `merchants` and `export-merchants` all crashed. Do this before the UI, because the
-owner will enter most aliases there, and a text that was not stored cannot be recovered.
-
-**Needs a decision.** This changes "each alias a merchant key" in D17.
-
-**Details.**
-
-- `Merchant.__post_init__` checks that each alias is a merchant key. That check goes. An alias must still give a
-  merchant key that is not empty.
-- `Ledger` finds the merchant of a transaction from the keys of the aliases.
-- A merchant key still has at most one merchant. When the owner adds a text whose key belongs to a different
-  merchant, remove every text with that key from the other merchant, and report the move as today.
-- `unalias` removes every text with the same key as the given text.
-- After a rule change, aliases of two merchants can get the same key. Raise an error that the core defines and that
-  names both merchants. `unalias` and `export-merchants` must still work, so that the owner can fix it. Today
-  `MerchantList` rejects such a list when it is loaded.
-- Aliases in older backup files are merchant keys. Those are valid texts, so import them as they are. The file
-  layout does not change.
-- The table `merchant_aliases` has `merchant_key` as its primary key, so this needs a migration. The existing keys
-  become the texts.
-- Update **alias** in the glossary.
-
-**Done when.** A test changes the rule and shows that the merchant keeps its transactions, that the reports work, and
-that export and import work. A second test covers two merchants that get the same key.
-
-## 4. Delete `ListService`
+## 3. Delete `ListService`
 
 **What.** Delete `ListService`, and let the `list`, `accounts` and `exports` commands call `TransactionRepository`.
 
@@ -106,7 +74,7 @@ caller of a class that decides nothing.
 
 **Done when.** `list_service.py` is gone, and the three commands print the same text as before.
 
-## 5. Build the services in one place for both adapters
+## 4. Build the services in one place for both adapters
 
 **What.** Move the code that builds the repositories and the services out of `main()` into a function in `main.py`
 that takes an open connection.
@@ -125,15 +93,3 @@ for each request. Without a shared function, the two lists of adapters can becom
   empty database without a warning. Decide the path when you add the start command.
 
 **Done when.** `main()` uses the function, and the CLI behaves as before. Add the web part with the first screen (D4).
-
-## 6. Confirm the UI framework
-
-**What.** Ask the owner to confirm FastAPI, Jinja2 and HTMX, or to choose a different framework.
-
-**Why.** The framework is only under Leaning in `architecture.md`, so it is not a rule yet. Every screen depends on
-it.
-
-**Details.** The entry under Leaning has the reasons and compares Streamlit and NiceGUI. After a yes, replace it with
-a decided entry. The charts library can stay open until the first chart.
-
-**Done when.** `architecture.md` has a decided entry.

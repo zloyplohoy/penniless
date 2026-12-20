@@ -3,8 +3,8 @@
 Architectural decisions that the owner has **confirmed**. Anything not listed under
 *Decided* is not a rule. Goals and ideas live in [direction.md](direction.md).
 
-To change the meaning of a decided entry, give it a new number and delete the old entry. When an
-Open item is decided, remove it from Open.
+Never edit a decided entry, not even its wording. To change one, write a replacement with a new number and
+delete the old entry. When an Open item is decided, remove it from Open.
 
 ## Decided
 
@@ -100,28 +100,6 @@ Open item is decided, remove it from Open.
   or go to, more than one other account, no pair is made. Matching does not read descriptions and does not
   convert currencies.
 
-### D17 — The merchant of a transaction comes from aliases that the owner keeps  (2026-12-18)
-- **Why:** sources spell one merchant in many ways (`COOP KALLEBACK`, `Coop`). A general rule cannot merge
-  all of them without wrong merges, so the owner decides which spellings belong to which merchant. A rebuild
-  replaces every stored transaction, and a reload can change a description (Revolut rewrites them). A merchant
-  stored on a transaction would go stale each time the aliases, a description or the key rule changed, and a
-  new alias would not reach older transactions.
-- **Means:** the core makes a merchant key from each description with one rule for all sources. Export readers
-  do not clean descriptions. The owner keeps merchants and their aliases, each alias a merchant key, as owner
-  data that a rebuild does not touch. A merchant key has at most one merchant, and an alias matches the whole
-  key only. No transaction stores its merchant: the ledger in the core gives the merchant of each transaction
-  from its merchant key and the aliases, so a change to the aliases applies to old and new transactions alike.
-  A key without an alias has no merchant.
-
-### D18 — The category of a transaction is the category of its merchant  (2026-12-19)
-- **Why:** the owner decides what a merchant is, so one decision for each merchant covers all its
-  transactions. A category stored on a transaction would go stale each time the owner changed the category of
-  a merchant or an alias. It would then need a command to categorize again, after each ingest and rebuild too.
-- **Means:** the owner keeps a list of categories, as owner data that a rebuild does not touch, and gives each
-  merchant at most one of them. No transaction stores its category: the ledger in the core gives the category
-  of each transaction from its merchant, and every report reads it from there. A transaction without a
-  merchant, or whose merchant has no category, has no category. The core has no categorizer port.
-
 ### D20 — An account has one type, and the type decides its export reader  (2026-12-19)
 - **Why:** an export stored under the wrong kind of account gives wrong transactions, and a source stored on
   each export can disagree with its account.
@@ -146,6 +124,30 @@ Open item is decided, remove it from Open.
   names the transaction, the kind of its category, the sign of the amount. The owner gives each category its
   kind, and the app never guesses one. A refund in an expense category makes the expense smaller.
 
+### D23 — Each description belongs to one merchant, and only the owner groups descriptions  (2026-12-20)
+- **Why:** sources spell one merchant in many ways (`COOP KALLEBACK`, `Coop`). A general rule that merges
+  spellings can merge wrongly, and it saved little: in the owner's exports, it reduced 328 descriptions to only
+  306 merchant keys. Data that is stored in the form of such a rule also becomes wrong when the rule changes. A
+  merchant stored on a transaction would go stale when an alias or a description changes.
+- **Means:** an alias is a description that the owner gives to a merchant, stored as the owner or the source
+  wrote it. Texts are compared without regard to case and extra spaces, and in no other way. The merchant of a
+  transaction is the first that applies: the merchant that has its description as an alias, the merchant with
+  the description as its name, or an automatic merchant named after the description. An alias belongs to one
+  merchant, and no two merchants have the same name. A merchant without aliases is deleted. One with aliases but
+  no transactions is kept and hidden. No transaction stores its merchant, and no automatic merchant is stored:
+  the ledger in the core gives them. Ingest and rebuild never change merchants or aliases. The app never groups
+  different descriptions without the owner.
+
+### D24 — The category of a transaction is the category of its merchant  (2026-12-20)
+- **Why:** the owner decides what a merchant is, so one decision for each merchant covers all its
+  transactions. A category stored on a transaction would go stale each time the owner changed the category of
+  a merchant or an alias. It would then need a command to categorize again, after each ingest and rebuild too.
+- **Means:** the owner keeps a list of categories, as owner data that a rebuild does not touch, and gives each
+  merchant at most one of them. No transaction stores its category: the ledger in the core gives the category
+  of each transaction from its merchant, and every report reads it from there. A transaction whose merchant has
+  no category has no category. An automatic merchant has none until the owner gives it one, and the app then
+  stores that merchant. The core has no categorizer port.
+
 ## Leaning
 
 - **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
@@ -153,7 +155,8 @@ Open item is decided, remove it from Open.
   Charts need a small JS lib or server-rendered Plotly (~10 lines).
   Considered: *Streamlit* (fastest for charts, but its rerun model and one-line SQL/pandas in pages pull
   logic into the UI; its editable table is hard to test); *NiceGUI* (FastAPI-based, event-driven, the
-  strongest no-JS alternative). Decide when the UI is first built. A throwaway Streamlit viewer over the
+  strongest no-JS alternative). The owner confirmed this choice on 2026-12-20. Delete this item when the first
+  screen exists, because the code then shows it. A throwaway Streamlit viewer over the
   same services is fine for early data checks.
 
 ## Open
