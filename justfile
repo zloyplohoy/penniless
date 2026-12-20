@@ -16,6 +16,10 @@ test:
 coverage:
     uv run coverage report
 
+# Find known vulnerabilities in the dependencies. Needs the network
+audit:
+    uv audit
+
 lint_suppression := 'noqa'
 format_suppression := '(fmt|isort): *(off|on|skip)'
 type_check_suppression := '(type|ty|pyright|mypy): *ignore'
