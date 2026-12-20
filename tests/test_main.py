@@ -88,7 +88,7 @@ def run_commands(
 def test_merchants_and_categories_and_a_backup_round_trip(
     tmp_path: Path, run_commands: Callable[..., str]
 ) -> None:
-    """The checks of the roadmap steps, through the real adapters.
+    """The merchant list works through the real adapters.
 
     Two keys aliased to one merchant show as one merchant with the sum of
     their counts, and its category counts the same transactions. The aliases

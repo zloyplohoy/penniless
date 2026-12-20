@@ -1,0 +1,234 @@
+# To do later
+
+Work that does not block the UI. Work to finish first is in [todo-before-ui.md](todo-before-ui.md).
+
+Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
+a replacement entry and get a yes before you write code. Items 1 to 3 belong to the UI. The others are independent
+of each other, unless an item says so. Delete an item when it is done.
+
+## Rules for every item
+
+- Do one item at a time, on its own branch, and stop after it so that the owner can review.
+- Start with a test that shows the problem. See it fail, then fix it.
+- Remove the code, tests and docs that the item makes obsolete. Keep no compatibility layer.
+- If an item has a question for the owner, ask it before you write code.
+- **Real data stays out of git.** `data/` holds real exports. Never commit, quote or change them. When a real export
+  shows a new case, write the smallest synthetic row with that case in `tests/`.
+- **Check against the real exports** when an item touches readers, storage or the ledger. Copy them to a temporary
+  folder, use a temporary database, and print only counts. On 2026-12-19, the 8 exports gave 1,256 transactions,
+  31 transfer pairs and 25 rows in `report monthly`. Measure again before you start, because the owner can add
+  exports.
+- **Before a migration that deletes data,** count the rows in `data/penniless.sqlite`, read-only. If it has data, stop
+  and ask. On 2026-12-20 the file did not exist.
+- **Migration 12 calls the SQL function `merchant_key`.** `open_database` must keep registering it.
+
+Do not propose these again:
+
+- Merchants, aliases and categories in a file that is edited by hand. The owner rejected it. They stay in SQLite, with
+  a JSON backup.
+- An in-memory repository for tests. It was deleted on purpose. Tests use SQLite in memory.
+- A wider date window for transfer pairs. A search 1 to 4 days apart found no pair that the rule of D16 missed.
+
+## 1. Show transactions with their kind, merchant and category
+
+**What.** Add a report method that returns the ledger entries, and show them as the transaction list of the UI.
+
+**Why.** No service returns these facts for each transaction. `list` prints only the date, the account, the amount and
+the description. The owner needs them to find a wrong category.
+
+**Details.**
+
+- `Ledger.entries` already holds a `LedgerEntry` for each transaction. `ReportService` builds the ledger but returns
+  only totals and counts.
+- Do not calculate a kind or a category in the web adapter. Every report reads them from the ledger (D18, D22).
+- A transaction is named by its account and its identity key (D14). Item 2 needs both in the page.
+
+**Done when.** The list shows the same kinds that `report monthly` sums.
+
+## 2. Let the owner correct one transaction
+
+**What.** Store a correction that gives one transaction a category and an optional note. It wins over the transfer pair
+and the merchant.
+
+**Why.** A category applies to every transaction of a merchant. The owner cannot change only one of them, undo a wrong
+transfer pair or mark a missed one. Build it after item 1, because a click on a row names the transaction. `list`
+prints no identifier that a command could use.
+
+**Needs a decision.** This adds an exception to D16, D17, D18 and D22. The order of the kind becomes: the category of
+the correction, the transfer pair, the category of the merchant, the sign.
+
+**Questions for the owner.**
+
+- If a correction makes one side of a pair not a transfer, what happens to the other side? Recommended: it loses the
+  pair too, and gets its kind from its own category or sign.
+- Does the CLI need this command too, and how does it name the transaction?
+
+**Details.**
+
+- A correction names the transaction by account and identity key.
+- Corrections are owner data. A rebuild does not change them. The backup file includes them, in a new version.
+- If the key rules of a reader change, a correction can lose its transaction. Keep it and show it to the owner. Never
+  delete it silently.
+- When `move-export` moves a transaction to a different account, its correction moves too.
+
+**Done when.** Tests cover the order of the kind, a rebuild, a moved export, a correction without its transaction, and
+export and import of the backup.
+
+## 3. Suggest the merchant of a new merchant key
+
+**What.** Add a screen that lists the merchant keys without a merchant, suggests merchants for each one, and adds an
+alias when the owner accepts.
+
+**Why.** An alias matches a whole merchant key (D17), so a new spelling of a known merchant gets no merchant. With
+hundreds of keys, it takes long to assign each one by hand. The real exports had 306 keys on 2026-12-18.
+
+**Details.**
+
+- The owner confirms every alias. Accepting a suggestion without the owner would change D17.
+- Start without suggestions. `uncategorized_totals` already ranks the unassigned keys by spend and leaves out
+  transfers. It also lists merchants without a category.
+- Each row shows the key, two or three descriptions, the account, the count, the sum, and up to three suggestions with a
+  short reason. The actions are accept, choose a different merchant, make a new merchant, and dismiss.
+- A merchant page lists and removes aliases. It can also merge two merchants.
+- Dismissed keys are new owner data. A rebuild does not change them. Decide whether the backup file includes them.
+- Put the matching behind a driven port, so that techniques can be compared:
+  `suggest(keys, merchants) -> tuple[Suggestion(merchant_key, merchant, score, reason), ...]`.
+- Try shared words first, with less weight for words that occur in many unrelated keys. Grouping the 306 keys by first
+  word gave 32 groups, and about 25 were right by eye. The wrong ones came from payment processor prefixes, transfers
+  next to a merchant of the same name, and keys that do not start with the merchant.
+- Other techniques are fuzzy text (for example `rapidfuzz`), a classifier trained on the aliases of the owner, a local
+  LLM, and an offline brand list. Add one only if it measures better.
+- Measure before you show a score. Hide one alias, ask the matcher, and record whether the right merchant comes first.
+  Repeat for all aliases.
+- Matching runs on the machine of the owner. Use no cloud LLM and no commercial enrichment API unless the owner decides
+  that separately.
+
+**Questions for the owner.**
+
+- Does a dismissed key come back when its spend grows?
+- Should a suggestion also offer a new merchant when no known one fits?
+
+**Done when.** Accepting a suggestion adds the alias and updates its row, and the measurement can be run again.
+
+## 4. Remove the other methods and docs that only repeat the port
+
+**What.** Remove the other service methods that only forward a port call, and write each contract once, on the port.
+
+**Why.** The same contract is written on the port, the service and the adapter. Each change must be made three times.
+
+**Details.**
+
+- In `MerchantService`, the methods `delete_merchant`, `delete_category`, `set_category` and `set_category_kind` only
+  forward. `add_merchant` also checks the name, so it stays.
+- Without them, a driving adapter calls `MerchantRepository` for some changes and the service for others. Ask the owner
+  whether that is clearer before you do this part.
+- Let the adapters inherit from the Protocol and mark the methods with `@override`. Ruff then needs no docstring there.
+  An adapter documents only what is different.
+- Do this after the [deletion of `ListService`](todo-before-ui.md#4-delete-listservice).
+
+**Done when.** No adapter repeats the contract of its port.
+
+## 5. Use migrations only for data that cannot be made again
+
+**What.** Keep versioned migrations for exports, accounts and owner data. Define the tables `transactions` and
+`transfers` in one script that can be edited.
+
+**Why.** A rebuild makes these two tables again, but each change to them still needs a frozen migration with a hash. Of
+the 19 migrations, 9 touch only derived tables or views.
+
+**Needs a decision.** This narrows D12.
+
+**Details.**
+
+- When the script changes, drop the two tables, create them again and rebuild.
+- The storage adapter cannot rebuild, because the core makes the transactions. It reports that a rebuild is needed, and
+  the composition root runs it.
+- Add a migration that drops the old derived tables. Do not edit the existing migrations.
+
+**Done when.** A test opens a database with an older script and finds the same transactions after it opens.
+
+## 6. Share code between the export readers
+
+**What.** Move the three readers into one package, `adapters/driven/export_readers/`, with shared modules for CSV and
+for amounts.
+
+**Why.** The two CSV readers repeat the code for the header, the rows and the cells. All three readers repeat the check
+of amounts and `_identity_number`. A fix in one can be missed in the others.
+
+**Details.**
+
+- The CSV readers repeat `_rows`, `_checked_header`, `_row`, and the `_Row` methods `error`, `cell`, `non_empty_cell`
+  and `decimal`. They differ in the account type, the delimiter, the encoding (`utf-8` or `utf-8-sig`) and the columns.
+- The amount checks are `_Row.money` in Revolut and `_Row.amount` in both SEB readers.
+- A shared module next to the readers breaks the import rule "Adapters do not import other adapters". Inside one
+  package it passes. Add a rule that the readers do not import each other.
+- About 11 tests for each CSV reader become one parametrized set. They still go through the `ExportReader` port.
+
+**Done when.** The identity keys of all transactions in the real exports are the same as before.
+
+## 7. Preview an export before it is stored
+
+**What.** Add `IngestService.preview`, which reports what an ingest would do and stores nothing.
+
+**Why.** Banks change their exports, and CI sees only synthetic fixtures. A preview lets the owner check a new export
+first. It can wait, because a bad export already stores nothing, and `remove-export` undoes a wrong one.
+
+**Details.**
+
+- Use the same private step as `ingest`, up to the write. A separate check could disagree with `ingest`.
+- Return the same `IngestReport`. An invalid export gives the same `InvalidExportError` with its line.
+- Confirming does the full work again, because the stored data can change between preview and confirm.
+- A different risk is a code change that alters the result for an older export. Approved results of real exports in
+  `data/` would find it. Add that only if reader changes start to break older exports.
+
+**Questions for the owner.**
+
+- In the CLI, is it a separate command or `ingest --dry-run`?
+- In the UI, where is the upload kept until the owner confirms?
+
+**Done when.** A test shows that preview and `ingest` give the same report, and that preview stores nothing.
+
+## 8. Test the promises that cover all transactions
+
+**What.** Add tests that the two sides of each transfer pair add up to zero, and that the monthly report adds up to the
+sum of all transactions.
+
+**Why.** Branch coverage is 100%, but it does not prove that a result is correct. Coverage was also 100% when overlapping
+ingests lost transactions.
+
+**Details.** Test through the services, over several orders of events. The test of D7 that ingests three exports in every
+order is the model. Prefer one test at the service over the same test in three layers.
+
+**Done when.** Both tests pass, and each one fails when you break its rule on purpose.
+
+## 9. Close two gaps in the tests
+
+**What.** Test a wrong total on only the second card of an SEB credit export, and an `OSError` in the middle of
+`import-merchants`.
+
+**Why.** A change that checks only the total of the first card passes all tests of the reader today. The CLI must not
+catch an `OSError` after the file is open, and only `ingest` has a test for that.
+
+**Details.** The card totals are checked in `SebCreditExportReader.read` with `_check_total`. The test for `ingest` in
+`tests/test_cli.py` that raises "disk full" is the model for the second test.
+
+**Done when.** Both tests pass, and the first one fails when only the first card is checked.
+
+## 10. Decide the small cleanups
+
+**What.** Ask the owner about each point below, and do only the ones with a yes.
+
+**Why.** Each one is small, but it changes a choice that was made on purpose or that the owner can see.
+
+**Details.**
+
+- **Type checks in `domain.py`.** `uv check` already proves most of them for the code in `src`, and only tests trigger
+  them. Keep the check of `started_on`, because a `datetime` is also a `date`. D9 uses a type check as its example, so
+  this needs a decision.
+- **The time zone in the Revolut reader.** `_Row.started_at` sets the Stockholm time zone, but no code reads it. It is
+  there so that the ruff rule DTZ007 passes.
+- **`tests/test_code_words.py`.** It could be a `git grep` recipe in `just check`, next to `no-suppressions`.
+- **`penniless --help`.** It creates `data/penniless.sqlite` in the current folder, because `main()` opens the database
+  before it reads the arguments.
+
+**Done when.** The owner has answered each point.

@@ -3,7 +3,7 @@
 What the bank exports look like, from inspecting real files in `data/` (2026-11-22, October 2026 exports).
 **All example values below are made up.** Real statements live only in `data/`, which is gitignored.
 
-This is the spec for the parser adapters (MVP step 7, 19) and the input to the `Transaction` model (step 4).
+This is the spec for the export readers and the input to the `Transaction` model.
 
 ## Summary
 
@@ -249,7 +249,7 @@ Superseded by the CSV export above; kept for reference.
 
 ## Cross-source observations (for later steps)
 
-- **Transfers are clearly visible** (MVP step 22–26):
+- **Transfers are clearly visible**:
   - Revolut `Deposit` `Top-up by *NNNN` +5000 ↔ SEB credit `REVOLUT**NNNN*` 5000 on card …NNNN, same day.
     The `*NNNN` in Revolut is the funding card's last 4 → it even tells which SEB card paid.
   - SEB debit `Seb Kort Ban` −X ↔ SEB credit `Inbetalning` −X, same day (paying the card bill).
@@ -260,7 +260,7 @@ Superseded by the CSV export above; kept for reference.
   one person who is not named in the file. See "Open questions".
 
 - **No source has a transaction ID.** With arbitrary, overlapping export ranges this is the core of the
-  dedup decision (MVP step 17):
+  dedup decision (D14):
   - Two genuinely identical purchases (same day, merchant, amount — two coffees) are normal. A key of
     date + text + amount alone would merge them.
   - Revolut and SEB debit have a **running balance**, which makes each row unique within an account — but
@@ -291,4 +291,4 @@ Superseded by the CSV export above; kept for reference.
   `Type`)? Only `Card Payment` and `Deposit` seen so far.
 - Do SEB **debit** texts change between exports? (SEB credit texts don't — verified over 2½ months.)
 - SEB debit: are card reservations (not yet booked) included in the CSV? Not checked yet.
-- Whether to try an open-banking API later instead of files (see conversation notes / roadmap).
+- Whether to try an open-banking API later instead of files (see conversation notes).
