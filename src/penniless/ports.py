@@ -335,6 +335,29 @@ class MerchantRepository(Protocol):
         """
         ...
 
+    def rename_merchant(self, name: str, new_name: str, alias: str | None) -> None:
+        """Give a merchant a new name. It keeps its aliases and its category.
+
+        With an alias, the method also gives the alias to the renamed
+        merchant, and stores the merchant if no stored merchant has the old
+        name. The method does all of this or nothing.
+
+        Args:
+            name: The name of the merchant.
+            new_name: The new name, valid as in ``Merchant``. It can be the
+                old name in a different case.
+            alias: An alias for the renamed merchant, valid as in
+                ``Merchant``, or None.
+
+        Raises:
+            MerchantExistsError: If a different stored merchant has the new
+                name. Then nothing changes.
+            StorageError: If the storage fails for a reason outside the app,
+                for example a database file that a different process uses.
+                Then nothing changes.
+        """
+        ...
+
     def remove_alias(self, alias: str) -> RemovedAlias | None:
         """Take an alias from the merchant that has it.
 
@@ -437,6 +460,26 @@ class MerchantRepository(Protocol):
                 Then the stored merchant list does not change.
         """
         ...
+
+
+class MerchantExistsError(Exception):
+    """Tell that a different stored merchant has the new name of a merchant.
+
+    The core defines this error, and a ``MerchantRepository`` raises it for a
+    rename.
+
+    Attributes:
+        name: The new name that the caller gave.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Make the error for one name.
+
+        Args:
+            name: The new name that the caller gave.
+        """
+        super().__init__(f"a different merchant has the name {name!r}")
+        self.name = name
 
 
 class UnknownCategoryError(Exception):

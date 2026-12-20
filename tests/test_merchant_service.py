@@ -33,7 +33,11 @@ from penniless.domain import (
     SourceRow,
     Transaction,
 )
-from penniless.ports import InvalidMerchantListError, RemovedAlias
+from penniless.ports import (
+    InvalidMerchantListError,
+    MerchantExistsError,
+    RemovedAlias,
+)
 from penniless.services.invalid_input import InvalidInputError
 from penniless.services.merchant_service import (
     CategoryKindError,
@@ -219,6 +223,98 @@ def test_set_category_rejects_a_name_that_no_merchant_has(
         with pytest.raises(UnknownMerchantError) as excinfo:
             service.set_category(name, "Food")
         assert excinfo.value.name == name
+
+    assert merchants(repository) == before
+
+
+def test_rename_merchant_keeps_its_aliases_category_and_transactions(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """A transaction that the merchant has only by its old name stays with it.
+
+    The old name then becomes an alias. A name that no transaction has as its
+    description leaves nothing behind.
+    """
+    store_transactions(connection, "COOP", "Coop Northside")
+    service.add_category("Food", Kind.EXPENSE)
+    service.add_alias("Coop", "Coop Northside")
+    service.set_category("Coop", "Food")
+
+    service.rename_merchant("coop", "Grocr")
+    service.rename_merchant("Grocr", "Grocer")
+
+    grocer = Merchant("Grocer", frozenset({"Coop", "Coop Northside"}), "Food")
+    assert merchants(repository) == (grocer,)
+    assert repository.merchant_list().merchants_of(["COOP", "Coop Northside"]) == (
+        grocer,
+        grocer,
+    )
+
+
+def test_rename_merchant_does_not_take_an_alias_of_a_different_merchant(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """The transactions named Coop belong to Corner Shop before and after."""
+    store_transactions(connection, "Coop")
+    service.add_alias("Coop", "Coop Northside")
+    service.add_alias("Corner Shop", "Coop")
+
+    service.rename_merchant("Coop", "Grocer")
+
+    assert merchants(repository) == (
+        Merchant("Corner Shop", frozenset({"Coop"})),
+        Merchant("Grocer", frozenset({"Coop Northside"})),
+    )
+
+
+def test_rename_merchant_stores_an_automatic_merchant(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """Its description becomes the alias of the new merchant."""
+    store_transactions(connection, "SPOTIFY 123")
+
+    service.rename_merchant("spotify 123", "Spotify")
+
+    assert merchants(repository) == (Merchant("Spotify", frozenset({"SPOTIFY 123"})),)
+
+
+def test_rename_merchant_can_change_only_the_case(
+    service: MerchantService, repository: SQLiteMerchantRepository
+) -> None:
+    """The merchant itself does not block its new name."""
+    service.add_alias("grocer", "Northside")
+
+    service.rename_merchant("grocer", "Grocer")
+
+    assert merchants(repository) == (Merchant("Grocer", frozenset({"Northside"})),)
+
+
+def test_rename_merchant_rejects_a_bad_or_unknown_or_used_name(
+    connection: sqlite3.Connection,
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+) -> None:
+    """Nothing changes, also for an automatic merchant."""
+    store_transactions(connection, "Kiosk")
+    service.add_alias("Grocer", "grocer 12")
+    service.add_alias("Shop", "shop 12")
+    before = merchants(repository)
+
+    with pytest.raises(InvalidInputError, match="must not be blank"):
+        service.rename_merchant("Shop", " ")
+    with pytest.raises(UnknownMerchantError) as unknown:
+        service.rename_merchant("Shp", "Store")
+    assert unknown.value.name == "Shp"
+    for name in ("Shop", "Kiosk"):
+        with pytest.raises(MerchantExistsError) as used:
+            service.rename_merchant(name, "GROCER")
+        assert used.value.name == "GROCER"
 
     assert merchants(repository) == before
 

@@ -14,6 +14,7 @@ from penniless.domain import AccountType, Kind, MerchantList
 from penniless.ports import (
     InvalidExportError,
     InvalidMerchantListError,
+    MerchantExistsError,
     RemovedAlias,
     StorageError,
     TransactionRepository,
@@ -36,6 +37,7 @@ from penniless.services.merchant_service import (
 from penniless.services.report_service import ReportService
 
 _ADD_CATEGORY = "To add the category, use: penniless category add NAME --kind KIND"
+_LIST_MERCHANTS = "To see the merchants, use: penniless merchant list"
 
 
 def _port(text: str) -> int:
@@ -180,6 +182,14 @@ def _build_merchant_commands(merchant: _Commands) -> None:
         "Print each merchant, its category, its number of aliases and its"
         " number of transactions as a table.",
     )
+    rename = _add_command(
+        merchant,
+        "rename",
+        "Give a merchant a new name. It keeps its aliases, its category and its"
+        " transactions.",
+    )
+    rename.add_argument("name", help="The name of the merchant.")
+    rename.add_argument("new_name", help="The new name.")
     remove = _add_command(merchant, "remove", "Remove a merchant and its aliases.")
     remove.add_argument("name", help="The name of the merchant.")
     add_alias = _add_command(
@@ -349,6 +359,8 @@ def run(
             return _move_export(args.sha256, args.account, ingest_service)
         if args.command == "export remove":
             return _remove_export(args.sha256, ingest_service)
+        if args.command == "merchant rename":
+            return _rename_merchant(args.name, args.new_name, merchant_service)
         if args.command == "merchant remove":
             return _remove_merchant(args.name, merchant_service)
         if args.command == "merchant add-alias":
@@ -490,6 +502,28 @@ def _unknown_account(err: UnknownAccountError) -> str:
     )
 
 
+def _rename_merchant(
+    name: str, new_name: str, merchant_service: MerchantService
+) -> int:
+    try:
+        merchant_service.rename_merchant(name, new_name)
+    except InvalidInputError as err:
+        _print_error(str(err))
+        return 2
+    except UnknownMerchantError as err:
+        _print_error(f"failed to rename the merchant: {err}. {_LIST_MERCHANTS}")
+        return 1
+    except MerchantExistsError as err:
+        _print_error(
+            f"failed to rename the merchant: {err}. To move a description to it,"
+            " use: penniless merchant add-alias NAME ALIAS"
+        )
+        return 1
+
+    print(f"renamed the merchant {name!r} to {new_name!r}")
+    return 0
+
+
 def _remove_merchant(name: str, merchant_service: MerchantService) -> int:
     deleted = merchant_service.delete_merchant(name)
 
@@ -579,10 +613,7 @@ def _categorize(
     try:
         merchant_service.set_category(merchant, category)
     except UnknownMerchantError as err:
-        _print_error(
-            f"failed to set the category: {err}. To see the merchants, use:"
-            " penniless merchant list"
-        )
+        _print_error(f"failed to set the category: {err}. {_LIST_MERCHANTS}")
         return 1
     except UnknownCategoryError as err:
         _print_error(f"failed to set the category: {err}. {_ADD_CATEGORY}")

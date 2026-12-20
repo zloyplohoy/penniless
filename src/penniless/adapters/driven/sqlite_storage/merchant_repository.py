@@ -7,7 +7,7 @@ from penniless.adapters.driven.sqlite_storage.database import (
     storage_failures,
 )
 from penniless.domain import Category, Kind, Merchant, MerchantList
-from penniless.ports import RemovedAlias, UnknownCategoryError
+from penniless.ports import MerchantExistsError, RemovedAlias, UnknownCategoryError
 
 
 class SQLiteMerchantRepository:
@@ -114,6 +114,36 @@ class SQLiteMerchantRepository:
         with storage_failures("add the alias"), database_transaction(self._connection):
             _, removed = self._give_alias(alias, name)
         return removed
+
+    def rename_merchant(self, name: str, new_name: str, alias: str | None) -> None:
+        """Store the new name and the alias, in one database transaction.
+
+        Call rename_merchant only when the connection has no open database
+        transaction.
+
+        Args:
+            name: The name of the merchant.
+            new_name: The new name.
+            alias: An alias for the renamed merchant, or None.
+
+        Raises:
+            MerchantExistsError: A different merchant has the new name.
+                Nothing changes.
+            StorageError: The connection is closed, or the database is locked.
+                Nothing changes.
+        """
+        with (
+            storage_failures("rename the merchant"),
+            database_transaction(self._connection),
+        ):
+            merchant_id = self._merchant_id(name)
+            if self._merchant_id(new_name) not in (None, merchant_id):
+                raise MerchantExistsError(new_name)
+            self._connection.execute(
+                "UPDATE merchants SET name = ? WHERE id = ?", (new_name, merchant_id)
+            )
+            if alias is not None:
+                self._give_alias(alias, new_name)
 
     def remove_alias(self, alias: str) -> RemovedAlias | None:
         """Delete the alias, in one database transaction.

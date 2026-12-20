@@ -97,6 +97,38 @@ class MerchantService:
         """
         return self._repository.delete_merchant(name)
 
+    def rename_merchant(self, name: str, new_name: str) -> None:
+        """Give a merchant a new name. It keeps its aliases and its category.
+
+        The merchant also keeps its transactions. A transaction can belong to
+        it only because the description is its name. Then the old name becomes
+        an alias. Thus an automatic merchant becomes a stored merchant.
+
+        Args:
+            name: The name of the merchant. It can be an automatic one.
+            new_name: The new name.
+
+        Raises:
+            InvalidInputError: If the new name is not valid for a
+                ``Merchant``.
+            UnknownMerchantError: If no merchant has the name.
+            MerchantExistsError: If a different stored merchant has the new
+                name. The service does not merge merchants.
+            StorageError: If the repository cannot store the name. The service
+                does not change the error of the repository.
+        """
+        try:
+            Merchant(new_name)
+        except ValueError as err:
+            raise InvalidInputError(str(err)) from err
+        merchant_list = self._repository.merchant_list()
+        descriptions = [t.description for t in self._transactions.list_all()]
+        old_name = _merchant_name(merchant_list, descriptions, name)
+        (owner,) = merchant_list.merchants_of([old_name])
+        is_description = comparison_text(old_name) in map(comparison_text, descriptions)
+        alias = old_name if is_description and owner.name == old_name else None
+        self._repository.rename_merchant(old_name, new_name, alias)
+
     def add_alias(self, name: str, alias: str) -> RemovedAlias | None:
         """Give a description to a merchant, and add the merchant if it is new.
 
@@ -221,17 +253,11 @@ class MerchantService:
             StorageError: If the repository cannot store the category. The
                 service does not change the error of the repository.
         """
-        merchant_list = self._repository.merchant_list()
-        merchants = merchant_list.merchants_of(
-            t.description for t in self._transactions.list_all()
+        name = _merchant_name(
+            self._repository.merchant_list(),
+            [t.description for t in self._transactions.list_all()],
+            merchant,
         )
-        names = {
-            comparison_text(m.name): m.name
-            for m in (*merchant_list.merchants, *merchants)
-        }
-        name = names.get(comparison_text(merchant))
-        if name is None:
-            raise UnknownMerchantError(merchant)
         self._repository.set_category(name, category)
 
     def export_merchants(self, stream: BinaryIO) -> MerchantList:
@@ -274,3 +300,13 @@ class MerchantService:
         merchant_list = self._list_format.read(stream)
         self._repository.replace_merchant_list(merchant_list)
         return merchant_list
+
+
+def _merchant_name(
+    merchant_list: MerchantList, descriptions: list[str], name: str
+) -> str:
+    merchants = (*merchant_list.merchants, *merchant_list.merchants_of(descriptions))
+    names = {comparison_text(m.name): m.name for m in merchants}
+    if comparison_text(name) not in names:
+        raise UnknownMerchantError(name)
+    return names[comparison_text(name)]

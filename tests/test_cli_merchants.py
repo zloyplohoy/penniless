@@ -58,6 +58,7 @@ def test_add_category_adds_the_name_one_time(
     [
         (["merchant", "add-alias", " ", "Grocer 12"], "name"),
         (["merchant", "add-alias", "Grocer", " "], "alias"),
+        (["merchant", "rename", "Grocer", " "], "name"),
         (["category", "add", " ", "--kind", "expense"], "category"),
     ],
 )
@@ -84,6 +85,27 @@ def test_merchant_remove_removes_a_known_merchant(
     )
     assert fail(["merchant", "remove", "Grocer"], connection, capsys, 1) == (
         "penniless: failed to remove the merchant: no merchant has the name 'Grocer'\n"
+    )
+
+
+def test_merchant_rename_changes_the_name_in_the_list(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unknown name and a name of a different merchant fail with code 1."""
+    succeed(["merchant", "add-alias", "Grocr", "GROCER 12"], connection, capsys)
+    succeed(["merchant", "add-alias", "Shop", "SHOP 12"], connection, capsys)
+
+    assert succeed(["merchant", "rename", "Grocr", "Grocer"], connection, capsys) == (
+        "renamed the merchant 'Grocr' to 'Grocer'\n"
+    )
+    assert fail(["merchant", "rename", "Grocr", "Store"], connection, capsys, 1) == (
+        "penniless: failed to rename the merchant: name must be the name of a"
+        " merchant, got 'Grocr'. To see the merchants, use: penniless merchant list\n"
+    )
+    assert fail(["merchant", "rename", "Grocer", "shop"], connection, capsys, 1) == (
+        "penniless: failed to rename the merchant: a different merchant has the name"
+        " 'shop'. To move a description to it, use: penniless merchant add-alias NAME"
+        " ALIAS\n"
     )
 
 
