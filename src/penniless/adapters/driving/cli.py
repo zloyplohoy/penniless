@@ -192,8 +192,25 @@ def _print_error(message: str) -> None:
     print(f"penniless: {message}", file=sys.stderr)
 
 
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    """Read the arguments of the command line.
+
+    Args:
+        argv: The arguments of the command line, without the program name.
+
+    Returns:
+        The command and its arguments, for run.
+
+    Raises:
+        SystemExit: If the arguments are not valid, with the exit code 2,
+            or after the help text, with the exit code 0. argparse prints
+            the message.
+    """
+    return _build_parser().parse_args(argv)
+
+
 def run(
-    argv: Sequence[str],
+    args: argparse.Namespace,
     *,
     ingest_service: IngestService,
     transaction_repository: TransactionRepository,
@@ -205,7 +222,7 @@ def run(
     The command prints its result to stdout.
 
     Args:
-        argv: The arguments of the command line, without the program name.
+        args: The command and its arguments, from parse.
         ingest_service: The service that the ingest, rebuild, add-account,
             move-export and remove-export commands use.
         transaction_repository: The repository that the list, exports and
@@ -217,14 +234,7 @@ def run(
 
     Returns:
         The exit code. 0 tells that the command was successful.
-
-    Raises:
-        SystemExit: If the arguments are not valid, with the exit code 2,
-            or after the help text, with the exit code 0. argparse prints
-            the message.
     """
-    args = _build_parser().parse_args(argv)
-
     try:
         if args.command == "add-account":
             return _add_account(args.account, AccountType(args.type), ingest_service)

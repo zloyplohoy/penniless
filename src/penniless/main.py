@@ -70,7 +70,8 @@ def main(
 ) -> int:
     """Build the adapters and the services, and run one command.
 
-    Open the database before the command and close it after the command.
+    Open the database before the command and close it after the command. Help and
+    invalid arguments end the process before that, so they make no database file.
 
     Args:
         argv: The arguments of the command line, without the program name.
@@ -84,9 +85,10 @@ def main(
     if argv is None:
         argv = sys.argv[1:]
 
+    args = cli.parse(argv)
     with _open_services(database_path) as services:
         return cli.run(
-            argv,
+            args,
             ingest_service=services.ingest_service,
             transaction_repository=services.transaction_repository,
             report_service=services.report_service,

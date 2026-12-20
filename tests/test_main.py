@@ -250,6 +250,21 @@ def test_main_makes_the_database_in_the_data_folder(
     assert (tmp_path / "data" / "penniless.sqlite").is_file()
 
 
+@pytest.mark.parametrize(
+    ("argv", "exit_code"), [(["--help"], "0"), (["no-such-command"], "2")]
+)
+def test_main_makes_no_database_without_a_command_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], exit_code: str
+) -> None:
+    """The help text and invalid arguments leave the current folder as it is."""
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(SystemExit, match=exit_code):
+        main(argv)
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_main_without_argv_reads_the_arguments_of_the_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

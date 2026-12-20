@@ -208,8 +208,6 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 - **The time zone in the Revolut reader.** `_Row.started_at` sets the Stockholm time zone, but no code reads it. It is
   there so that the ruff rule DTZ007 passes.
 - **`tests/test_code_words.py`.** It could be a `git grep` recipe in `just check`, next to `no-suppressions`.
-- **`penniless --help`.** It creates `data/penniless.sqlite` in the current folder, because `main()` opens the database
-  before it reads the arguments.
 
 **Done when.** The owner has answered each point.
 

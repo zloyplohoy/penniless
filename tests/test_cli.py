@@ -1,6 +1,6 @@
 """Tests for the command line adapter.
 
-The tests call cli.run with a list of arguments, not a shell, and check what
+The tests call the CLI with a list of arguments, not a shell, and check what
 it prints and its exit code. The services use the real export readers and the
 SQLite adapters on a database in memory. The fixture has 5 completed
 transactions with a total of 4532.26. The overlap fixture repeats 2 of them,
