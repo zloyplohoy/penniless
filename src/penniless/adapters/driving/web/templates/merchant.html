@@ -71,7 +71,10 @@
                 {% for alias in merchant.aliases|sort %}
                     <li class="flex items-center justify-between gap-4 px-4 py-2">
                         <span class="wrap-anywhere">{{ alias }}</span>
-                        <form method="post" action="{{ url_for('remove_alias').path }}">
+                        <form method="post"
+                              action="{{ url_for('remove_alias').path }}"
+                              hx-boost="true"
+                              {% if merchant.aliases|length == 1 %}hx-confirm="Remove the last alias {{ alias }}? This deletes the merchant {{ merchant.name }} and takes away its category."{% endif %}>
                             <input type="hidden" name="name" value="{{ merchant.name }}">
                             <input type="hidden" name="alias" value="{{ alias }}">
                             <button type="submit"
