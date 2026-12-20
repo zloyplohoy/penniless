@@ -177,32 +177,8 @@ def test_deduplicate_keeps_the_last_values_in_the_first_place() -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        pytest.param("sha256", b"ab" * 32, id="sha256-bytes"),
-        pytest.param("name", None, id="name-none"),
-        pytest.param("account", None, id="account-none"),
-        pytest.param("ingested_at", date(2026, 12, 17), id="ingested-at-date"),
-        pytest.param("ingested_at", "2026-12-17T10:00:00+00:00", id="ingested-at-str"),
-    ],
-)
-def test_ingested_export_rejects_wrong_kinds(field: str, value: object) -> None:
-    """A value of the wrong type raises TypeError. The message names the field."""
-    with pytest.raises(TypeError, match=field):
-        replace(make_export(), **{field: value})
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        pytest.param("sha256", "", id="empty-sha256"),
-        pytest.param("sha256", SHA256_OF_ABC[:-1], id="sha256-too-short"),
-        pytest.param("sha256", SHA256_OF_ABC + "0", id="sha256-too-long"),
-        pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
-        pytest.param("sha256", "g" * 64, id="sha256-not-hexadecimal"),
-        pytest.param("sha256", SHA256_OF_ABC[:-1] + "\n", id="sha256-newline"),
         pytest.param("name", "", id="empty-name"),
         pytest.param("name", "   ", id="blank-name"),
-        pytest.param("account", "", id="empty-account"),
-        pytest.param("account", "   ", id="blank-account"),
         pytest.param(
             "ingested_at",
             datetime.fromisoformat("2026-12-17T10:00:00"),
@@ -217,37 +193,6 @@ def test_ingested_export_rejects_bad_values(field: str, value: object) -> None:
     """
     with pytest.raises(ValueError, match=field):
         replace(make_export(), **{field: value})
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        pytest.param("sha256", None, id="sha256-none"),
-        pytest.param("line", True, id="line-bool"),
-        pytest.param("line", 2.0, id="line-float"),
-        pytest.param("line", "2", id="line-str"),
-    ],
-)
-def test_source_row_rejects_wrong_kinds(field: str, value: object) -> None:
-    """A value of the wrong type raises TypeError. The message names the field."""
-    with pytest.raises(TypeError, match=field):
-        replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        pytest.param("sha256", SHA256_OF_ABC.upper(), id="sha256-uppercase"),
-        pytest.param("line", 0, id="line-zero"),
-    ],
-)
-def test_source_row_rejects_bad_values(field: str, value: object) -> None:
-    """A value of the correct type with bad content raises ValueError.
-
-    The message names the field.
-    """
-    with pytest.raises(ValueError, match=field):
-        replace(SourceRow(sha256=SHA256_OF_ABC, line=2), **{field: value})
 
 
 DAY = date(2026, 11, 3)

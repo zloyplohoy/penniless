@@ -68,9 +68,6 @@ class RevolutExportReader:
     key, and ``2026-10-12 8:02:11`` and ``2026-10-12 08:02:11`` give the
     same key. Description, Balance and Completed Date are not in the key,
     because Revolut can change them in a later export.
-
-    An export comes from the Revolut CSV if its first line is a
-    comma-separated UTF-8 header with all Revolut columns.
     """
 
     account_type = _ACCOUNT_TYPE

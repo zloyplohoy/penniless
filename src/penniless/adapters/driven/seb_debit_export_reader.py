@@ -59,10 +59,6 @@ class SebDebitExportReader:
     Text is not in the key, because nobody has verified that SEB keeps it
     the same across exports. Balance is not in the key, because it depends
     on the order of the rows in one day, and that order can change.
-
-    An export comes from the SEB debit CSV if its first line is a
-    semicolon-separated UTF-8 header with all SEB debit columns. A byte order
-    mark before the header is optional.
     """
 
     account_type = _ACCOUNT_TYPE

@@ -119,7 +119,7 @@ class SQLiteExportChange:
                     transaction.identity_key,
                     transaction.started_on.isoformat(),
                     transaction.description,
-                    int((transaction.amount / AMOUNT_QUANTUM).to_integral_value()),
+                    int(transaction.amount / AMOUNT_QUANTUM),
                     transaction.source_row.sha256,
                     transaction.source_row.line,
                 )

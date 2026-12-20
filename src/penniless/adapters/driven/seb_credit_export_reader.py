@@ -96,10 +96,8 @@ class SebCreditExportReader:
     key has the parsed values, not the cell text. Thus ``330.0`` and ``330``
     give the same key. The name of the cardholder is not in the key.
 
-    An export comes from the SEB credit XLSX if it is an XLSX workbook, its
-    first sheet is ``Transaktioner`` or ``Transactions``, and its cell A1 is
-    ``Transaktionsexport`` or ``Transactions Export``. SEB writes the labels
-    in the language of its web page, and the reader accepts both languages.
+    SEB writes the labels in the language of its web page, and the reader
+    accepts both languages.
     """
 
     account_type = _ACCOUNT_TYPE

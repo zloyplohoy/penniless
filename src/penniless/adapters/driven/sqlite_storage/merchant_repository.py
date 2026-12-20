@@ -251,7 +251,7 @@ class SQLiteMerchantRepository:
             storage_failures("replace the merchant list"),
             database_transaction(self._connection),
         ):
-            self._connection.execute("DELETE FROM merchant_aliases")
+            # The delete of a merchant also deletes its aliases.
             self._connection.execute("DELETE FROM merchants")
             self._connection.execute("DELETE FROM categories")
             self._connection.executemany(

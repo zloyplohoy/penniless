@@ -221,8 +221,6 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 
 **Details.**
 
-- **Type checks in `domain.py`.** `uv check` already proves most of them for the code in `src`, and only tests trigger
-  them. Keep the check of `started_on`, because a `datetime` is also a `date`.
 - **The time zone in the Revolut reader.** `_Row.started_at` sets the Stockholm time zone, but no code reads it. It is
   there so that the ruff rule DTZ007 passes.
 - **`tests/test_code_words.py`.** It could be a `git grep` recipe in `just check`, next to `no-suppressions`.

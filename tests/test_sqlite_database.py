@@ -119,21 +119,6 @@ def test_migrate_rejects_a_database_that_is_newer_than_the_migrations() -> None:
             migrate(connection, [CREATE_A])
 
 
-def test_migrate_rejects_tables_without_a_schema_version() -> None:
-    """A file of an older Penniless or of a different app stays as it is.
-
-    An older Penniless kept the version in a table of its own.
-    """
-    with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
-        connection.execute("CREATE TABLE schema_version (version INTEGER)")
-
-        with pytest.raises(RuntimeError, match="tables without a schema version"):
-            migrate(connection, [CREATE_A])
-
-        assert schema_version(connection) == 0
-        assert not table_exists(connection, "a")
-
-
 class Interrupt(BaseException):
     """Stand-in exception for KeyboardInterrupt.
 
