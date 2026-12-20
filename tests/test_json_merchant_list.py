@@ -87,19 +87,6 @@ def test_read_gives_back_the_written_list() -> None:
     assert read(EXPECTED_FILE.encode()) == MERCHANT_LIST
 
 
-def test_read_accepts_a_file_of_version_1() -> None:
-    """A backup from before the categories gives merchants without a category."""
-    content = document(
-        version="1",
-        categories="",
-        merchants='[{"name": "Grocer", "aliases": ["grocer"]}]',
-    )
-
-    assert read(content) == MerchantList(
-        merchants=(Merchant("Grocer", frozenset({"grocer"})),)
-    )
-
-
 VALID = {
     "format": '"penniless merchant list"',
     "version": "3",
@@ -174,23 +161,17 @@ def merchants(*items: str) -> bytes:
             id="no-categories",
         ),
         pytest.param(
-            document(version="1", categories=""),
-            "merchants[0] must have only the keys 'name', 'aliases', got also"
-            " 'category'",
-            id="version-1-merchant-with-category",
-        ),
-        pytest.param(
             document(format='"penniless category list"'),
             "format must be 'penniless merchant list', got 'penniless category list'",
             id="other-format",
         ),
         pytest.param(
-            document(version="4"), "version must be 1 or 3, got 4", id="newer-version"
+            document(version="4"), "version must be 3, got 4", id="newer-version"
         ),
         pytest.param(
-            document(version="2", categories='["Food"]'),
-            "version must be 1 or 3, got 2, whose categories have no kind",
-            id="version-2",
+            document(version="1", categories=""),
+            "version must be 3, got 1",
+            id="older-version",
         ),
         pytest.param(
             document(categories='["Food"]'),
@@ -209,12 +190,12 @@ def merchants(*items: str) -> bytes:
         ),
         pytest.param(
             document(version="true"),
-            "version must be 1 or 3, got True",
+            "version must be 3, got True",
             id="version-boolean",
         ),
         pytest.param(
-            document(version="1.0"),
-            "version must be 1 or 3, got 1.0",
+            document(version="3.0"),
+            "version must be 3, got 3.0",
             id="version-float",
         ),
         pytest.param(

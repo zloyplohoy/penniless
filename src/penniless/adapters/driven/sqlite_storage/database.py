@@ -28,8 +28,7 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
     Raises:
         OSError: A parent folder cannot be created.
         sqlite3.Error: The file cannot be opened, or a script fails.
-        RuntimeError: The stored schema version is newer than MIGRATIONS, or
-            the file has tables but no schema version.
+        RuntimeError: The stored schema version is newer than MIGRATIONS.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     # With the default isolation_level, sqlite3 opens a database transaction
@@ -68,18 +67,12 @@ def migrate(
 
     Raises:
         sqlite3.Error: A statement fails. That script is rolled back.
-        RuntimeError: The stored version is higher than len(migrations), or
-            it is 0 in a database that has tables.
+        RuntimeError: The stored version is higher than len(migrations).
     """
     current_version = _schema_version(connection)
     if current_version > len(migrations):
         raise RuntimeError(
             f"schema version must be at most {len(migrations)}, got {current_version}"
-        )
-    if current_version == 0 and _has_tables(connection):
-        raise RuntimeError(
-            "database must be new or have a schema version, got tables without a"
-            " schema version. An older Penniless or a different app made the file"
         )
 
     for version, migration_sql in enumerate(
@@ -156,10 +149,7 @@ def storage_failures(action: str) -> Generator[None]:
         # A missing table is OperationalError as well. Only a closed connection
         # and a lock are storage failures.
         closed = "closed database" in str(err)
-        locked = getattr(err, "sqlite_errorname", None) in {
-            "SQLITE_BUSY",
-            "SQLITE_LOCKED",
-        }
+        locked = getattr(err, "sqlite_errorname", None) == "SQLITE_BUSY"
         if closed or locked:
             raise StorageError(f"cannot {action}: {err}") from err
         raise
@@ -186,7 +176,3 @@ def _statements(sql: str) -> tuple[str, ...]:
 def _schema_version(connection: sqlite3.Connection) -> int:
     ((version,),) = connection.execute("PRAGMA user_version").fetchall()
     return version
-
-
-def _has_tables(connection: sqlite3.Connection) -> bool:
-    return bool(connection.execute("SELECT name FROM sqlite_master").fetchall())

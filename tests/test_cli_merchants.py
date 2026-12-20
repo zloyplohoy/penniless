@@ -325,9 +325,10 @@ def test_import_of_a_bad_file_prints_the_problem_and_returns_1(
     """A bad file gives the problem on stderr and code 1."""
     bad = tmp_path / "merchants.json"
     bad.write_text(
-        '{"format": "penniless merchant list", "version": 1, "merchants":'
-        ' [{"name": "Grocer", "aliases": ["grocer"]},'
-        ' {"name": "Shop", "aliases": ["grocer"]}]}'
+        '{"format": "penniless merchant list", "version": 3, "categories": [],'
+        ' "merchants": ['
+        '{"name": "Grocer", "aliases": ["grocer"], "category": null},'
+        ' {"name": "Shop", "aliases": ["grocer"], "category": null}]}'
     )
 
     assert fail(["import-merchants", str(bad)], connection, capsys, 1) == (

@@ -13,18 +13,6 @@ FORMAT = "penniless merchant list"
 VERSION = 3
 """The "version" that write gives. A change to the layout gets a new version."""
 
-_KEYS: dict[int, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    1: (("format", "version", "merchants"), ("name", "aliases")),
-    3: (
-        ("format", "version", "categories", "merchants"),
-        ("name", "aliases", "category"),
-    ),
-}
-"""The keys of the file and the keys of each merchant, by the version of the file.
-
-Version 2 is not here. Its categories have no kind, and a read does not guess.
-"""
-
 _JSON_TYPES: dict[type, str] = {
     dict: "an object",
     list: "an array",
@@ -68,8 +56,7 @@ class JsonMerchantList:
 
     The categories, the merchants and the aliases of each merchant are
     sorted, so the same list always gives the same bytes. A read accepts only
-    this layout and version 1, and no other keys. Version 1 is a backup from
-    before the categories: it has no "categories" and no "category".
+    this layout, and no other keys.
     """
 
     def write(self, merchant_list: MerchantList, stream: BinaryIO) -> None:
@@ -108,11 +95,11 @@ class JsonMerchantList:
                 the stream.
 
         Returns:
-            The merchant list. From a file of version 1, it has no categories.
+            The merchant list.
 
         Raises:
             InvalidMerchantListError: If the file is not UTF-8 JSON in the
-                layout of one of the versions, or it does not give a valid
+                layout of this version, or it does not give a valid
                 MerchantList. The message names the location of the problem,
                 for example ``merchants[2].aliases[0]``.
         """
@@ -135,24 +122,20 @@ class JsonMerchantList:
                 f"format must be {FORMAT!r}, got {document['format']!r}"
             )
         version = document["version"]
-        if type(version) is not int or version not in _KEYS:
-            reason = ", whose categories have no kind" if version == 2 else ""
+        if type(version) is not int or version != VERSION:
             raise InvalidMerchantListError(
-                f"version must be {' or '.join(map(str, _KEYS))},"
-                f" got {version!r}{reason}"
+                f"version must be {VERSION}, got {version!r}"
             )
-        document_keys, merchant_keys = _KEYS[version]
-        document = _exact_object(document, "merchant list", document_keys)
+        document = _exact_object(
+            document, "merchant list", ("format", "version", "categories", "merchants")
+        )
 
-        # Only a file of version 1 has no key for the categories here.
         categories = tuple(
             _category(item, f"categories[{index}]")
-            for index, item in enumerate(
-                _array(document.get("categories", []), "categories")
-            )
+            for index, item in enumerate(_array(document["categories"], "categories"))
         )
         merchants = tuple(
-            _merchant(item, f"merchants[{index}]", merchant_keys)
+            _merchant(item, f"merchants[{index}]")
             for index, item in enumerate(_array(document["merchants"], "merchants"))
         )
         try:
@@ -175,11 +158,11 @@ def _category(item: object, where: str) -> Category:
         raise InvalidMerchantListError(f"{where}: {err}") from err
 
 
-def _merchant(item: object, where: str, keys: Sequence[str]) -> Merchant:
-    item = _exact_object(item, where, keys)
+def _merchant(item: object, where: str) -> Merchant:
+    item = _exact_object(item, where, ("name", "aliases", "category"))
     name = _string(item["name"], f"{where}.name")
     aliases = _strings(item["aliases"], f"{where}.aliases")
-    category = item.get("category")
+    category = item["category"]
     if category is not None:
         category = _string(category, f"{where}.category")
     try:

@@ -591,7 +591,7 @@ class MerchantListFormat(Protocol):
         ...
 
     def read(self, stream: BinaryIO) -> MerchantList:
-        """Read a merchant list that ``write`` wrote, also in an older version.
+        """Read a merchant list that ``write`` wrote.
 
         Args:
             stream: A binary stream at the start of the file. The caller owns
