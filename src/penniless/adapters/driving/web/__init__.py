@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Protocol
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import HTMLResponse
@@ -24,14 +25,23 @@ _templates = Jinja2Templates(
 )
 
 
+class Services(Protocol):
+    """What the pages use from the core."""
+
+    @property
+    def report_service(self) -> ReportService:
+        """Makes the reports."""
+        ...
+
+
 def create_app(
-    open_report_service: Callable[[], AbstractContextManager[ReportService]],
+    open_services: Callable[[], AbstractContextManager[Services]],
 ) -> FastAPI:
     """Make the web app.
 
     Args:
-        open_report_service: Gives a report service that works inside the
-            context, in the thread that entered it.
+        open_services: Gives services that work inside the context, in the
+            thread that entered it.
 
     Returns:
         The app with all pages and their static files. It has no pages for API
@@ -40,22 +50,20 @@ def create_app(
     """
     app = FastAPI(openapi_url=None)
     app.mount("/static", StaticFiles(directory=_FOLDER / "static"), name="static")
-    app.include_router(_pages(open_report_service))
+    app.include_router(_pages(open_services))
     return app
 
 
-def _pages(
-    open_report_service: Callable[[], AbstractContextManager[ReportService]],
-) -> APIRouter:
+def _pages(open_services: Callable[[], AbstractContextManager[Services]]) -> APIRouter:
     pages = APIRouter(default_response_class=HTMLResponse)
 
     @pages.get("/")
     def transactions(request: Request) -> HTMLResponse:
-        # Open the service here and not in a dependency with yield. FastAPI can
+        # Open the services here and not in a dependency with yield. FastAPI can
         # run a sync dependency and its route in different threads, and a SQLite
         # connection works only in the thread that opened it.
-        with open_report_service() as report_service:
-            entries = report_service.entries_newest_first()
+        with open_services() as services:
+            entries = services.report_service.entries_newest_first()
         return _templates.TemplateResponse(
             request, "transactions.html", {"entries": entries}
         )
