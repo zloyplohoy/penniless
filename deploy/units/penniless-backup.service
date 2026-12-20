@@ -3,7 +3,7 @@ Description=Penniless backup
 Wants=network-online.target
 After=network-online.target
 # After a failure, try again for about an hour
-StartLimitIntervalSec=1h
+StartLimitIntervalSec=2h
 StartLimitBurst=10
 
 [Service]
