@@ -28,7 +28,8 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
     Raises:
         OSError: A parent folder cannot be created.
         sqlite3.Error: The file cannot be opened, or a script fails.
-        RuntimeError: The stored schema version is newer than MIGRATIONS.
+        RuntimeError: The stored schema version is newer than MIGRATIONS, or
+            the file has tables but no schema version.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     # With the default isolation_level, sqlite3 opens a database transaction
@@ -41,9 +42,6 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
         connection.create_function(
             "comparison_text", 1, comparison_text, deterministic=True
         )
-        # An old migration calls merchant_key to fill a column that a later
-        # migration drops, so the result does not matter.
-        connection.create_function("merchant_key", 1, str)
         migrate(connection)
         yield connection
     finally:
@@ -55,8 +53,9 @@ def migrate(
 ) -> None:
     """Apply each script whose version is above the stored schema version.
 
-    schema_version holds one integer. The script and the new version commit
-    together, or neither is kept. One script can hold several SQL statements.
+    SQLite keeps the schema version in the file as user_version. It is 0 in a
+    new file. The script and the new version commit together, or neither is
+    kept. One script can hold several SQL statements.
     Those statements share that database transaction.
 
     Call migrate only outside an open database transaction. The connection
@@ -69,13 +68,18 @@ def migrate(
 
     Raises:
         sqlite3.Error: A statement fails. That script is rolled back.
-        RuntimeError: The stored version is higher than len(migrations).
+        RuntimeError: The stored version is higher than len(migrations), or
+            it is 0 in a database that has tables.
     """
-    _create_schema_version_table(connection)
-    current_version = _get_current_schema_version(connection)
+    current_version = _schema_version(connection)
     if current_version > len(migrations):
         raise RuntimeError(
             f"schema version must be at most {len(migrations)}, got {current_version}"
+        )
+    if current_version == 0 and _has_tables(connection):
+        raise RuntimeError(
+            "database must be new or have a schema version, got tables without a"
+            " schema version. An older Penniless or a different app made the file"
         )
 
     for version, migration_sql in enumerate(
@@ -86,7 +90,8 @@ def migrate(
             # it would end this database transaction before the script runs.
             for statement in _statements(migration_sql):
                 connection.execute(statement)
-            _set_current_schema_version(connection, version)
+            # PRAGMA accepts no parameters.
+            connection.execute(f"PRAGMA user_version = {version}")
 
 
 @contextmanager
@@ -170,42 +175,10 @@ def _statements(sql: str) -> tuple[str, ...]:
     return tuple(statements)
 
 
-def _create_schema_version_table(connection: sqlite3.Connection) -> None:
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS schema_version
-        (
-            id      INTEGER PRIMARY KEY CHECK (id = 1),
-            version INTEGER NOT NULL
-        )
-        """
-    )
-    connection.execute(
-        """
-        INSERT INTO schema_version (id, version)
-        VALUES (?, ?)
-        ON CONFLICT DO NOTHING
-        """,
-        (1, 0),
-    )
+def _schema_version(connection: sqlite3.Connection) -> int:
+    ((version,),) = connection.execute("PRAGMA user_version").fetchall()
+    return version
 
 
-def _get_current_schema_version(connection: sqlite3.Connection) -> int:
-    version = connection.execute(
-        """
-        SELECT version
-        FROM schema_version
-        """
-    ).fetchone()
-    assert version is not None
-    return version[0]
-
-
-def _set_current_schema_version(connection: sqlite3.Connection, version: int) -> None:
-    connection.execute(
-        """
-        UPDATE schema_version
-        SET version=?
-        """,
-        (version,),
-    )
+def _has_tables(connection: sqlite3.Connection) -> bool:
+    return bool(connection.execute("SELECT name FROM sqlite_master").fetchall())

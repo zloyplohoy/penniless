@@ -5,16 +5,14 @@ Each test opens a new database file, so it starts with no merchants.
 
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.sqlite_storage.database import migrate, open_database
+from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
 )
-from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
 from penniless.domain import (
     Category,
     Kind,
@@ -142,24 +140,6 @@ def test_set_category_stores_a_merchant_that_is_not_stored(
     )
 
 
-def test_the_merchant_keys_of_an_old_database_become_aliases(tmp_path: Path) -> None:
-    """A merchant without aliases is deleted. The others keep their category."""
-    path = tmp_path / "old.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        connection.create_function("merchant_key", 1, str)
-        migrate(connection, MIGRATIONS[:19])
-        connection.execute("INSERT INTO categories VALUES (1, 'Food', 'expense')")
-        connection.execute(
-            "INSERT INTO merchants VALUES (1, 'Grocer', 1), (2, 'Unused', 1)"
-        )
-        connection.execute("INSERT INTO merchant_aliases VALUES ('grocer north', 1)")
-
-    with open_database(path) as connection:
-        assert SQLiteMerchantRepository(connection).merchant_list() == MerchantList(
-            (FOOD,), (Merchant("Grocer", frozenset({"grocer north"}), "Food"),)
-        )
-
-
 def test_set_category_kind_changes_only_the_kind_of_that_category(
     repository: SQLiteMerchantRepository,
 ) -> None:
@@ -182,25 +162,6 @@ def test_set_category_kind_changes_only_the_kind_of_that_category(
         ),
         MERCHANT_LIST.merchants,
     )
-
-
-def test_a_database_with_categories_from_before_the_kinds_is_rejected(
-    tmp_path: Path,
-) -> None:
-    """Nobody stored the kind of such a category, and the migration does not guess."""
-    path = tmp_path / "old.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        connection.create_function("merchant_key", 1, str)
-        migrate(connection, MIGRATIONS[:18])
-        connection.execute("INSERT INTO categories (name) VALUES ('Food')")
-
-    with pytest.raises(sqlite3.OperationalError, match="NOT NULL"), open_database(path):
-        pass
-
-    with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("SELECT name FROM categories").fetchall() == [
-            ("Food",)
-        ]
 
 
 def test_delete_category_keeps_its_merchants_and_their_aliases(
