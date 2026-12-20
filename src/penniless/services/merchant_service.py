@@ -81,6 +81,30 @@ class MerchantService:
         self._list_format = list_format
         self._transactions = transactions
 
+    def merchant(self, name: str) -> Merchant:
+        """Give the merchant that has a name, with its aliases and its category.
+
+        Args:
+            name: The name of the merchant. It can be an automatic one.
+
+        Returns:
+            The stored merchant, or the automatic merchant that has the name.
+
+        Raises:
+            UnknownMerchantError: If no merchant has the name.
+            StorageError: If a repository cannot read its data. The service
+                does not change the error of the repository.
+        """
+        merchant_list = self._repository.merchant_list()
+        found = _merchant_name(
+            merchant_list, [t.description for t in self._transactions.list_all()], name
+        )
+        stored = {merchant.name: merchant for merchant in merchant_list.merchants}
+        if found in stored:
+            return stored[found]
+        (automatic,) = merchant_list.merchants_of([found])
+        return automatic
+
     def delete_merchant(self, name: str) -> bool:
         """Delete a merchant and its aliases.
 
