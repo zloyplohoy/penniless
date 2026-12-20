@@ -34,6 +34,7 @@ from penniless.domain import (
     Transaction,
 )
 from penniless.ports import InvalidMerchantListError, RemovedAlias
+from penniless.services.invalid_input import InvalidInputError
 from penniless.services.merchant_service import (
     CategoryKindError,
     MerchantService,
@@ -131,7 +132,7 @@ def test_add_alias_rejects_a_bad_name_or_alias(
     message: str,
 ) -> None:
     """Both are checked as for a Merchant, and nothing is stored."""
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(InvalidInputError, match=message):
         service.add_alias(name, alias)
 
     assert merchants(repository) == ()

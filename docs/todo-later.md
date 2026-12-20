@@ -1,6 +1,6 @@
 # To do later
 
-Work that does not block the UI. Work to finish first is in [todo-before-ui.md](todo-before-ui.md).
+The work before the UI is done. Start the UI with item 1, together with item 11.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
 a replacement entry and get a yes before you write code. Items 1 to 3 and 11 belong to the UI. The others are
