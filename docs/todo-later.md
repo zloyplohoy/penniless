@@ -227,7 +227,7 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 - Test with the staging server of Let's Encrypt first.
 - The web app trusts forwarded headers only from Caddy.
 - `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder creates a new empty
-  database without a warning. Decide the path when you add the command that starts the server.
+  database without a warning. `penniless server` also uses this path. Decide the path before Caddy needs the server.
 - **Until item 13 is done, the name resolves to a private address (LAN or VPN), never to a public one.**
 
 **Questions for the owner.**

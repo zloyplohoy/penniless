@@ -536,3 +536,14 @@ def test_a_bad_move_or_removal_prints_the_error_and_returns_1(
     assert captured.err.count("\n") == 1
     (export,) = SQLiteTransactionRepository(database).list_exports()
     assert export.account == ACCOUNT
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "http"])
+def test_server_rejects_an_invalid_port(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], port: str
+) -> None:
+    """A port is a number from 1 to 65535."""
+    with pytest.raises(SystemExit, match="2"):
+        run_cli(["server", "--port", port], connection)
+
+    assert f"'{port}' is not a port from 1 to 65535" in capsys.readouterr().err

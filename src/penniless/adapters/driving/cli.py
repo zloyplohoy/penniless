@@ -38,6 +38,12 @@ from penniless.services.report_service import ReportService
 _ADD_CATEGORY = "To add the category, use: penniless add-category NAME --kind KIND"
 
 
+def _port(text: str) -> int:
+    if text.isdecimal() and 1 <= int(text) <= 65535:
+        return int(text)
+    raise argparse.ArgumentTypeError(f"{text!r} is not a port from 1 to 65535")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="penniless",
@@ -185,6 +191,16 @@ def _build_parser() -> argparse.ArgumentParser:
         " merchants without a category, the largest spend first, without"
         " transfers.",
     )
+
+    server = commands.add_parser(
+        "server", help="Start the web app on this computer. Ctrl+C stops it."
+    )
+    server.add_argument(
+        "--port",
+        type=_port,
+        default=8000,
+        help="The port of the web app. The default is %(default)s.",
+    )
     return parser
 
 
@@ -219,7 +235,9 @@ def run(
 ) -> int:
     """Run one command of the command line and return its exit code.
 
-    The command prints its result to stdout.
+    The command prints its result to stdout. The server command does not run
+    here, because it starts a different driving adapter. The composition root
+    runs it.
 
     Args:
         args: The command and its arguments, from parse.

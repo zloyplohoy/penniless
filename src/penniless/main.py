@@ -9,8 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-
-from fastapi import FastAPI
+from typing import TYPE_CHECKING
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
@@ -23,11 +22,14 @@ from penniless.adapters.driven.sqlite_storage.merchant_repository import (
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
-from penniless.adapters.driving import cli, web
+from penniless.adapters.driving import cli
 from penniless.ports import TransactionRepository
 from penniless.services.ingest_service import IngestService
 from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 DATABASE_PATH = Path("data") / "penniless.sqlite"
 """The database file, relative to the current folder."""
@@ -72,6 +74,7 @@ def main(
 
     Open the database before the command and close it after the command. Help and
     invalid arguments end the process before that, so they make no database file.
+    The server command opens no database here, because each request opens its own.
 
     Args:
         argv: The arguments of the command line, without the program name.
@@ -86,6 +89,9 @@ def main(
         argv = sys.argv[1:]
 
     args = cli.parse(argv)
+    if args.command == "server":
+        return _run_server(args.port, database_path)
+
     with _open_services(database_path) as services:
         return cli.run(
             args,
@@ -96,8 +102,18 @@ def main(
         )
 
 
+def _run_server(port: int, database_path: Path) -> int:
+    import uvicorn
+
+    uvicorn.run(web_app(database_path=database_path), host="127.0.0.1", port=port)
+    return 0
+
+
 def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
-    """Build the web app. The web server calls this once, when it starts.
+    """Build the web app, once for each start of the web server.
+
+    The server command calls this. `just web` gives its name to uvicorn, which can
+    then load the code again after a change.
 
     Each request opens the database and closes it, as each command does.
 
@@ -108,6 +124,9 @@ def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
     Returns:
         The web app.
     """
+    # Import the web framework only here and in _run_server. It more than doubles
+    # the start time of each other command.
+    from penniless.adapters.driving import web
 
     @contextmanager
     def open_report_service() -> Generator[ReportService]:

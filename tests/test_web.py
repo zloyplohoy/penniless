@@ -8,6 +8,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+import uvicorn
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from seb_credit_workbook import (
     CARD_1,
@@ -281,3 +283,23 @@ def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None
 def test_app_has_no_api_documentation(client: TestClient, path: str) -> None:
     """The documentation pages of FastAPI are off."""
     assert client.get(path).status_code == 404
+
+
+def test_server_command_serves_the_database_only_on_this_computer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
+) -> None:
+    """The server gets the app on the same database, on the port of the owner."""
+    run_command("add-account", "revolut", "--type", "revolut")
+    run_command("ingest", str(REVOLUT_EXPORT), "--account", "revolut")
+    served: list[tuple[int, str, int]] = []
+
+    def serve(app: FastAPI, *, host: str, port: int) -> None:
+        rows = _Page(TestClient(app).get("/").text).rows
+        served.append((len(rows), host, port))
+
+    monkeypatch.setattr(uvicorn, "run", serve)
+
+    run_command("server")
+    run_command("server", "--port", "8123")
+
+    assert served == [(5, "127.0.0.1", 8000), (5, "127.0.0.1", 8123)]
