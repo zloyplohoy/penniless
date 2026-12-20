@@ -70,7 +70,8 @@ def test_the_stored_values_survive_reopening_the_database(tmp_path: Path) -> Non
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
         repository.add_account(ACCOUNT)
-        repository.add_export(export, CONTENT, stored, ())
+        with repository.exclusive_change() as change:
+            change.add_export(export, CONTENT, stored, ())
 
     with open_database(path) as connection:
         repository = SQLiteTransactionRepository(connection)
@@ -82,13 +83,14 @@ def test_the_stored_values_survive_reopening_the_database(tmp_path: Path) -> Non
         assert repository.export_content(export.sha256) == CONTENT
 
 
+def open_and_close_a_change(repository: SQLiteTransactionRepository) -> None:
+    """Open a change that writes nothing."""
+    with repository.exclusive_change():
+        pass
+
+
 CALLS: dict[str, Callable[[SQLiteTransactionRepository], object]] = {
-    "store the export and its transactions": lambda r: r.add_export(
-        EXPORT, b"", (), ()
-    ),
-    "replace the transactions": lambda r: r.replace_transactions((), ()),
-    "move the export": lambda r: r.move_export("a" * 64, "account-a", (), ()),
-    "remove the export": lambda r: r.remove_export("a" * 64, (), ()),
+    "change the exports": open_and_close_a_change,
     "read the transactions": lambda r: r.list_all(),
     "read the transfers": lambda r: r.list_transfers(),
     "register the account": lambda r: r.add_account(ACCOUNT),
@@ -112,10 +114,10 @@ def test_a_closed_database_raises_storage_error(
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
 
 
-def test_add_export_raises_storage_error_when_the_database_is_locked(
+def test_a_change_raises_storage_error_when_the_database_is_locked(
     tmp_path: Path,
 ) -> None:
-    """add_export raises StorageError while another connection holds the write lock.
+    """A change does not open while another connection holds the write lock.
 
     The cause is the sqlite3 lock error. After that connection closes, the
     same repository stores the export and the transaction.
@@ -129,16 +131,20 @@ def test_add_export_raises_storage_error_when_the_database_is_locked(
         other = sqlite3.connect(path, isolation_level=None, timeout=0)
         try:
             other.execute("BEGIN IMMEDIATE")
-            with pytest.raises(
-                StorageError, match="cannot store the export"
-            ) as excinfo:
-                repository.add_export(EXPORT, CONTENT, (transit,), ())
+            with (
+                pytest.raises(
+                    StorageError, match="cannot change the exports"
+                ) as excinfo,
+                repository.exclusive_change() as change,
+            ):
+                change.add_export(EXPORT, CONTENT, (transit,), ())
             cause = excinfo.value.__cause__
         finally:
             other.close()
 
         assert isinstance(cause, sqlite3.OperationalError)
-        repository.add_export(EXPORT, CONTENT, (transit,), ())
+        with repository.exclusive_change() as change:
+            change.add_export(EXPORT, CONTENT, (transit,), ())
         assert repository.list_all() == (transit,)
         assert repository.list_exports() == (EXPORT,)
 

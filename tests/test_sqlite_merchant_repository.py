@@ -4,7 +4,9 @@ Each test opens a new database file, so it starts with no merchants.
 """
 
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -241,3 +243,52 @@ def test_a_closed_database_raises_storage_error(
         call(repository)
 
     assert isinstance(excinfo.value.__cause__, sqlite3.ProgrammingError)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda r: r.add_alias("kiosk", "Kiosk"), id="add-alias"),
+        pytest.param(lambda r: r.set_category("Grocer", None), id="set-category"),
+    ],
+)
+def test_a_change_waits_for_a_change_on_a_different_connection(
+    tmp_path: Path, change: Callable[[SQLiteMerchantRepository], object]
+) -> None:
+    """Both changes read before they write.
+
+    SQLite does not wait if a database transaction that has read asks for the
+    write lock. It then fails at once.
+    """
+    path = tmp_path / "penniless.sqlite"
+    with open_database(path) as connection:
+        repository = SQLiteMerchantRepository(connection)
+        repository.replace_merchant_list(MERCHANT_LIST)
+        with closing(
+            sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        ) as other:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute(
+                "INSERT INTO categories (name, kind) VALUES ('New', 'income')"
+            )
+            commit = threading.Timer(0.1, other.execute, ["COMMIT"])
+            commit.start()
+            try:
+                change(repository)
+            finally:
+                commit.join()
+
+        assert Category("New", Kind.INCOME) in repository.merchant_list().categories
+
+
+def test_the_merchant_list_can_be_read_during_a_change(tmp_path: Path) -> None:
+    """The read does not take the write lock. It gives the list before the change."""
+    path = tmp_path / "penniless.sqlite"
+    with open_database(path) as connection, open_database(path) as other:
+        connection.execute("PRAGMA busy_timeout = 0")
+        repository = SQLiteMerchantRepository(connection)
+        repository.replace_merchant_list(MERCHANT_LIST)
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("DELETE FROM merchants")
+
+        assert repository.merchant_list() == MERCHANT_LIST

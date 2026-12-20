@@ -95,7 +95,9 @@ def migrate(
 
 
 @contextmanager
-def database_transaction(connection: sqlite3.Connection) -> Generator[None]:
+def database_transaction(
+    connection: sqlite3.Connection, *, read_only: bool = False
+) -> Generator[None]:
     """Run the body between BEGIN and COMMIT.
 
     On any exception from the body, roll back and raise that exception again.
@@ -109,14 +111,20 @@ def database_transaction(connection: sqlite3.Connection) -> Generator[None]:
     COMMIT runs only after the body returns. Do not enter this context during
     an open database transaction. The connection must use isolation_level None.
 
+    The write lock is taken before the body runs, so no other connection can
+    write between a read and a write of the body. SQLite waits for the lock as
+    long as the timeout of the connection allows. If the body read first and
+    asked for the lock later, SQLite could fail at once.
+
     Args:
         connection: Open SQLite connection.
+        read_only: True if the body only reads. Then no write lock is taken.
 
     Raises:
         sqlite3.Error: BEGIN fails, or COMMIT fails. A failed COMMIT keeps
             none of the writes from the body.
     """
-    connection.execute("BEGIN")
+    connection.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
     try:
         yield
     except BaseException:

@@ -286,21 +286,24 @@ class IngestService:
         reader = self._readers[self._registered_account(account).type]
         content = export.read()
         sha256 = hashlib.sha256(content).hexdigest()
-        stored_exports = self._repository.list_exports()
-        for stored in stored_exports:
-            if stored.sha256 == sha256:
-                if stored.account != account:
-                    raise ExportAccountError(stored, account)
-                return self._report_stored(reader.read(content, stored))
+        with self._repository.exclusive_change() as change:
+            stored_exports = self._repository.list_exports()
+            for stored in stored_exports:
+                if stored.sha256 == sha256:
+                    if stored.account != account:
+                        raise ExportAccountError(stored, account)
+                    return self._report_stored(reader.read(content, stored))
 
-        ingested_export = IngestedExport(
-            sha256=sha256, name=name, ingested_at=self._clock(), account=account
-        )
-        from_export = reader.read(content, ingested_export)
-        transactions = deduplicate((*self._read_stored(stored_exports), *from_export))
-        pairs = match_transfers(transactions)
-        before = {t.identity: t for t in self._repository.list_all()}
-        self._repository.add_export(ingested_export, content, transactions, pairs)
+            ingested_export = IngestedExport(
+                sha256=sha256, name=name, ingested_at=self._clock(), account=account
+            )
+            from_export = reader.read(content, ingested_export)
+            transactions = deduplicate(
+                (*self._read_stored(stored_exports), *from_export)
+            )
+            pairs = match_transfers(transactions)
+            before = {t.identity: t for t in self._repository.list_all()}
+            change.add_export(ingested_export, content, transactions, pairs)
 
         # The new export is the last one, so it gives the stored values.
         after = {t.identity: t for t in from_export}
@@ -332,9 +335,10 @@ class IngestService:
                 replace the transactions. The service does not change the
                 error of the repository.
         """
-        exports = self._repository.list_exports()
-        transactions, pairs = self._derive(exports)
-        self._repository.replace_transactions(transactions, pairs)
+        with self._repository.exclusive_change() as change:
+            exports = self._repository.list_exports()
+            transactions, pairs = self._derive(exports)
+            change.replace_transactions(transactions, pairs)
         return RebuildReport(
             exports=len(exports),
             transactions=len(transactions),
@@ -364,13 +368,14 @@ class IngestService:
             StorageError: If the repository cannot move the export. Then
                 nothing changes.
         """
-        export = self._stored_export(sha256_start)
-        self._registered_account(account)
-        exports = tuple(
-            replace(stored, account=account) if stored == export else stored
-            for stored in self._repository.list_exports()
-        )
-        self._repository.move_export(export.sha256, account, *self._derive(exports))
+        with self._repository.exclusive_change() as change:
+            export = self._stored_export(sha256_start)
+            self._registered_account(account)
+            exports = tuple(
+                replace(stored, account=account) if stored == export else stored
+                for stored in self._repository.list_exports()
+            )
+            change.move_export(export.sha256, account, *self._derive(exports))
         return export
 
     def remove_export(self, sha256_start: str) -> IngestedExport:
@@ -395,9 +400,10 @@ class IngestService:
             StorageError: If the repository cannot remove the export. Then
                 nothing changes.
         """
-        export = self._stored_export(sha256_start)
-        others = tuple(e for e in self._repository.list_exports() if e != export)
-        self._repository.remove_export(export.sha256, *self._derive(others))
+        with self._repository.exclusive_change() as change:
+            export = self._stored_export(sha256_start)
+            others = tuple(e for e in self._repository.list_exports() if e != export)
+            change.remove_export(export.sha256, *self._derive(others))
         return export
 
     def _stored_export(self, sha256_start: str) -> IngestedExport:

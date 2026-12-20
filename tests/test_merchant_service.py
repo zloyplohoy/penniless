@@ -161,22 +161,23 @@ def store_transactions(connection: sqlite3.Connection, *descriptions: str) -> No
     )
     transactions = SQLiteTransactionRepository(connection)
     transactions.add_account(Account("account-a", AccountType.REVOLUT))
-    transactions.add_export(
-        export,
-        b"export",
-        tuple(
-            Transaction(
-                account="account-a",
-                started_on=date(2026, 10, 1),
-                description=description,
-                amount=Decimal("-10.00"),
-                identity_key=f"key-{line}",
-                source_row=SourceRow(export.sha256, line),
-            )
-            for line, description in enumerate(descriptions, start=2)
-        ),
-        (),
-    )
+    with transactions.exclusive_change() as change:
+        change.add_export(
+            export,
+            b"export",
+            tuple(
+                Transaction(
+                    account="account-a",
+                    started_on=date(2026, 10, 1),
+                    description=description,
+                    amount=Decimal("-10.00"),
+                    identity_key=f"key-{line}",
+                    source_row=SourceRow(export.sha256, line),
+                )
+                for line, description in enumerate(descriptions, start=2)
+            ),
+            (),
+        )
 
 
 def test_set_category_stores_an_automatic_merchant(

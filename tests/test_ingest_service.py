@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -336,8 +337,10 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     """
     stale = replace(make_transaction("key-1"), description="Stale")
     fresh = make_transaction("key-2")
-    repository.add_export(make_export("a" * 64, ACCOUNT), b"first", (stale,), ())
-    repository.add_export(make_export("b" * 64, ACCOUNT), b"second", (), ())
+    with repository.exclusive_change() as change:
+        change.add_export(make_export("a" * 64, ACCOUNT), b"first", (stale,), ())
+    with repository.exclusive_change() as change:
+        change.add_export(make_export("b" * 64, ACCOUNT), b"second", (), ())
     reader.given_transactions = (fresh,)
 
     report = service.rebuild()
@@ -360,9 +363,12 @@ def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
     first = make_export("a" * 64, ACCOUNT)
     card = make_export("b" * 64, "seb-credit")
     later = make_export("c" * 64, ACCOUNT)
-    repository.add_export(first, b"pizza", (), ())
-    repository.add_export(card, b"coffee", (), ())
-    repository.add_export(later, b"tea", (), ())
+    with repository.exclusive_change() as change:
+        change.add_export(first, b"pizza", (), ())
+    with repository.exclusive_change() as change:
+        change.add_export(card, b"coffee", (), ())
+    with repository.exclusive_change() as change:
+        change.add_export(later, b"tea", (), ())
 
     service.rebuild()
 
@@ -370,29 +376,23 @@ def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
     assert readers[AccountType.SEB_CREDIT].received == [(b"coffee", card)]
 
 
-class ReplaceFailsRepository(SQLiteTransactionRepository):
-    """Raise a StorageError when it replaces the transactions."""
+class LockedRepository(SQLiteTransactionRepository):
+    """Raise a StorageError when the service opens a change."""
 
-    def replace_transactions(
-        self, transactions: tuple[Transaction, ...], pairs: tuple[TransferPair, ...]
-    ) -> None:
+    def exclusive_change(self) -> Never:
         """Raise a StorageError.
-
-        Args:
-            transactions: The transactions. The stub does not store them.
-            pairs: The pairs. The stub does not store them.
 
         Raises:
             StorageError: Always.
         """
-        raise StorageError("cannot replace the transactions: database is locked")
+        raise StorageError("cannot change the exports: database is locked")
 
 
 def test_rebuild_storage_error_reaches_the_caller_unchanged(
     reader: StubExportReader, connection: sqlite3.Connection
 ) -> None:
     """The service does not catch, replace or wrap the error of the repository."""
-    service = make_service(reader, ReplaceFailsRepository(connection))
+    service = make_service(reader, LockedRepository(connection))
 
     with pytest.raises(StorageError, match="database is locked"):
         service.rebuild()
@@ -818,3 +818,74 @@ def test_a_move_or_a_removal_that_fails_changes_nothing(
         call(service)
 
     assert (repository.list_exports(), stored_state(repository)) == before
+
+
+class OverlappedRepository(SQLiteTransactionRepository):
+    """Run a second change after the service lists the exports and before it writes."""
+
+    overlap: Callable[[], object] | None = None
+
+    def export_content(self, sha256: str) -> bytes:
+        """Run the second change one time. Then give the bytes of the export.
+
+        Args:
+            sha256: The SHA-256 hash of the export.
+
+        Returns:
+            The bytes of the export file.
+        """
+        overlap, self.overlap = self.overlap, None
+        if overlap is not None:
+            overlap()
+        return super().export_content(sha256)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            lambda s: s.ingest(io.BytesIO(OVERLAPPING), NAME, ACCOUNT), id="ingest"
+        ),
+        pytest.param(lambda s: s.rebuild(), id="rebuild"),
+        pytest.param(lambda s: s.move_export(sha256_of(OLD), OTHER.name), id="move"),
+        pytest.param(lambda s: s.remove_export(sha256_of(OLD)), id="remove"),
+    ],
+)
+def test_an_ingest_cannot_come_between_the_read_and_the_write_of_a_change(
+    tmp_path: Path, change: Callable[[IngestService], object]
+) -> None:
+    """The second ingest stores nothing while the first change runs.
+
+    Without the lock, the second ingest is stored, and the first change then
+    deletes its transactions. The second connection does not wait for the
+    lock, so the test needs no second thread.
+    """
+    late = b"late;-9.00;Late"
+    path = tmp_path / "penniless.sqlite"
+    with open_database(path) as first, open_database(path) as second:
+        second.execute("PRAGMA busy_timeout = 0")
+        ingest_all(first, (OLD, ACCOUNT), (NEWER, ACCOUNT))
+        repository = OverlappedRepository(first)
+        readers = tuple(map(LineReader, AccountType))
+        service = IngestService(readers, repository, lambda: NOW)
+        second_service = IngestService(
+            readers, SQLiteTransactionRepository(second), lambda: NOW
+        )
+        refused: list[StorageError] = []
+
+        def ingest_late() -> None:
+            try:
+                second_service.ingest(io.BytesIO(late), NAME, ACCOUNT)
+            except StorageError as err:
+                refused.append(err)
+
+        repository.overlap = ingest_late
+        change(service)
+
+        after_change = stored_state(repository)
+        service.rebuild()
+        assert stored_state(repository) == after_change
+        assert len(refused) == 1
+
+        second_service.ingest(io.BytesIO(late), NAME, ACCOUNT)
+        assert "late" in {t.identity_key for t in repository.list_all()}

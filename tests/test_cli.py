@@ -12,6 +12,7 @@ import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Never
 
 import pytest
 from cli_runner import NOW, run_cli
@@ -25,7 +26,6 @@ from penniless.domain import (
     IngestedExport,
     SourceRow,
     Transaction,
-    TransferPair,
 )
 
 ACCOUNT = "revolut-main"
@@ -137,20 +137,8 @@ class FailingRepository(SQLiteTransactionRepository):
     repository. Thus a new method in the port does not change this class.
     """
 
-    def add_export(
-        self,
-        export: IngestedExport,
-        content: bytes,
-        transactions: tuple[Transaction, ...],
-        pairs: tuple[TransferPair, ...],
-    ) -> None:
+    def exclusive_change(self) -> Never:
         """Raise an OSError.
-
-        Args:
-            export: The export. The stub does not store it.
-            content: The bytes. The stub does not store them.
-            transactions: The transactions. The stub does not store them.
-            pairs: The pairs. The stub does not store them.
 
         Raises:
             OSError: Always.
@@ -209,17 +197,18 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An InvalidExportError with a line becomes one line on stderr and code 1."""
-    SQLiteTransactionRepository(database).add_export(
-        IngestedExport(
-            sha256="a" * 64,
-            name="export.csv",
-            ingested_at=NOW,
-            account=ACCOUNT,
-        ),
-        FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
-        (),
-        (),
-    )
+    with SQLiteTransactionRepository(database).exclusive_change() as change:
+        change.add_export(
+            IngestedExport(
+                sha256="a" * 64,
+                name="export.csv",
+                ingested_at=NOW,
+                account=ACCOUNT,
+            ),
+            FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
+            (),
+            (),
+        )
 
     exit_code = run_cli(["rebuild"], database)
 
@@ -237,34 +226,35 @@ def test_list_prints_each_stored_transaction_and_the_count(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The list command prints one line for each transaction, then the count."""
-    SQLiteTransactionRepository(database).add_export(
-        IngestedExport(
-            sha256="a" * 64,
-            name="export.csv",
-            ingested_at=NOW,
-            account=ACCOUNT,
-        ),
-        b"export",
-        (
-            Transaction(
+    with SQLiteTransactionRepository(database).exclusive_change() as change:
+        change.add_export(
+            IngestedExport(
+                sha256="a" * 64,
+                name="export.csv",
+                ingested_at=NOW,
                 account=ACCOUNT,
-                started_on=date(2026, 10, 1),
-                description="Transit",
-                amount=Decimal("-38.00"),
-                identity_key="key-1",
-                source_row=SourceRow(sha256="a" * 64, line=2),
             ),
-            Transaction(
-                account=ACCOUNT,
-                started_on=date(2026, 10, 2),
-                description="Salary",
-                amount=Decimal("25000.00"),
-                identity_key="key-2",
-                source_row=SourceRow(sha256="a" * 64, line=3),
+            b"export",
+            (
+                Transaction(
+                    account=ACCOUNT,
+                    started_on=date(2026, 10, 1),
+                    description="Transit",
+                    amount=Decimal("-38.00"),
+                    identity_key="key-1",
+                    source_row=SourceRow(sha256="a" * 64, line=2),
+                ),
+                Transaction(
+                    account=ACCOUNT,
+                    started_on=date(2026, 10, 2),
+                    description="Salary",
+                    amount=Decimal("25000.00"),
+                    identity_key="key-2",
+                    source_row=SourceRow(sha256="a" * 64, line=3),
+                ),
             ),
-        ),
-        (),
-    )
+            (),
+        )
 
     exit_code = run_cli(["list"], database)
 

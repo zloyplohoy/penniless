@@ -8,40 +8,7 @@ a replacement entry and get a yes before you write code. Read
 [Rules for every item](todo-later.md#rules-for-every-item) first. Delete an item when it is done. Delete this
 document when it is empty.
 
-## 1. Make overlapping changes to the exports safe
-
-**What.** Make `ingest`, `rebuild`, `move_export` and `remove_export` read the stored exports and replace the
-transactions under one write lock.
-
-**Why.** With a web UI, two requests can run at the same time, for example two quick uploads. Today the second
-request can delete the transactions of the first one. In a forced overlap of two ingests, both exports were stored,
-but all 6 transactions of the first one to finish were missing until the next rebuild. No error was raised.
-
-**Details.**
-
-- The cause is in `IngestService`. Each method reads the exports with `list_exports`, makes all transactions, and
-  then calls a repository method that opens its own database transaction. A different connection can store an
-  export between the read and the write.
-- `database_transaction` in `sqlite_storage/database.py` uses `BEGIN`, which takes no lock until the first
-  write. Use `BEGIN IMMEDIATE` before the first read.
-- The service decides what belongs together, so the port must let it say so. One possible shape is a context manager
-  on `TransactionRepository` that the service opens around the read and the write. The write methods now open their
-  own database transaction, and SQLite does not allow one inside another.
-- `merchant_list` in `merchant_repository.py` uses `database_transaction` only to read. It must not take the write
-  lock, so reads and writes need different ways to begin.
-- `add_alias`, `remove_alias` and `set_category` also use `database_transaction`. The first and the last read before
-  they write, so two overlapping edits can probably fail at once with a lock error and not wait. This comes from
-  reading the code. Test it.
-- `sqlite3` waits 5 seconds for a lock by default. After that, `storage_failures` raises `StorageError`, which is
-  the correct result.
-- A report reads the transactions, the transfer pairs and the merchant list separately, so it can show a mixed state
-  one time. It stores nothing wrong. Leave it.
-
-**Done when.** A test with two connections to one database file starts a second ingest between the read and the write
-of the first. Afterward, each export that was stored has its transactions, and `rebuild` changes nothing. Tests
-cover the other three methods too.
-
-## 2. Give invalid input an error type of its own
+## 1. Give invalid input an error type of its own
 
 **What.** Raise an error that the core defines when the owner gives invalid input, and catch only that error in the
 CLI.
