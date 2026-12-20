@@ -272,7 +272,7 @@ The first time takes some minutes. `FAILED - RETRYING` is normal while it waits 
 | Back up now | `just remote backup pi@raspberrypi.local` |
 | List the backups | `just remote backups pi@raspberrypi.local` |
 | See if everything runs | `just remote status pi@raspberrypi.local` |
-| See all commands | `just --list remote` |
+| See all commands | `just remote` |
 
 If a file name has spaces, put it in quotes:
 

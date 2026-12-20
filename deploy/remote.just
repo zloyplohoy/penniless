@@ -9,6 +9,9 @@ penniless := '/opt/penniless/bin/penniless'
 database := 'PENNILESS_DATABASE=/var/lib/penniless/penniless.sqlite'
 secrets := '/etc/credstore.encrypted'
 
+_default:
+    @just --list remote --unsorted
+
 # Install the app, or update it
 install host: _build
     {{playbook}} {{quote(host + ',')}} install.yml
