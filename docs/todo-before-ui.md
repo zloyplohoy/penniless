@@ -8,31 +8,7 @@ a replacement entry and get a yes before you write code. Read
 [Rules for every item](todo-later.md#rules-for-every-item) first. Delete an item when it is done. Delete this
 document when it is empty.
 
-## 1. Start the migrations again, and drop `merchant_key`
-
-**What.** Replace all migrations with one that creates the current tables. Delete the `merchant_key` stand-in from
-`open_database`.
-
-**Why.** The old migrations build and drop tables, views and columns that no code uses now. Only migration 12 still
-needs a `merchant_key` function, which nothing else uses.
-
-**Ask the owner first.** A database on an older version cannot be opened after this change.
-
-**Details.**
-
-- Do this before `data/penniless.sqlite` holds real data. If the file exists, stop and ask. The exports can be ingested
-  again, and `export-merchants` keeps the merchants and categories.
-- Make sure that a database from before the change is rejected with a clear error. `migrate` compares only version
-  numbers, so an old database at version 1 would look current.
-- Delete the tests that open a database on an old migration, and store the hash of the new migration.
-- Do not do [later item 5](todo-later.md#5-use-migrations-only-for-data-that-cannot-be-made-again) at the same time.
-  It needs a new signal that a rebuild is necessary, and it saves less when there is only one
-  migration. Update its count of migrations.
-- Delete the rule about `merchant_key` in [todo-later.md](todo-later.md#rules-for-every-item).
-
-**Done when.** A new database has the same tables as before, and `merchant_key` is in no file.
-
-## 2. Make overlapping changes to the exports safe
+## 1. Make overlapping changes to the exports safe
 
 **What.** Make `ingest`, `rebuild`, `move_export` and `remove_export` read the stored exports and replace the
 transactions under one write lock.
@@ -65,7 +41,7 @@ but all 6 transactions of the first one to finish were missing until the next re
 of the first. Afterward, each export that was stored has its transactions, and `rebuild` changes nothing. Tests
 cover the other three methods too.
 
-## 3. Give invalid input an error type of its own
+## 2. Give invalid input an error type of its own
 
 **What.** Raise an error that the core defines when the owner gives invalid input, and catch only that error in the
 CLI.

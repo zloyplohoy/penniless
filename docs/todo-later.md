@@ -20,8 +20,6 @@ independent of each other, unless an item says so. Delete an item when it is don
   exports.
 - **Before a migration that deletes data,** count the rows in `data/penniless.sqlite`, read-only. If it has data, stop
   and ask. On 2026-12-20 the file did not exist.
-- **Migration 12 calls the SQL function `merchant_key`.** `open_database` must keep registering a stand-in for it,
-  until [the migrations start again](todo-before-ui.md#1-start-the-migrations-again-and-drop-merchant_key).
 
 Do not propose these again:
 
@@ -137,7 +135,7 @@ The real exports had 328 descriptions on 2026-12-20, and it takes long to group 
 `transfers` in one script that can be edited.
 
 **Why.** A rebuild makes these two tables again, but each change to them still needs a frozen migration with a hash. Of
-the 20 migrations, 9 touch only derived tables or views.
+the 20 migrations before the list started again on 2026-12-20, 9 touched only derived tables or views.
 
 **Details.**
 

@@ -2,7 +2,6 @@
 
 import sqlite3
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,8 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from penniless.adapters.driven.sqlite_storage.database import migrate, open_database
-from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
+from penniless.adapters.driven.sqlite_storage.database import open_database
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -82,58 +80,6 @@ def test_the_stored_values_survive_reopening_the_database(tmp_path: Path) -> Non
         ]
         assert repository.list_exports() == (export,)
         assert repository.export_content(export.sha256) == CONTENT
-
-
-def test_a_database_with_exports_from_before_the_content_is_rejected(
-    tmp_path: Path,
-) -> None:
-    """Nobody stored the bytes of such an export, so a rebuild could not read it.
-
-    The migration fails and changes nothing, so the owner does not lose data
-    without notice.
-    """
-    path = tmp_path / "penniless.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        migrate(connection, MIGRATIONS[:11])
-        connection.execute(
-            """
-            INSERT INTO exports (sha256, name, ingested_at, account, source)
-            VALUES (?, 'old.csv', '2026-12-16T10:00:00+00:00', 'account-a', 'Old CSV')
-            """,
-            ("b" * 64,),
-        )
-
-    with (
-        pytest.raises(sqlite3.OperationalError, match="NOT NULL"),
-        open_database(path),
-    ):
-        pass
-
-    with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("SELECT name FROM exports").fetchall() == [
-            ("old.csv",)
-        ]
-
-
-def test_a_database_with_accounts_from_before_the_types_is_rejected(
-    tmp_path: Path,
-) -> None:
-    """Nobody stored the type of such an account, and the migration does not guess."""
-    path = tmp_path / "penniless.sqlite"
-    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
-        migrate(connection, MIGRATIONS[:11])
-        connection.execute("INSERT INTO accounts (name) VALUES ('account-a')")
-
-    with (
-        pytest.raises(sqlite3.OperationalError, match="NOT NULL"),
-        open_database(path),
-    ):
-        pass
-
-    with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("SELECT name FROM accounts").fetchall() == [
-            ("account-a",)
-        ]
 
 
 CALLS: dict[str, Callable[[SQLiteTransactionRepository], object]] = {

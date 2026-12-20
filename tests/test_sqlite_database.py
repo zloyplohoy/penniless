@@ -21,9 +21,9 @@ CREATE_A = "CREATE TABLE a (x INTEGER)"
 CREATE_B = "CREATE TABLE b (x INTEGER)"
 
 
-def schema_version(connection: sqlite3.Connection) -> int | None:
-    """Return the largest schema_version.version, or None when the table is empty."""
-    row = connection.execute("SELECT max(version) FROM schema_version").fetchone()
+def schema_version(connection: sqlite3.Connection) -> int:
+    """Return the schema version that SQLite keeps in the file."""
+    row = connection.execute("PRAGMA user_version").fetchone()
     assert row is not None
     return row[0]
 
@@ -100,7 +100,7 @@ def test_open_database_closes_the_connection_if_migrate_fails(tmp_path: Path) ->
     """
     path = tmp_path / "penniless.sqlite"
     with open_database(path) as connection:
-        connection.execute("UPDATE schema_version SET version = version + 1")
+        connection.execute(f"PRAGMA user_version = {schema_version(connection) + 1}")
 
     with (
         pytest.raises(RuntimeError, match="schema version must be at most"),
@@ -117,6 +117,21 @@ def test_migrate_rejects_a_database_that_is_newer_than_the_migrations() -> None:
 
         with pytest.raises(RuntimeError, match="must be at most 1, got 2"):
             migrate(connection, [CREATE_A])
+
+
+def test_migrate_rejects_tables_without_a_schema_version() -> None:
+    """A file of an older Penniless or of a different app stays as it is.
+
+    An older Penniless kept the version in a table of its own.
+    """
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE schema_version (version INTEGER)")
+
+        with pytest.raises(RuntimeError, match="tables without a schema version"):
+            migrate(connection, [CREATE_A])
+
+        assert schema_version(connection) == 0
+        assert not table_exists(connection, "a")
 
 
 class Interrupt(BaseException):
