@@ -16,7 +16,6 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
 from penniless.adapters.driving import cli
 from penniless.ports import TransactionRepository
 from penniless.services.ingest_service import IngestService
-from penniless.services.list_service import ListService
 from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
 
@@ -50,7 +49,7 @@ def run_cli(
             transactions,
             lambda: NOW,
         ),
-        list_service=ListService(transactions),
+        transaction_repository=transactions,
         report_service=ReportService(transactions, merchants),
         merchant_service=MerchantService(merchants, JsonMerchantList(), transactions),
     )

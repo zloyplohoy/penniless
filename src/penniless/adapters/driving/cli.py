@@ -1,4 +1,8 @@
-"""The command line. It is a driving adapter: it calls the services of the core."""
+"""The command line. It is a driving adapter: it calls the core.
+
+The list, accounts and exports commands read the repository port. The other
+commands call a service.
+"""
 
 import argparse
 import io
@@ -12,6 +16,7 @@ from penniless.ports import (
     InvalidMerchantListError,
     RemovedAlias,
     StorageError,
+    TransactionRepository,
     UnknownCategoryError,
 )
 from penniless.services.ingest_service import (
@@ -22,7 +27,6 @@ from penniless.services.ingest_service import (
     UnknownAccountError,
     UnknownExportError,
 )
-from penniless.services.list_service import ListService
 from penniless.services.merchant_service import (
     CategoryKindError,
     MerchantService,
@@ -191,7 +195,7 @@ def run(
     argv: Sequence[str],
     *,
     ingest_service: IngestService,
-    list_service: ListService,
+    transaction_repository: TransactionRepository,
     report_service: ReportService,
     merchant_service: MerchantService,
 ) -> int:
@@ -203,8 +207,8 @@ def run(
         argv: The arguments of the command line, without the program name.
         ingest_service: The service that the ingest, rebuild, add-account,
             move-export and remove-export commands use.
-        list_service: The service that the list, exports and accounts
-            commands use.
+        transaction_repository: The repository that the list, exports and
+            accounts commands read.
         report_service: The service that the report, merchants and categories
             commands use.
         merchant_service: The service that the commands that change or back up
@@ -224,13 +228,13 @@ def run(
         if args.command == "add-account":
             return _add_account(args.account, AccountType(args.type), ingest_service)
         if args.command == "accounts":
-            return _accounts(list_service)
+            return _accounts(transaction_repository)
         if args.command == "rebuild":
             return _rebuild(ingest_service)
         if args.command == "list":
-            return _list(list_service)
+            return _list(transaction_repository)
         if args.command == "exports":
-            return _exports(list_service)
+            return _exports(transaction_repository)
         if args.command == "move-export":
             return _move_export(args.sha256, args.account, ingest_service)
         if args.command == "remove-export":
@@ -291,8 +295,11 @@ def _add_account(
     return 0
 
 
-def _accounts(list_service: ListService) -> int:
-    lines = [(account.name, account.type) for account in list_service.list_accounts()]
+def _accounts(transaction_repository: TransactionRepository) -> int:
+    lines = [
+        (account.name, account.type)
+        for account in transaction_repository.list_accounts()
+    ]
 
     print(_table(("account", "type"), lines, left_columns=2))
     return 0
@@ -313,8 +320,8 @@ def _rebuild(ingest_service: IngestService) -> int:
     return 0
 
 
-def _list(list_service: ListService) -> int:
-    transactions = list_service.list_transactions()
+def _list(transaction_repository: TransactionRepository) -> int:
+    transactions = transaction_repository.list_all()
 
     for transaction in transactions:
         print(
@@ -325,7 +332,7 @@ def _list(list_service: ListService) -> int:
     return 0
 
 
-def _exports(list_service: ListService) -> int:
+def _exports(transaction_repository: TransactionRepository) -> int:
     lines = [
         (
             export.ingested_at.isoformat(sep=" ", timespec="seconds"),
@@ -333,7 +340,7 @@ def _exports(list_service: ListService) -> int:
             export.account,
             export.name,
         )
-        for export in list_service.list_exports()
+        for export in transaction_repository.list_exports()
     ]
 
     print(_table(("ingested at", "sha256", "account", "name"), lines, left_columns=4))

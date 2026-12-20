@@ -3,8 +3,8 @@
 Work that does not block the UI. Work to finish first is in [todo-before-ui.md](todo-before-ui.md).
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
-a replacement entry and get a yes before you write code. Items 1 to 3 belong to the UI. The others are independent
-of each other, unless an item says so. Delete an item when it is done.
+a replacement entry and get a yes before you write code. Items 1 to 3 and 11 belong to the UI. The others are
+independent of each other, unless an item says so. Delete an item when it is done.
 
 ## Rules for every item
 
@@ -21,7 +21,7 @@ of each other, unless an item says so. Delete an item when it is done.
 - **Before a migration that deletes data,** count the rows in `data/penniless.sqlite`, read-only. If it has data, stop
   and ask. On 2026-12-20 the file did not exist.
 - **Migration 12 calls the SQL function `merchant_key`.** `open_database` must keep registering a stand-in for it,
-  until [item 11](#11-start-the-migrations-again-and-drop-merchant_key) is done.
+  until [the migrations start again](todo-before-ui.md#1-start-the-migrations-again-and-drop-merchant_key).
 
 Do not propose these again:
 
@@ -114,9 +114,9 @@ The real exports had 328 descriptions on 2026-12-20, and it takes long to group 
 
 **Done when.** Accepting a suggestion adds the alias and updates its row, and the measurement can be run again.
 
-## 4. Remove the other methods and docs that only repeat the port
+## 4. Remove the methods and docs that only repeat the port
 
-**What.** Remove the other service methods that only forward a port call, and write each contract once, on the port.
+**What.** Remove the service methods that only forward a port call, and write each contract once, on the port.
 
 **Why.** The same contract is written on the port, the service and the adapter. Each change must be made three times.
 
@@ -128,7 +128,6 @@ The real exports had 328 descriptions on 2026-12-20, and it takes long to group 
   whether that is clearer before you do this part.
 - Let the adapters inherit from the Protocol and mark the methods with `@override`. Ruff then needs no docstring there.
   An adapter documents only what is different.
-- Do this after the [deletion of `ListService`](todo-before-ui.md#3-delete-listservice).
 
 **Done when.** No adapter repeats the contract of its port.
 
@@ -234,23 +233,25 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 
 **Done when.** The owner has answered each point.
 
-## 11. Start the migrations again, and drop `merchant_key`
+## 11. Build the services in one place for both adapters
 
-**What.** Replace all migrations with one that creates the current tables. Delete the `merchant_key` stand-in from
-`open_database`.
+**What.** Move the code that builds the repositories and the services out of `main()` into a function in `main.py`
+that takes an open connection.
 
-**Why.** The old migrations build and drop tables, views and columns that no code uses now. Only migration 12 still
-needs a `merchant_key` function, which nothing else uses.
+**Why.** `main()` builds everything for one command and then closes the database. The web app needs the same services
+for each request. Without a shared function, the two lists of adapters can become different.
 
-**Ask the owner first.** A database on an older version cannot be opened after this change.
+**When.** Do this with the first screen, [item 1](#1-show-transactions-with-their-kind-merchant-and-category). Only the
+CLI would use the function before that (D4).
 
 **Details.**
 
-- Do this before `data/penniless.sqlite` holds real data. If the file exists, stop and ask. The exports can be ingested
-  again, and `export-merchants` keeps the merchants and categories.
-- Make sure that a database from before the change is rejected with a clear error. `migrate` compares only version
-  numbers, so an old database at version 1 would look current.
-- Delete the tests that open a database on an old migration, and store the hash of the new migration.
-- Do this together with item 5 if both get a yes, because both write the table definitions again.
+- `main.py` stays the only module that builds concrete adapters.
+- In the web app, open one connection for each request, and use it in one thread only. A read from a second thread
+  raised `sqlite3.ProgrammingError`. FastAPI can run a sync dependency and its route in different threads, so test
+  this with the framework.
+- `open_database` also applies migrations. Decide whether each request does that check, or only the start of the app.
+- `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder would create a new
+  empty database without a warning. Decide the path when you add the start command.
 
-**Done when.** A new database has the same tables as before, and `merchant_key` is in no file.
+**Done when.** `main()` uses the function, the web app uses it too, and the CLI behaves as before.
