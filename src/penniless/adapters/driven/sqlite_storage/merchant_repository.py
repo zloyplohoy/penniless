@@ -46,7 +46,7 @@ class SQLiteMerchantRepository:
         """
         with (
             storage_failures("read the merchant list"),
-            database_transaction(self._connection),
+            database_transaction(self._connection, read_only=True),
         ):
             categories = self._connection.execute(
                 "SELECT name, kind FROM categories"

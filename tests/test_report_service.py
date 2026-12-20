@@ -55,7 +55,8 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
     transactions = SQLiteTransactionRepository(connection)
     transactions.add_account(Account(EXPORT.account, AccountType.REVOLUT))
     stored = (expense(2, "Grocer"), expense(3, "GROCER 7"), expense(4, "Cafe"))
-    transactions.add_export(EXPORT, b"export", stored, ())
+    with transactions.exclusive_change() as change:
+        change.add_export(EXPORT, b"export", stored, ())
     merchants = SQLiteMerchantRepository(connection)
     for category in ("Eating out", "Food"):
         merchants.add_category(Category(category, Kind.EXPENSE))
@@ -77,9 +78,10 @@ def test_a_change_applies_to_the_transactions_that_are_stored_already(
         CategoryCount("Food", Kind.EXPENSE, merchants=0, transactions=0),
     )
 
-    transactions.replace_transactions(
-        (*stored[:2], replace(stored[2], description="Bakery 4")), ()
-    )
+    with transactions.exclusive_change() as change:
+        change.replace_transactions(
+            (*stored[:2], replace(stored[2], description="Bakery 4")), ()
+        )
     assert service.merchant_counts() == (
         MerchantCount("Grocer", "Eating out", aliases=2, transactions=2),
         MerchantCount("Bakery 4", None, aliases=0, transactions=1),
@@ -94,9 +96,10 @@ def test_the_stored_pairs_make_the_transfers(connection: sqlite3.Connection) -> 
     incoming = replace(
         outgoing, account="card", amount=Decimal("10.00"), identity_key="key-3"
     )
-    transactions.add_export(
-        EXPORT, b"export", (outgoing, incoming), (TransferPair(outgoing, incoming),)
-    )
+    with transactions.exclusive_change() as change:
+        change.add_export(
+            EXPORT, b"export", (outgoing, incoming), (TransferPair(outgoing, incoming),)
+        )
     service = ReportService(transactions, SQLiteMerchantRepository(connection))
 
     assert service.monthly_totals() == tuple(

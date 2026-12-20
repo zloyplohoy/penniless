@@ -1,5 +1,6 @@
 """Ports. The core uses them, and driven adapters implement them."""
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import BinaryIO, Protocol
 
@@ -15,11 +16,11 @@ from penniless.domain import (
 )
 
 
-class TransactionRepository(Protocol):
-    """Store transactions and the exports they came from, and give them back.
+class ExportChange(Protocol):
+    """Write exports, and the transactions that the core makes from them.
 
-    The core uses only this port. A storage adapter, such as one for SQLite,
-    supplies the implementation.
+    ``TransactionRepository.exclusive_change`` gives this object. Use it only
+    inside that ``with`` block.
     """
 
     def add_export(
@@ -32,12 +33,12 @@ class TransactionRepository(Protocol):
         """Store a new export, and replace all transactions and transfer links.
 
         The method stores the export after all stored exports, and then does
-        what ``replace_transactions`` does. It does all of this or nothing.
-        Thus the stored transactions always agree with the stored exports.
+        what ``replace_transactions`` does. Thus the stored transactions always
+        agree with the stored exports.
 
         An export with the sha256 of a stored export is a bug, and so is an
         export whose account is not registered. Then the method raises an
-        error that is not a ``StorageError``, and changes nothing.
+        error that is not a ``StorageError``.
 
         Args:
             export: The new export.
@@ -46,9 +47,7 @@ class TransactionRepository(Protocol):
             pairs: All transfer pairs in these transactions.
 
         Raises:
-            StorageError: If the storage fails for a reason outside the app,
-                for example a full disk or a database file that a different
-                process uses. Then the method changes nothing.
+            StorageError: If the storage fails for a reason outside the app.
         """
         ...
 
@@ -69,7 +68,7 @@ class TransactionRepository(Protocol):
         that is not in a stored export, a pair with a transaction that is not
         in ``transactions``, a pair of one transaction with itself, and a
         transaction that is on the same side of two pairs. Then the method
-        raises an error that is not a ``StorageError``, and changes nothing.
+        raises an error that is not a ``StorageError``.
 
         Args:
             transactions: All transactions, in the order that ``list_all``
@@ -77,9 +76,7 @@ class TransactionRepository(Protocol):
             pairs: All transfer pairs. The tuple can be empty.
 
         Raises:
-            StorageError: If the storage fails for a reason outside the app,
-                for example a database file that a different process uses.
-                Then the method changes nothing.
+            StorageError: If the storage fails for a reason outside the app.
         """
         ...
 
@@ -93,8 +90,8 @@ class TransactionRepository(Protocol):
         """Give a stored export to an account, and replace all transactions and links.
 
         The export keeps its place in the order of ``list_exports``. The
-        method then does what ``replace_transactions`` does. It does all of
-        this or nothing. An account that is not registered is a bug.
+        method then does what ``replace_transactions`` does. An account that is
+        not registered is a bug.
 
         Args:
             sha256: The SHA-256 hash of a stored export.
@@ -104,7 +101,6 @@ class TransactionRepository(Protocol):
 
         Raises:
             StorageError: If the storage fails for a reason outside the app.
-                Then the method changes nothing.
         """
         ...
 
@@ -116,9 +112,8 @@ class TransactionRepository(Protocol):
     ) -> None:
         """Delete a stored export, and replace all transactions and links.
 
-        The method deletes the bytes of the export too. It does all of this
-        or nothing. A transaction whose source row is in the deleted export is
-        a bug.
+        The method deletes the bytes of the export too. A transaction whose
+        source row is in the deleted export is a bug.
 
         Args:
             sha256: The SHA-256 hash of a stored export.
@@ -127,7 +122,41 @@ class TransactionRepository(Protocol):
 
         Raises:
             StorageError: If the storage fails for a reason outside the app.
-                Then the method changes nothing.
+        """
+        ...
+
+
+class TransactionRepository(Protocol):
+    """Store transactions and the exports they came from, and give them back.
+
+    The core uses only this port. A storage adapter, such as one for SQLite,
+    supplies the implementation.
+    """
+
+    def exclusive_change(self) -> AbstractContextManager[ExportChange]:
+        """Open a change of the stored exports and transactions.
+
+        Use it in a ``with`` statement. Until the block ends, nobody else can
+        change the stored data, so what the block reads from this repository
+        is still true when it writes. Others can still read, and they see the
+        data from before the change. If someone else is making a change, the
+        method waits for a short time.
+
+        When the block ends, all its writes are stored together. If an error
+        leaves the block, nothing changes. Do not catch an error of a write
+        inside the block.
+
+        Keep the block short: do not wait for a person or a network in it. Do
+        not open a change inside a change.
+
+        Returns:
+            A context manager that gives the only object that can write
+            exports and transactions.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app,
+                for example a full disk or a change by someone else that takes
+                too long. Then nothing changes.
         """
         ...
 
