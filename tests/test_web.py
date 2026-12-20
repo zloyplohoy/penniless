@@ -4,6 +4,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from html.parser import HTMLParser
@@ -31,20 +32,42 @@ REVOLUT_EXPORT_OVERLAP = FIXTURES / "revolut-export-overlap.csv"
 PLACEHOLDER = ("Choose an account", "", True)
 
 
+@dataclass(frozen=True, slots=True)
+class _Form:
+    """A form of a page, as a browser would send it.
+
+    Attributes:
+        action: The address that the form sends to.
+        fields: The value of each field by its name: the value of an input,
+            or of the option that a list shows.
+        buttons: The name of each button. It is the label for a screen reader,
+            or else the text.
+        confirm: The question that the browser asks before it sends the form.
+    """
+
+    action: str
+    fields: dict[str, str]
+    buttons: list[str]
+    confirm: str | None
+
+
 class _Page(HTMLParser):
     """The texts of one page, as a browser shows them.
+
+    A list shows only the text of its selected option, or else of its first.
 
     Attributes:
         text: All text of the page, with one space between its words.
         column_names: The text of each column header of the table.
-        rows: The account and the identity key that name the transaction of
-            each table row, then the text of each cell.
+        rows: The values of the data attributes of each table row, then the
+            text of each cell.
         links: The address and the text of each link.
         alerts: The text of each element that a screen reader announces.
         fields: The label of each form field by its name, and whether the
             field is required.
         options: The text and the value of each option of a list, and whether
             it is selected.
+        forms: The forms of the page.
     """
 
     def __init__(self, html: str) -> None:
@@ -55,12 +78,14 @@ class _Page(HTMLParser):
         self.alerts: list[str] = []
         self.fields: dict[str | None, tuple[str, bool]] = {}
         self.options: list[tuple[str, str | None, bool]] = []
+        self.forms: list[_Form] = []
         self._texts: list[str] = []
         self._cell_start = 0
         self._in_body = False
         self._open: list[tuple[str, dict[str, str | None], int]] = []
         self._labels: dict[str | None, str] = {}
         self._field_ids: dict[str | None, tuple[str | None, bool]] = {}
+        self._select_options: list[tuple[str, str | None, bool]] = []
         self.feed(html)
         self.close()
         self.text = self._text_from(0)
@@ -71,18 +96,29 @@ class _Page(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
-        if tag in ("a", "label", "option") or attributes.get("role") == "alert":
+        if (
+            tag in ("a", "label", "option", "select", "button")
+            or attributes.get("role") == "alert"
+        ):
             self._open.append((tag, attributes, len(self._texts)))
-        if tag in ("input", "select"):
+        if tag in ("input", "select") and "id" in attributes:
             self._field_ids[attributes["id"]] = (
                 attributes["name"],
                 "required" in attributes,
             )
-        if tag == "tbody":
+        if tag == "form":
+            action = str(attributes["action"])
+            self.forms.append(_Form(action, {}, [], attributes.get("hx-confirm")))
+        elif tag == "input":
+            name = str(attributes["name"])
+            self.forms[-1].fields[name] = attributes.get("value") or ""
+        elif tag == "select":
+            self._select_options = []
+        elif tag == "tbody":
             self._in_body = True
         elif tag == "tr" and self._in_body:
             self.rows.append(
-                (attributes["data-account"], attributes["data-identity-key"])
+                tuple(value for name, value in attrs if name.startswith("data-"))
             )
         elif tag in ("th", "td"):
             self._cell_start = len(self._texts)
@@ -97,9 +133,18 @@ class _Page(HTMLParser):
                 self.links.append((attributes["href"], text))
             elif tag == "label":
                 self._labels[attributes["for"]] = text
+            elif tag == "button":
+                self.forms[-1].buttons.append(attributes.get("aria-label") or text)
             elif tag == "option":
                 selected = "selected" in attributes
-                self.options.append((text, attributes["value"], selected))
+                self._select_options.append((text, attributes["value"], selected))
+            elif tag == "select":
+                self.options += self._select_options
+                shown, value, _ = next(
+                    (o for o in self._select_options if o[2]), self._select_options[0]
+                )
+                self.forms[-1].fields[str(attributes["name"])] = str(value)
+                self._texts[start:] = [f" {shown} "]
         if tag == "th":
             self.column_names.append(self._text_from(self._cell_start))
         elif tag == "td":
@@ -110,6 +155,27 @@ class _Page(HTMLParser):
 
     def _text_from(self, start: int) -> str:
         return " ".join("".join(self._texts[start:]).split())
+
+
+def _form(page: _Page, button: str) -> _Form:
+    """Give the one form of the page that has a button with this name."""
+    (form,) = (form for form in page.forms if button in form.buttons)
+    return form
+
+
+def _submit(client: TestClient, page: _Page, button: str, **values: str) -> Response:
+    """Send the form with the button, as a browser sends it, and follow redirects.
+
+    Each field keeps the value of the page, unless the test gives a value.
+    """
+    form = _form(page, button)
+    assert values.keys() <= form.fields.keys()
+    return client.post(form.action, data=form.fields | values)
+
+
+def _get(client: TestClient, path: str) -> _Page:
+    """Give the page at the path."""
+    return _Page(client.get(path).text)
 
 
 @pytest.fixture
@@ -296,7 +362,7 @@ def test_home_page_without_transactions_tells_how_to_add_them(
 ) -> None:
     """An empty database gives a text in place of the table.
 
-    The header links to the page that adds an export, and so does the text.
+    The header links to each page, and the text to the page that adds an export.
     """
     response = client.get("/")
 
@@ -307,6 +373,7 @@ def test_home_page_without_transactions_tells_how_to_add_them(
     assert page.column_names == []
     assert page.links == [
         ("/", "Penniless"),
+        ("/categories", "Categories"),
         ("/exports/add", "Add an export"),
         ("/exports/add", "Add an export"),
     ]
@@ -580,3 +647,169 @@ def test_server_command_serves_the_database_only_on_this_computer(
     run_command("server", "--port", "8123")
 
     assert served == [(5, "127.0.0.1", 8000), (5, "127.0.0.1", 8123)]
+
+
+def _redirected_to(response: Response) -> str:
+    """Give the path and query that the response redirected to with status 303."""
+    assert [earlier.status_code for earlier in response.history] == [303]
+    return str(response.url).removeprefix("http://testserver")
+
+
+def test_categories_page_shows_each_category_with_its_counts(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """A category without merchants is shown too. Each row can change its kind."""
+    run_command("category", "add", "Salary", "--kind", "income")
+
+    response = ledger_client.get("/categories")
+
+    page = _Page(response.text)
+    assert response.status_code == 200
+    assert page.column_names == [
+        "Category",
+        "Kind",
+        "Merchants",
+        "Transactions",
+        "Delete",
+    ]
+    assert page.rows == [
+        ("Food", "expense Save", "1", "2", "Delete"),
+        ("Salary", "income Save", "0", "0", "Delete"),
+    ]
+    assert page.fields == {"name": ("Name", True), "kind": ("Kind", True)}
+    assert page.alerts == []
+
+
+def test_categories_page_without_categories_offers_only_to_add_one(
+    client: TestClient,
+) -> None:
+    """The form chooses no kind for the owner."""
+    page = _get(client, "/categories")
+
+    assert page.column_names == []
+    assert "There are no categories yet." in page.text
+    assert _form(page, "Add category").fields == {"name": "", "kind": ""}
+
+
+def test_add_category_shows_it_in_the_table(client: TestClient) -> None:
+    """The text is stored as the owner wrote it, also with HTML in it."""
+    name = """<b>Fish</b> & "Chips" 'Co'"""
+
+    response = _submit(
+        client, _get(client, "/categories"), "Add category", name=name, kind="income"
+    )
+
+    assert _redirected_to(response) == "/categories"
+    assert _Page(response.text).rows == [(name, "income Save", "0", "0", "Delete")]
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "status_code", "alert"),
+    [
+        pytest.param(
+            " Food",
+            "expense",
+            422,
+            "Failed to add the category: category must not start or end with white"
+            " space, got ' Food'",
+            id="bad-name",
+        ),
+        pytest.param(
+            "Food",
+            "income",
+            409,
+            "Failed to add the category: the category 'Food' exists already with"
+            " the kind 'expense', got 'income'. To change its kind, choose a kind in"
+            " the table and save it.",
+            id="different-kind",
+        ),
+    ],
+)
+def test_add_category_that_is_not_valid_changes_nothing(
+    ledger_client: TestClient, name: str, kind: str, status_code: int, alert: str
+) -> None:
+    """The form keeps what the owner entered."""
+    before = _get(ledger_client, "/categories").rows
+
+    response = _submit(
+        ledger_client,
+        _get(ledger_client, "/categories"),
+        "Add category",
+        name=name,
+        kind=kind,
+    )
+
+    page = _Page(response.text)
+    assert response.status_code == status_code
+    assert page.alerts == [alert]
+    assert page.rows == before
+    assert _form(page, "Add category").fields == {"name": name, "kind": kind}
+
+
+def test_set_kind_changes_the_kind_of_each_transaction_of_the_category(
+    ledger_client: TestClient,
+) -> None:
+    """The transactions of the merchant Grocer have the category Food."""
+    response = _submit(
+        ledger_client,
+        _get(ledger_client, "/categories"),
+        "Save the kind of Food",
+        kind="income",
+    )
+
+    assert _redirected_to(response) == "/categories"
+    assert _Page(response.text).rows == [("Food", "income Save", "1", "2", "Delete")]
+    home = _get(ledger_client, "/")
+    assert [row[7] for row in home.rows if row[5] == "Grocer"] == ["income"] * 2
+
+
+def test_delete_category_keeps_its_merchants_without_a_category(
+    ledger_client: TestClient,
+) -> None:
+    """The browser asks before it sends the form."""
+    page = _get(ledger_client, "/categories")
+
+    response = _submit(ledger_client, page, "Delete the category Food")
+
+    assert _form(page, "Delete the category Food").confirm == (
+        "Delete the category Food? Its merchants stay, without a category."
+    )
+    assert _redirected_to(response) == "/categories"
+    assert "There are no categories yet." in _Page(response.text).text
+    home = _get(ledger_client, "/")
+    assert [row[6] for row in home.rows if row[5] == "Grocer"] == ["", ""]
+
+
+@pytest.mark.parametrize(
+    ("button", "values", "alert"),
+    [
+        pytest.param(
+            "Save the kind of Food",
+            {"kind": "income"},
+            "Failed to change the kind: category must be the name of a category,"
+            " got 'Food'",
+            id="set-kind",
+        ),
+        pytest.param(
+            "Delete the category Food",
+            {},
+            "Failed to delete the category: no category has the name 'Food'",
+            id="delete",
+        ),
+    ],
+)
+def test_change_to_a_deleted_category_tells_that_it_is_gone(
+    ledger_client: TestClient,
+    run_command: Callable[..., str],
+    button: str,
+    values: dict[str, str],
+    alert: str,
+) -> None:
+    """A page that is older than the change still has the category."""
+    page = _get(ledger_client, "/categories")
+    run_command("category", "remove", "Food")
+
+    response = _submit(ledger_client, page, button, **values)
+
+    assert response.status_code == 404
+    assert _Page(response.text).alerts == [alert]
