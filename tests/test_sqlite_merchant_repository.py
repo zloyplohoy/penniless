@@ -222,6 +222,7 @@ CALLS: dict[str, Callable[[SQLiteMerchantRepository], object]] = {
     "read the merchant list": lambda r: r.merchant_list(),
     "delete the merchant": lambda r: r.delete_merchant("Grocer"),
     "add the alias": lambda r: r.add_alias("grocer", "Grocer"),
+    "rename the merchant": lambda r: r.rename_merchant("Grocer", "Shop", None),
     "remove the alias": lambda r: r.remove_alias("grocer"),
     "add the category": lambda r: r.add_category(FOOD),
     "set the kind of the category": lambda r: r.set_category_kind("Food", Kind.INCOME),
@@ -250,12 +251,15 @@ def test_a_closed_database_raises_storage_error(
     [
         pytest.param(lambda r: r.add_alias("kiosk", "Kiosk"), id="add-alias"),
         pytest.param(lambda r: r.set_category("Grocer", None), id="set-category"),
+        pytest.param(
+            lambda r: r.rename_merchant("Grocer", "Shop", None), id="rename-merchant"
+        ),
     ],
 )
 def test_a_change_waits_for_a_change_on_a_different_connection(
     tmp_path: Path, change: Callable[[SQLiteMerchantRepository], object]
 ) -> None:
-    """Both changes read before they write.
+    """These changes read before they write.
 
     SQLite does not wait if a database transaction that has read asks for the
     write lock. It then fails at once.
