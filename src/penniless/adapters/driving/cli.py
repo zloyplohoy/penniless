@@ -38,6 +38,12 @@ from penniless.services.report_service import ReportService
 _ADD_CATEGORY = "To add the category, use: penniless add-category NAME --kind KIND"
 
 
+def _port(text: str) -> int:
+    if text.isdecimal() and 1 <= int(text) <= 65535:
+        return int(text)
+    raise argparse.ArgumentTypeError(f"{text!r} is not a port from 1 to 65535")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="penniless",
@@ -185,6 +191,16 @@ def _build_parser() -> argparse.ArgumentParser:
         " merchants without a category, the largest spend first, without"
         " transfers.",
     )
+
+    server = commands.add_parser(
+        "server", help="Start the web app on this computer. Ctrl+C stops it."
+    )
+    server.add_argument(
+        "--port",
+        type=_port,
+        default=8000,
+        help="The port of the web app. The default is %(default)s.",
+    )
     return parser
 
 
@@ -192,8 +208,25 @@ def _print_error(message: str) -> None:
     print(f"penniless: {message}", file=sys.stderr)
 
 
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    """Read the arguments of the command line.
+
+    Args:
+        argv: The arguments of the command line, without the program name.
+
+    Returns:
+        The command and its arguments, for run.
+
+    Raises:
+        SystemExit: If the arguments are not valid, with the exit code 2,
+            or after the help text, with the exit code 0. argparse prints
+            the message.
+    """
+    return _build_parser().parse_args(argv)
+
+
 def run(
-    argv: Sequence[str],
+    args: argparse.Namespace,
     *,
     ingest_service: IngestService,
     transaction_repository: TransactionRepository,
@@ -202,10 +235,12 @@ def run(
 ) -> int:
     """Run one command of the command line and return its exit code.
 
-    The command prints its result to stdout.
+    The command prints its result to stdout. The server command does not run
+    here, because it starts a different driving adapter. The composition root
+    runs it.
 
     Args:
-        argv: The arguments of the command line, without the program name.
+        args: The command and its arguments, from parse.
         ingest_service: The service that the ingest, rebuild, add-account,
             move-export and remove-export commands use.
         transaction_repository: The repository that the list, exports and
@@ -217,14 +252,7 @@ def run(
 
     Returns:
         The exit code. 0 tells that the command was successful.
-
-    Raises:
-        SystemExit: If the arguments are not valid, with the exit code 2,
-            or after the help text, with the exit code 0. argparse prints
-            the message.
     """
-    args = _build_parser().parse_args(argv)
-
     try:
         if args.command == "add-account":
             return _add_account(args.account, AccountType(args.type), ingest_service)

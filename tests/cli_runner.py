@@ -43,7 +43,7 @@ def run_cli(
     transactions = repository or SQLiteTransactionRepository(connection)
     merchants = SQLiteMerchantRepository(connection)
     return cli.run(
-        argv,
+        cli.parse(argv),
         ingest_service=IngestService(
             (RevolutExportReader(), SebDebitExportReader(), SebCreditExportReader()),
             transactions,

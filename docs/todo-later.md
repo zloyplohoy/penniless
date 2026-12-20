@@ -208,8 +208,6 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 - **The time zone in the Revolut reader.** `_Row.started_at` sets the Stockholm time zone, but no code reads it. It is
   there so that the ruff rule DTZ007 passes.
 - **`tests/test_code_words.py`.** It could be a `git grep` recipe in `just check`, next to `no-suppressions`.
-- **`penniless --help`.** It creates `data/penniless.sqlite` in the current folder, because `main()` opens the database
-  before it reads the arguments.
 
 **Done when.** The owner has answered each point.
 
@@ -229,7 +227,7 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 - Test with the staging server of Let's Encrypt first.
 - The web app trusts forwarded headers only from Caddy.
 - `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder creates a new empty
-  database without a warning. Decide the path when you add the command that starts the server.
+  database without a warning. `penniless server` also uses this path. Decide the path before Caddy needs the server.
 - **Until item 13 is done, the name resolves to a private address (LAN or VPN), never to a public one.**
 
 **Questions for the owner.**

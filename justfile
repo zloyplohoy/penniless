@@ -18,6 +18,10 @@ css:
 web: css
     uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
 
+# Build the package in dist/, with the stylesheet that git ignores
+build: css
+    uv build
+
 # Run the tests with branch coverage
 test: css
     uv run coverage run -m pytest
