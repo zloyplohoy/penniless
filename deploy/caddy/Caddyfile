@@ -1,6 +1,6 @@
 {$PENNILESS_DOMAIN} {
-	# The app has no sign-in yet, so only the home network and a VPN can use it
-	@outside not remote_ip private_ranges 100.64.0.0/10
+	# The app has no sign-in yet, so only the home network can use it
+	@outside not remote_ip private_ranges
 	abort @outside
 
 	tls {

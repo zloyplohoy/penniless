@@ -114,9 +114,7 @@ just remote set-secret pi@raspberrypi.local godaddy
 
 ## 3. Install Penniless
 
-**3.1** Close Penniless on the Mac, if it is open. The next step copies your data from the Mac to the Pi.
-
-**3.2** Install:
+**3.1** Install:
 
 ```sh
 just remote install pi@raspberrypi.local money.example.com
@@ -128,11 +126,9 @@ At `BECOME password:`, type the password of the Pi from step 1.4. The first time
 ✅ Near the end it prints `https://money.example.com works. The nightly backup is off, because a key or a secret is
 missing.` That is correct for now.
 
-**3.3** Open `https://money.example.com` on your phone, on your home Wi-Fi.
+**3.2** Open `https://money.example.com` on your phone, on your home Wi-Fi.
 
-✅ You see your transactions, without a warning.
-
-**Keep `data/penniless.sqlite` on the Mac.** The Pi has only a copy of it.
+✅ You see Penniless, without a warning. It is empty, because the installation does not copy the data of your Mac.
 
 ---
 
@@ -247,7 +243,7 @@ Paste the key from your password manager.
 
 | I want to | Command |
 |---|---|
-| Update Penniless | `git switch main && git pull`, then the command from step 3.2 |
+| Update Penniless | `git switch main && git pull`, then the command from step 3.1 |
 | Back up now | `just remote backup pi@raspberrypi.local` |
 | List the backups | `just remote backups pi@raspberrypi.local` |
 | Read the log | `just remote logs pi@raspberrypi.local` |
@@ -256,7 +252,7 @@ Paste the key from your password manager.
 An update makes a backup first. If that backup fails, the update stops and nothing changes. An update does not change
 the data on the Pi.
 
-**New files from your bank:** the Pi cannot add them yet. It shows the data that it got in step 3.2.
+**New files from your bank:** the Pi cannot add them yet.
 
 **Every 3 months,** do step 4.15 again.
 
@@ -286,7 +282,7 @@ Without a time at the end, it takes the newest backup.
 
 **6.3** Prepare a new SD card with part 1. If SSH says `REMOTE HOST IDENTIFICATION HAS CHANGED`, run `ssh-keygen -R raspberrypi.local` and try again.
 
-**6.4** Do steps 2.5 and 2.6, and then step 3.2.
+**6.4** Do steps 2.5 and 2.6, and then step 3.1.
 
 **6.5** Do step 4.1, but **paste your old key** instead of pressing Enter.
 
@@ -336,5 +332,5 @@ just remote logs pi@raspberrypi.local caddy
 | `the code expired` | You took too long. Do step 4.10 again |
 | `the schema version of the backup must be` | The backup is from a newer Penniless. Update first, then restore |
 | An email from healthchecks.io | There was no backup for 36 hours. Read the `backup` log |
-| The wait in step 3.2 ends with `failed=1` | Read the `caddy` log. An error `403` or `401` from GoDaddy means that the key is wrong or not allowed |
+| The wait in step 3.1 ends with `failed=1` | Read the `caddy` log. An error `403` or `401` from GoDaddy means that the key is wrong or not allowed |
 | The phone or the installation cannot find `money.example.com` | Check step 2.3 and wait an hour. Some routers block names that point to a home address. The setting is called **DNS rebind protection**: add your domain as an exception |

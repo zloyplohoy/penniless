@@ -217,7 +217,7 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integrations/caddy), and one allowed address.
 
 **Why.** The app then stores no passwords and has no sign-in pages. Until then, `deploy/caddy/Caddyfile` answers only
-the home network and a VPN, and the domain must point to a private address.
+the home network, and the domain must point to a private address.
 
 **Details.**
 
