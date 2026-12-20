@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Add an export · Penniless{% endblock %}
+{% block content %}
+    <h1 class="text-2xl font-semibold">Add an export</h1>
+    {% if error %}
+        <p role="alert"
+           class="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800 wrap-anywhere">
+            Failed to ingest {{ name }}: {{ error }}
+        </p>
+    {% endif %}
+    {% if report %}
+        <section class="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
+            <p class="wrap-anywhere">Ingested {{ name }} for the account {{ account }}.</p>
+            <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                <dt class="text-slate-600">Inserted</dt>
+                <dd class="tabular-nums">
+                    {{ report.inserted }}
+                </dd>
+                <dt class="text-slate-600">Updated</dt>
+                <dd class="tabular-nums">
+                    {{ report.updated }}
+                </dd>
+                <dt class="text-slate-600">Skipped</dt>
+                <dd class="tabular-nums">
+                    {{ report.skipped }}
+                </dd>
+                <dt class="text-slate-600">Total of the export</dt>
+                <dd class="tabular-nums">
+                    {{ report.total }}
+                </dd>
+                <dt class="text-slate-600">Transfer pairs in all accounts</dt>
+                <dd class="tabular-nums">
+                    {{ report.transfers }}
+                </dd>
+            </dl>
+            <p class="mt-2">
+                <a href="/" class="text-blue-700 underline">See the transactions</a>
+            </p>
+        </section>
+    {% endif %}
+    {% if accounts %}
+        <form method="post"
+              action="{{ url_for('add_export').path }}"
+              enctype="multipart/form-data"
+              class="mt-4 flex flex-col gap-4 rounded-lg border border-slate-200 bg-white px-4 py-4 sm:max-w-md">
+            <div class="flex flex-col gap-1">
+                <label for="account" class="text-sm font-medium">Account</label>
+                <select id="account"
+                        name="account"
+                        required
+                        class="rounded border border-slate-300 bg-white px-2 py-1">
+                    <option value=""
+                            disabled
+                            {{ "" if error and account in accounts|map(attribute="name") else "selected" }}>Choose an account</option>
+                    {% for registered in accounts %}
+                        <option value="{{ registered.name }}"
+                                {{ "selected" if error and registered.name == account else "" }}>{{ registered.name }} ({{ registered.type }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="flex flex-col gap-1">
+                <label for="export" class="text-sm font-medium">Export file</label>
+                <input id="export"
+                       name="export"
+                       type="file"
+                       required
+                       class="text-sm file:mr-3 file:rounded file:border file:border-slate-300 file:bg-white file:px-2 file:py-1">
+            </div>
+            <button type="submit"
+                    class="self-start rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white">
+                Add export
+            </button>
+        </form>
+    {% else %}
+        <p class="mt-2 text-slate-600">
+            There are no registered accounts. <code>penniless account add</code> registers one.
+        </p>
+    {% endif %}
+{% endblock %}

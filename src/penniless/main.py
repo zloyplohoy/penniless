@@ -170,10 +170,4 @@ def web_app(*, database_path: Path | None = None) -> FastAPI:
     from penniless.adapters.driving import web
 
     path = database_path or _database_path()
-
-    @contextmanager
-    def open_report_service() -> Generator[ReportService]:
-        with _open_services(path) as services:
-            yield services.report_service
-
-    return web.create_app(open_report_service)
+    return web.create_app(lambda: _open_services(path))

@@ -252,7 +252,8 @@ Paste the key from your password manager.
 An update makes a backup first. If that backup fails, the update stops and nothing changes. An update does not change
 the data on the Pi.
 
-**New files from your bank:** the Pi cannot add them yet.
+**New files from your bank:** open your address and choose **Add an export**. It adds an export only to a registered
+account, and the Pi has no command yet that registers one.
 
 **Every 3 months,** do step 4.15 again.
 
