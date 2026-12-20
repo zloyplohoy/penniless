@@ -9,6 +9,16 @@
     secrets: /etc/credstore.encrypted
     local_database: "{{ playbook_dir }}/../data/penniless.sqlite"
   tasks:
+    - name: Find the GoDaddy key
+      ansible.builtin.stat:
+        path: "{{ secrets }}/godaddy"
+      register: godaddy
+
+    - name: Stop if the GoDaddy key is missing
+      ansible.builtin.assert:
+        that: godaddy.stat.exists
+        fail_msg: "First use: just remote set-secret {{ inventory_hostname }} godaddy"
+
     - name: Create the user of the services
       ansible.builtin.user:
         name: penniless
@@ -27,6 +37,7 @@
         - { path: "{{ data }}", owner: penniless, mode: "0700" }
         - { path: "{{ secrets }}", owner: root, mode: "0700" }
         - { path: /opt/penniless-package, owner: root, mode: "0755" }
+        - { path: /opt/penniless-caddy, owner: root, mode: "0755" }
 
     - name: Find what the backup needs
       ansible.builtin.stat:
@@ -105,7 +116,22 @@
         force: false
       when: local_database is file
 
-    - name: Copy the services
+    - name: Copy Caddy and its configuration
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: /opt/penniless-caddy/
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: build/caddy, mode: "0755" }
+        - { src: caddy/Caddyfile, mode: "0644" }
+
+    - name: Copy the service of Caddy with the domain
+      ansible.builtin.template:
+        src: units/penniless-caddy.service
+        dest: /etc/systemd/system/
+        mode: "0644"
+
+    - name: Copy the other services
       ansible.builtin.copy:
         src: units/{{ item }}
         dest: /etc/systemd/system/
@@ -127,6 +153,20 @@
       retries: 15
       delay: 2
 
+    - name: Start Caddy
+      ansible.builtin.systemd_service:
+        name: penniless-caddy.service
+        enabled: true
+        state: restarted
+
+    - name: Wait for the certificate, which can take some minutes
+      ansible.builtin.uri:
+        url: https://{{ domain }}/
+      register: answer
+      until: answer is success
+      retries: 60
+      delay: 10
+
     - name: Turn on the nightly backup
       ansible.builtin.systemd_service:
         name: penniless-backup.timer
@@ -138,6 +178,6 @@
     - name: Tell the result
       ansible.builtin.debug:
         msg: >-
-          The web app works. The nightly backup is
+          https://{{ domain }} works. The nightly backup is
           {{ 'on' if backup_can_run else 'off, because a key or a secret is missing' }}.
       vars: *backup_can_run
