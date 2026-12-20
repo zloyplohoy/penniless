@@ -1,6 +1,6 @@
 # To do later
 
-The web app shows the transactions. The next item of the UI is item 2.
+The web app shows the transactions and adds an export to a registered account. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
 a replacement entry and get a yes before you write code. Items 2, 3 and 13 belong to the UI. The others are

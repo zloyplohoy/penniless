@@ -1,9 +1,11 @@
 """Tests for the web pages, through HTTP."""
 
 import re
+import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
 from decimal import Decimal
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -11,6 +13,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from seb_credit_workbook import (
     CARD_1,
     CARDHOLDER_1,
@@ -22,7 +25,10 @@ from seb_credit_workbook import (
 
 from penniless.main import main, web_app
 
-REVOLUT_EXPORT = Path(__file__).parent / "fixtures" / "revolut-export.csv"
+FIXTURES = Path(__file__).parent / "fixtures"
+REVOLUT_EXPORT = FIXTURES / "revolut-export.csv"
+REVOLUT_EXPORT_OVERLAP = FIXTURES / "revolut-export-overlap.csv"
+PLACEHOLDER = ("Choose an account", "", True)
 
 
 class _Page(HTMLParser):
@@ -33,21 +39,45 @@ class _Page(HTMLParser):
         column_names: The text of each column header of the table.
         rows: The account and the identity key that name the transaction of
             each table row, then the text of each cell.
+        links: The address and the text of each link.
+        alerts: The text of each element that a screen reader announces.
+        fields: The label of each form field by its name, and whether the
+            field is required.
+        options: The text and the value of each option of a list, and whether
+            it is selected.
     """
 
     def __init__(self, html: str) -> None:
         super().__init__()
         self.column_names: list[str] = []
         self.rows: list[tuple[str | None, ...]] = []
+        self.links: list[tuple[str | None, str]] = []
+        self.alerts: list[str] = []
+        self.fields: dict[str | None, tuple[str, bool]] = {}
+        self.options: list[tuple[str, str | None, bool]] = []
         self._texts: list[str] = []
         self._cell_start = 0
         self._in_body = False
+        self._open: list[tuple[str, dict[str, str | None], int]] = []
+        self._labels: dict[str | None, str] = {}
+        self._field_ids: dict[str | None, tuple[str | None, bool]] = {}
         self.feed(html)
         self.close()
         self.text = self._text_from(0)
+        self.fields = {
+            name: (self._labels[field_id], required)
+            for field_id, (name, required) in self._field_ids.items()
+        }
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
+        if tag in ("a", "label", "option") or attributes.get("role") == "alert":
+            self._open.append((tag, attributes, len(self._texts)))
+        if tag in ("input", "select"):
+            self._field_ids[attributes["id"]] = (
+                attributes["name"],
+                "required" in attributes,
+            )
         if tag == "tbody":
             self._in_body = True
         elif tag == "tr" and self._in_body:
@@ -58,6 +88,18 @@ class _Page(HTMLParser):
             self._cell_start = len(self._texts)
 
     def handle_endtag(self, tag: str) -> None:
+        if self._open and self._open[-1][0] == tag:
+            _, attributes, start = self._open.pop()
+            text = self._text_from(start)
+            if attributes.get("role") == "alert":
+                self.alerts.append(text)
+            elif tag == "a":
+                self.links.append((attributes["href"], text))
+            elif tag == "label":
+                self._labels[attributes["for"]] = text
+            elif tag == "option":
+                selected = "selected" in attributes
+                self.options.append((text, attributes["value"], selected))
         if tag == "th":
             self.column_names.append(self._text_from(self._cell_start))
         elif tag == "td":
@@ -252,7 +294,10 @@ def test_home_page_shows_html_in_a_description_as_text(
 def test_home_page_without_transactions_tells_how_to_add_them(
     client: TestClient,
 ) -> None:
-    """An empty database gives a text in place of the table."""
+    """An empty database gives a text in place of the table.
+
+    The header links to the page that adds an export, and so does the text.
+    """
     response = client.get("/")
 
     page = _Page(response.text)
@@ -260,6 +305,238 @@ def test_home_page_without_transactions_tells_how_to_add_them(
     assert "There are no transactions yet." in page.text
     assert "penniless export add" in page.text
     assert page.column_names == []
+    assert page.links == [
+        ("/", "Penniless"),
+        ("/exports/add", "Add an export"),
+        ("/exports/add", "Add an export"),
+    ]
+
+
+def _upload(
+    client: TestClient, account: str, export: Path, name: str | None = None
+) -> Response:
+    """Send the form of the page that adds an export, as a browser sends it."""
+    return client.post(
+        "/exports/add",
+        data={"account": account},
+        files={"export": (name or export.name, export.read_bytes(), "text/csv")},
+    )
+
+
+def _stored(run_command: Callable[..., str]) -> tuple[str, ...]:
+    """Give what the commands show of the accounts, exports and transactions."""
+    return tuple(
+        run_command(thing, "list") for thing in ("account", "export", "transaction")
+    )
+
+
+def test_add_export_page_lists_exactly_the_registered_accounts(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The owner must choose an account. Each account shows its type."""
+    run_command("account", "add", "seb-credit", "--type", "seb-credit")
+    run_command("account", "add", "revolut", "--type", "revolut")
+
+    response = client.get("/exports/add")
+
+    page = _Page(response.text)
+    assert response.status_code == 200
+    assert page.options == [
+        PLACEHOLDER,
+        ("revolut (revolut)", "revolut", False),
+        ("seb-credit (seb-credit)", "seb-credit", False),
+    ]
+    assert page.fields == {
+        "account": ("Account", True),
+        "export": ("Export file", True),
+    }
+    assert page.alerts == []
+
+
+def test_add_export_page_without_accounts_tells_how_to_register_one(
+    client: TestClient,
+) -> None:
+    """The page cannot register an account, so it shows no form."""
+    page = _Page(client.get("/exports/add").text)
+
+    assert page.fields == {}
+    assert "There are no registered accounts." in page.text
+    assert "penniless account add" in page.text
+
+
+def test_add_export_stores_the_transactions_and_shows_what_it_did(
+    client: TestClient,
+    run_command: Callable[..., str],
+    ingest_card_rows: Callable[..., None],
+) -> None:
+    """The counts are of the export. The transfer pairs are of all accounts.
+
+    The card pays the top-up of the Revolut export, so these two are a pair.
+    The same export again inserts nothing.
+    """
+    ingest_card_rows(data("2026-10-07", "2026-10-08", "REVOLUT**1111*", 5000))
+    run_command("account", "add", "revolut", "--type", "revolut")
+
+    first, again = (_upload(client, "revolut", REVOLUT_EXPORT) for _ in range(2))
+
+    pages = [_Page(response.text) for response in (first, again)]
+    assert [response.status_code for response in (first, again)] == [200, 200]
+    assert pages[0].text.count("Inserted 5 Updated 0 Skipped 0") == 1
+    assert pages[1].text.count("Inserted 0 Updated 0 Skipped 5") == 1
+    for page in pages:
+        assert "Ingested revolut-export.csv for the account revolut." in page.text
+        assert "Total of the export 4532.26" in page.text
+        assert "Transfer pairs in all accounts 1" in page.text
+        assert ("/", "See the transactions") in page.links
+        assert page.options[0] == PLACEHOLDER
+        assert page.alerts == []
+    assert len(_Page(client.get("/").text).rows) == 6
+
+
+def test_add_export_shows_html_in_a_file_name_as_text(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """A file name adds no tag and ends no attribute."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    name = "<b>Fish</b> & 'Chips'.csv"
+
+    page = _Page(_upload(client, "revolut", REVOLUT_EXPORT, name).text)
+
+    assert f"Ingested {name} for the account revolut." in page.text
+    assert run_command("export", "list").count(name) == 1
+
+
+@pytest.mark.parametrize(
+    ("account", "export", "alert", "selected"),
+    [
+        pytest.param(
+            "seb-debit",
+            REVOLUT_EXPORT_OVERLAP,
+            "seb-debit: header must have the columns",
+            "seb-debit",
+            id="wrong-account-type",
+        ),
+        pytest.param(
+            "revolut-2",
+            REVOLUT_EXPORT,
+            "account must be 'revolut', because the same export was ingested for it",
+            "revolut-2",
+            id="same-export-for-another-account",
+        ),
+        pytest.param(
+            "savings",
+            REVOLUT_EXPORT_OVERLAP,
+            "account must be a registered account, got 'savings'",
+            "",
+            id="unregistered-account",
+        ),
+    ],
+)
+def test_add_export_with_a_wrong_account_stores_nothing_and_keeps_the_choice(
+    client: TestClient,
+    run_command: Callable[..., str],
+    account: str,
+    export: Path,
+    alert: str,
+    selected: str,
+) -> None:
+    """The page tells what is wrong, and the owner can choose again.
+
+    An account that is not registered stays unregistered, so the placeholder
+    is selected. The page offers no way to register an account.
+    """
+    for name, account_type in (
+        ("revolut", "revolut"),
+        ("revolut-2", "revolut"),
+        ("seb-debit", "seb-debit"),
+    ):
+        run_command("account", "add", name, "--type", account_type)
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    before = _stored(run_command)
+
+    response = _upload(client, account, export)
+
+    page = _Page(response.text)
+    assert response.status_code == 422
+    assert len(page.alerts) == 1
+    assert page.alerts[0].startswith(f"Failed to ingest {export.name}: {alert}")
+    assert [value for _, value, chosen in page.options if chosen] == [selected]
+    assert len(page.options) == 4
+    assert "account add" not in page.text
+    assert _stored(run_command) == before
+
+
+def test_add_export_without_a_file_stores_nothing(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """A browser sends an empty file with no name when no file is chosen."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    before = _stored(run_command)
+
+    response = client.post(
+        "/exports/add",
+        data={"account": "revolut"},
+        files={"export": ("", b"", "application/octet-stream")},
+    )
+
+    assert response.status_code == 422
+    assert _stored(run_command) == before
+
+
+def test_add_export_with_a_stored_export_that_cannot_be_read_stores_nothing(
+    client: TestClient, run_command: Callable[..., str], tmp_path: Path
+) -> None:
+    """A fault of the app gives status 500, and the page names the stored export."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    with sqlite3.connect(tmp_path / "penniless.sqlite") as connection:
+        connection.execute("UPDATE exports SET content = x'00'")
+    connection.close()
+    before = _stored(run_command)
+
+    response = _upload(client, "revolut", REVOLUT_EXPORT_OVERLAP)
+
+    page = _Page(response.text)
+    assert response.status_code == 500
+    assert page.alerts == [
+        (
+            "Failed to ingest revolut-export-overlap.csv: cannot read the stored"
+            " export 'revolut-export.csv': revolut: header must have the columns Type,"
+            " Product, Started Date, Completed Date, Description, Amount, Fee,"
+            " Currency, State, Balance"
+        )
+    ]
+    assert page.options[1] == ("revolut (revolut)", "revolut", True)
+    assert _stored(run_command) == before
+
+
+def test_add_export_while_the_database_is_locked_stores_nothing(
+    client: TestClient,
+    run_command: Callable[..., str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner can try again later, so the status is 503."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    before = _stored(run_command)
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+    other = sqlite3.connect(tmp_path / "penniless.sqlite", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+
+    response = _upload(client, "revolut", REVOLUT_EXPORT)
+
+    other.execute("ROLLBACK")
+    other.close()
+    page = _Page(response.text)
+    assert response.status_code == 503
+    assert page.alerts == [
+        (
+            "Failed to ingest revolut-export.csv: cannot change the exports:"
+            " database is locked"
+        )
+    ]
+    assert page.options[1] == ("revolut (revolut)", "revolut", True)
+    assert _stored(run_command) == before
 
 
 def test_home_page_loads_its_files_from_the_app(client: TestClient) -> None:

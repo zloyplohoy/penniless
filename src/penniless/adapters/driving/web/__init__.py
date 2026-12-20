@@ -3,14 +3,22 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Protocol
+from typing import Annotated, Protocol
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from penniless.ports import InvalidExportError, StorageError, TransactionRepository
+from penniless.services.ingest_service import (
+    ExportAccountError,
+    IngestReport,
+    IngestService,
+    StoredExportError,
+    UnknownAccountError,
+)
 from penniless.services.report_service import ReportService
 
 _FOLDER = Path(__file__).parent
@@ -31,6 +39,16 @@ class Services(Protocol):
     @property
     def report_service(self) -> ReportService:
         """Makes the reports."""
+        ...
+
+    @property
+    def ingest_service(self) -> IngestService:
+        """Ingests the exports."""
+        ...
+
+    @property
+    def transaction_repository(self) -> TransactionRepository:
+        """Lists the registered accounts."""
         ...
 
 
@@ -66,6 +84,50 @@ def _pages(open_services: Callable[[], AbstractContextManager[Services]]) -> API
             entries = services.report_service.entries_newest_first()
         return _templates.TemplateResponse(
             request, "transactions.html", {"entries": entries}
+        )
+
+    @pages.get("/exports/add")
+    def add_export_form(request: Request) -> HTMLResponse:
+        with open_services() as services:
+            accounts = services.transaction_repository.list_accounts()
+        return _templates.TemplateResponse(
+            request,
+            "add_export.html",
+            {"accounts": accounts, "report": None, "error": None},
+        )
+
+    @pages.post("/exports/add")
+    def add_export(
+        request: Request,
+        export: Annotated[UploadFile, File()],
+        account: Annotated[str, Form()],
+    ) -> HTMLResponse:
+        # Starlette makes an UploadFile only for a form part with a file name.
+        name = export.filename or ""
+        report: IngestReport | None = None
+        error: Exception | None = None
+        status_code = 200
+        with open_services() as services:
+            accounts = services.transaction_repository.list_accounts()
+            try:
+                report = services.ingest_service.ingest(export.file, name, account)
+            except (UnknownAccountError, ExportAccountError, InvalidExportError) as err:
+                error, status_code = err, 422
+            except StoredExportError as err:
+                error, status_code = err, 500
+            except StorageError as err:
+                error, status_code = err, 503
+        return _templates.TemplateResponse(
+            request,
+            "add_export.html",
+            {
+                "accounts": accounts,
+                "name": name,
+                "account": account,
+                "report": report,
+                "error": error,
+            },
+            status_code=status_code,
         )
 
     return pages

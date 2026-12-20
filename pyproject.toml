@@ -9,6 +9,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "openpyxl>=3.1.5",
     "pyrage>=1.4.0",
+    "python-multipart>=0.0.37",
     "uvicorn>=0.58.0",
 ]
 

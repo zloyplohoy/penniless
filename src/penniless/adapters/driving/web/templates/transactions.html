@@ -39,7 +39,8 @@
         </div>
     {% else %}
         <p class="mt-2 text-slate-600">
-            There are no transactions yet. <code>penniless export add</code> adds the transactions of an export.
+            There are no transactions yet. <a href="{{ url_for('add_export_form').path }}"
+                                              class="text-blue-700 underline">Add an export</a>, or use <code>penniless export add</code>.
         </p>
     {% endif %}
 {% endblock %}
