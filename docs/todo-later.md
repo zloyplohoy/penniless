@@ -3,7 +3,7 @@
 The work before the UI is done. Start the UI with item 1, together with item 11.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
-a replacement entry and get a yes before you write code. Items 1 to 3 and 11 belong to the UI. The others are
+a replacement entry and get a yes before you write code. Items 1 to 3 and 11 to 13 belong to the UI. The others are
 independent of each other, unless an item says so. Delete an item when it is done.
 
 ## Rules for every item
@@ -253,3 +253,45 @@ CLI would use the function before that (D4).
   empty database without a warning. Decide the path when you add the start command.
 
 **Done when.** `main()` uses the function, the web app uses it too, and the CLI behaves as before.
+
+## 12. Serve the web app on the domain of the owner, with TLS
+
+**What.** Put Caddy in front of the web app. It gets and renews the Let's Encrypt certificate itself.
+
+**Why.** The app stays free of certificates and listens only on this computer.
+
+**Details.**
+
+- Use the DNS-01 challenge through the [GoDaddy plugin](https://github.com/caddy-dns/godaddy). It needs no open port. The
+  domain must use the nameservers of GoDaddy. Caddy does not include the plugin, so build Caddy with it and pin both
+  versions.
+- The plugin takes a GoDaddy API key as `KEY:SECRET`. Give it in an environment variable, and never commit it. GoDaddy will
+  replace these keys with [personal access tokens](https://developer.godaddy.com/docs/api-users/auth).
+- Test with the staging server of Let's Encrypt first.
+- The web app trusts forwarded headers only from Caddy.
+- **Until item 13 is done, the name resolves to a private address (LAN or VPN), never to a public one.**
+
+**Questions for the owner.**
+
+- Does it run on a machine at home or on a rented server?
+
+**Done when.** A browser on another device opens the domain without a certificate warning.
+
+## 13. Sign in with OIDC, outside the app
+
+**What.** Let the proxy ask for a sign-in before a request reaches the web app: Caddy `forward_auth` with
+[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integrations/caddy), and one allowed address.
+
+**Why.** The app then stores no passwords and has no sign-in pages. Build it after item 12.
+
+**Details.**
+
+- The web app reads the user from one header of the proxy, in one dependency of the router that has all pages. It
+  rejects a request without the header.
+- Use a current Caddy. Older versions let a client forge the header.
+
+**Questions for the owner.**
+
+- Is Google the provider, or a provider of the owner, such as [Pocket ID](https://pocket-id.org/docs/introduction)?
+
+**Done when.** A request without a sign-in gets no page, and neither does a different address.

@@ -1,0 +1,3 @@
+/* Tailwind makes static/app.css from this file. Run: just css */
+@import "tailwindcss" source(none);
+@source "./templates";
