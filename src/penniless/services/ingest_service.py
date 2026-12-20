@@ -44,7 +44,12 @@ class UnknownAccountError(Exception):
 
 
 class AccountTypeError(Exception):
-    """Tell that a registered account has a different type."""
+    """Tell that a registered account has a different type.
+
+    Attributes:
+        registered: The account as it is registered.
+        account_type: The type that the caller gave.
+    """
 
     def __init__(self, registered: Account, account_type: AccountType) -> None:
         """Make the error for one account.
@@ -57,10 +62,17 @@ class AccountTypeError(Exception):
             f"type of the account {registered.name!r} must stay"
             f" {registered.type.value!r}, got {account_type.value!r}"
         )
+        self.registered = registered
+        self.account_type = account_type
 
 
 class ExportAccountError(Exception):
-    """Tell that an export belongs to a different account already."""
+    """Tell that an export belongs to a different account already.
+
+    Attributes:
+        export: The export as it is stored.
+        account: The account that the ingest named.
+    """
 
     def __init__(self, export: IngestedExport, account: str) -> None:
         """Make the error for one export.
@@ -73,10 +85,17 @@ class ExportAccountError(Exception):
             f"account must be {export.account!r}, because the same export was"
             f" ingested for it as {export.name!r}, got {account!r}"
         )
+        self.export = export
+        self.account = account
 
 
 class UnknownExportError(Exception):
-    """Tell that the start of a hash does not name exactly one stored export."""
+    """Tell that the start of a hash does not name exactly one stored export.
+
+    Attributes:
+        sha256_start: The text that the caller gave.
+        matches: The number of stored exports whose hash starts with it.
+    """
 
     def __init__(self, sha256_start: str, matches: int) -> None:
         """Make the error for one start of a hash.
@@ -89,10 +108,17 @@ class UnknownExportError(Exception):
             "sha256 must be the start of the hash of exactly one stored export,"
             f" got {sha256_start!r}, which matches {matches}"
         )
+        self.sha256_start = sha256_start
+        self.matches = matches
 
 
 class StoredExportError(Exception):
-    """Tell that an export reader cannot read a stored export."""
+    """Tell that an export reader cannot read a stored export.
+
+    Attributes:
+        export: The stored export.
+        error: The error of the export reader.
+    """
 
     def __init__(self, export: IngestedExport, error: InvalidExportError) -> None:
         """Make the error for one export.
@@ -102,6 +128,8 @@ class StoredExportError(Exception):
             error: The error of the export reader.
         """
         super().__init__(f"cannot read the stored export {export.name!r}: {error}")
+        self.export = export
+        self.error = error
 
 
 @dataclass(frozen=True, slots=True)

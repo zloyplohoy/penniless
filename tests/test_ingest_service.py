@@ -201,9 +201,6 @@ def test_ingest_of_an_account_that_is_not_registered_reads_and_stores_nothing(
     with pytest.raises(UnknownAccountError) as excinfo:
         service.ingest(io.BytesIO(b"abc"), NAME, "revolut-b")
 
-    assert str(excinfo.value) == (
-        "account must be a registered account, got 'revolut-b'"
-    )
     assert excinfo.value.account == "revolut-b"
     assert excinfo.value.registered == (ACCOUNT, "seb-credit")
     assert reader.received == []
@@ -228,9 +225,11 @@ def test_add_account_rejects_a_different_type_for_a_registered_account(
     service: IngestService, repository: TransactionRepository
 ) -> None:
     """The account keeps its type, because its stored exports are of that type."""
-    with pytest.raises(AccountTypeError):
+    with pytest.raises(AccountTypeError) as excinfo:
         service.add_account(CARD.name, AccountType.SEB_DEBIT)
 
+    assert excinfo.value.registered == CARD
+    assert excinfo.value.account_type is AccountType.SEB_DEBIT
     assert CARD in repository.list_accounts()
 
 
@@ -289,16 +288,19 @@ def test_the_same_export_for_another_account_changes_nothing(
 ) -> None:
     """An export belongs to one account, so its money does not count two times.
 
-    The error names the account that has the export.
+    The error gives the stored export, which names its account.
     """
     reader.given_transactions = (make_transaction(),)
     service.add_account("revolut-b", AccountType.REVOLUT)
     service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
     stored = (repository.list_exports(), repository.list_all())
 
-    with pytest.raises(ExportAccountError, match=f"must be '{ACCOUNT}'"):
+    with pytest.raises(ExportAccountError) as excinfo:
         service.ingest(io.BytesIO(b"abc"), "renamed.csv", "revolut-b")
 
+    assert excinfo.value.export.account == ACCOUNT
+    assert excinfo.value.export.name == NAME
+    assert excinfo.value.account == "revolut-b"
     assert (repository.list_exports(), repository.list_all()) == stored
 
 
@@ -598,27 +600,25 @@ def test_a_stored_export_that_cannot_be_read_is_named_and_changes_nothing(
 ) -> None:
     """A new export reader can reject an export that an earlier one accepted.
 
-    A rebuild and an ingest of a good export both fail, and the error names
-    the stored export, not the good one.
+    A rebuild and an ingest of a good export both fail, and the error gives
+    the stored export, not the good one, with the error of the export reader.
     """
     before = IngestService(tuple(map(LineReader, AccountType)), repository, lambda: NOW)
     before.ingest(io.BytesIO(OLD), "old.csv", ACCOUNT)
     state = stored_state(repository)
+    error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty", line=2)
     readers = stub_readers()
-    readers[AccountType.REVOLUT].error = InvalidExportError(
-        AccountType.REVOLUT, "Amount must not be empty", line=2
-    )
+    readers[AccountType.REVOLUT].error = error
     after = IngestService(tuple(readers.values()), repository, lambda: NOW)
-    message = (
-        "cannot read the stored export 'old.csv': revolut, line 2:"
-        " Amount must not be empty"
-    )
 
-    with pytest.raises(StoredExportError, match=message):
+    with pytest.raises(StoredExportError) as rebuild:
         after.rebuild()
-    with pytest.raises(StoredExportError, match=message):
+    with pytest.raises(StoredExportError) as ingest:
         after.ingest(io.BytesIO(b"card"), "card.xlsx", CARD.name)
 
+    for excinfo in (rebuild, ingest):
+        assert excinfo.value.export.name == "old.csv"
+        assert excinfo.value.error is error
     assert stored_state(repository) == state
     assert len(repository.list_exports()) == 1
 
@@ -768,11 +768,14 @@ def test_the_start_of_a_hash_must_name_one_export(
     before = (repository.list_exports(), stored_state(repository))
 
     for start, matches in ((digit, 2), ("not-a-hash", 0), ("", 0)):
-        message = f"got {start!r}, which matches {matches}$"
-        with pytest.raises(UnknownExportError, match=message):
+        with pytest.raises(UnknownExportError) as removal:
             service.remove_export(start)
-        with pytest.raises(UnknownExportError, match=message):
+        with pytest.raises(UnknownExportError) as move:
             service.move_export(start, OTHER.name)
+
+        for excinfo in (removal, move):
+            assert excinfo.value.sha256_start == start
+            assert excinfo.value.matches == matches
 
     assert (repository.list_exports(), stored_state(repository)) == before
 

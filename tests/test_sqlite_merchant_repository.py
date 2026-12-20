@@ -62,7 +62,6 @@ def test_add_alias_to_an_unknown_merchant_changes_nothing(
         repository.add_alias("grocer", "Grocery")
 
     assert excinfo.value.name == "Grocery"
-    assert str(excinfo.value) == "name must be the name of a merchant, got 'Grocery'"
     assert repository.merchant_list().merchants == (
         Merchant("Grocer", frozenset({"grocer"})),
     )
