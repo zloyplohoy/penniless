@@ -3,6 +3,8 @@
 This is the only module that builds concrete adapters.
 """
 
+import argparse
+import os
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -32,7 +34,16 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
 DATABASE_PATH = Path("data") / "penniless.sqlite"
-"""The database file, relative to the current folder."""
+"""The database file, relative to the current folder, if the owner sets no other."""
+
+
+def _database_path() -> Path:
+    return Path(os.environ.get("PENNILESS_DATABASE", DATABASE_PATH))
+
+
+def _credentials_path() -> Path:
+    # systemd sets this variable to a folder that only the service can read
+    return Path(os.environ.get("CREDENTIALS_DIRECTORY", Path("data") / "credentials"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,19 +79,23 @@ def _open_services(database_path: Path) -> Generator[_Services]:
 
 
 def main(
-    argv: Sequence[str] | None = None, *, database_path: Path = DATABASE_PATH
+    argv: Sequence[str] | None = None, *, database_path: Path | None = None
 ) -> int:
     """Build the adapters and the services, and run one command.
 
     Open the database before the command and close it after the command. Help and
     invalid arguments end the process before that, so they make no database file.
     The server command opens no database here, because each request opens its own.
+    The backup commands open none either: a restore replaces the file, and a backup
+    must not run a migration first.
 
     Args:
         argv: The arguments of the command line, without the program name.
             If it is None, main uses the arguments of the process
             (``sys.argv[1:]``). The entry point gives None.
-        database_path: The database file. Tests give a temporary file.
+        database_path: The database file. Tests give a temporary file. If it is
+            None, main uses the environment variable PENNILESS_DATABASE, and
+            without it DATABASE_PATH.
 
     Returns:
         The exit code of the command.
@@ -89,8 +104,11 @@ def main(
         argv = sys.argv[1:]
 
     args = cli.parse(argv)
+    database_path = database_path or _database_path()
     if args.command == "server":
         return _run_server(args.port, database_path)
+    if args.command.startswith("backup "):
+        return _run_backup(args, database_path)
 
     with _open_services(database_path) as services:
         return cli.run(
@@ -109,7 +127,30 @@ def _run_server(port: int, database_path: Path) -> int:
     return 0
 
 
-def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
+def _run_backup(args: argparse.Namespace, database_path: Path) -> int:
+    # The other commands do not need these modules, so they start faster
+    from penniless.adapters.driven.age_encryption import AgeEncryption
+    from penniless.adapters.driven.google_drive import GoogleDriveStorage, GoogleLogin
+    from penniless.adapters.driven.http_alert import HttpAlert
+    from penniless.adapters.driven.sqlite_storage.database_file import (
+        SQLiteDatabaseFile,
+    )
+    from penniless.services.backup_service import BackupService
+
+    credentials = _credentials_path()
+    backup_service = BackupService(
+        SQLiteDatabaseFile(database_path),
+        AgeEncryption(database_path.with_name("backup-key.pub")),
+        GoogleDriveStorage(credentials / "google"),
+        HttpAlert(credentials / "alert"),
+        _now,
+    )
+    return cli.run_backup(
+        args, backup_service=backup_service, storage_login=GoogleLogin()
+    )
+
+
+def web_app(*, database_path: Path | None = None) -> FastAPI:
     """Build the web app, once for each start of the web server.
 
     The server command calls this. `just dev` gives its name to uvicorn, which can
@@ -118,8 +159,8 @@ def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
     Each request opens the database and closes it, as each command does.
 
     Args:
-        database_path: The database file. Tests give a temporary file. The
-            web server gives none.
+        database_path: The database file, as for main. Tests give a temporary
+            file. The web server gives none.
 
     Returns:
         The web app.
@@ -128,9 +169,11 @@ def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
     # the start time of each other command.
     from penniless.adapters.driving import web
 
+    path = database_path or _database_path()
+
     @contextmanager
     def open_report_service() -> Generator[ReportService]:
-        with _open_services(database_path) as services:
+        with _open_services(path) as services:
             yield services.report_service
 
     return web.create_app(open_report_service)

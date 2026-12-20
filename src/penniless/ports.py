@@ -1,7 +1,9 @@
 """Ports. The core uses them, and driven adapters implement them."""
 
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from penniless.domain import (
@@ -660,4 +662,181 @@ class InvalidMerchantListError(Exception):
     error for a bad file. An adapter converts the errors of its libraries and
     of the domain checks to this error with ``raise ... from err``. ``str(error)``
     tells the problem.
+    """
+
+
+class DatabaseFile(Protocol):
+    """Copy the whole database, or replace it.
+
+    A backup holds the bytes that this port gives. The core does not know what
+    is in them.
+    """
+
+    def snapshot(self) -> bytes:
+        """Copy the database at one moment, also while the app uses it.
+
+        The database keeps its schema version. A snapshot never runs a
+        migration.
+
+        Returns:
+            The bytes of the copy.
+
+        Raises:
+            StorageError: If there is no database, or it cannot be read.
+            InvalidBackupError: If the database is damaged.
+        """
+        ...
+
+    def replace(self, content: bytes, timestamp: str) -> Path | None:
+        """Put a snapshot in the place of the database.
+
+        The method checks the snapshot first. If a check fails, the database
+        does not change. The app sees the old database or the new one, and
+        never a part of one.
+
+        Args:
+            content: The bytes that ``snapshot`` gave.
+            timestamp: The time of the change. It names the file that keeps
+                the previous database.
+
+        Returns:
+            The file that has the previous database, or ``None`` if there was
+            no database.
+
+        Raises:
+            InvalidBackupError: If the content is damaged, is not a database
+                of the app, or is from a newer version of the app.
+            StorageError: If the new database cannot be written.
+        """
+        ...
+
+
+class BackupEncryption(Protocol):
+    """Encrypt backups with a public key, and decrypt them with a private key.
+
+    The computer that makes backups stores only the public key, so it cannot
+    read them again. The owner keeps the private key.
+    """
+
+    def new_private_key(self) -> str:
+        """Make a private key. The method does not store it."""
+        ...
+
+    def use_private_key(self, private_key: str) -> None:
+        """Store the public key of a private key, for the next backups.
+
+        Args:
+            private_key: The private key. The method does not store it.
+
+        Raises:
+            InvalidPrivateKeyError: If the text is not a private key.
+            StorageError: If the public key cannot be written.
+        """
+        ...
+
+    def encrypt(self, content: bytes) -> bytes:
+        """Encrypt the content for the owner of the private key.
+
+        Raises:
+            StorageError: If there is no public key yet.
+        """
+        ...
+
+    def decrypt(self, content: bytes, private_key: str) -> bytes:
+        """Decrypt what ``encrypt`` gave.
+
+        Raises:
+            InvalidPrivateKeyError: If the text is not a private key.
+            InvalidBackupError: If the private key is for other backups, or
+                the content is damaged.
+        """
+        ...
+
+
+class BackupStorage(Protocol):
+    """Keep encrypted backups in a place outside this computer.
+
+    The timestamp of a backup is its name. Timestamps sort by time.
+    """
+
+    def store(self, timestamp: str, content: bytes) -> None:
+        """Store a backup, and check that all its bytes arrived.
+
+        Raises:
+            BackupStorageError: If the storage did not store the backup.
+        """
+        ...
+
+    def timestamps(self) -> tuple[str, ...]:
+        """List the stored backups, oldest first.
+
+        Raises:
+            BackupStorageError: If the storage does not answer.
+        """
+        ...
+
+    def load(self, timestamp: str) -> bytes:
+        """Give the bytes of a stored backup.
+
+        Args:
+            timestamp: One of ``timestamps``.
+
+        Raises:
+            BackupStorageError: If the storage did not give all the bytes.
+        """
+        ...
+
+
+class BackupStorageLogin(Protocol):
+    """Get permission from the owner to use a backup storage."""
+
+    def log_in(
+        self, client_id: str, client_secret: str, show: Callable[[str, str], None]
+    ) -> str:
+        """Ask for permission, and wait until the owner gives it.
+
+        Args:
+            client_id: The ID of the client that the owner registered.
+            client_secret: The secret of that client.
+            show: Shows the owner an address to open and a code to enter there.
+
+        Returns:
+            The login, as text. The backup storage reads it later. It is a
+            secret.
+
+        Raises:
+            BackupStorageError: If the owner or the storage refuses.
+        """
+        ...
+
+
+class BackupAlert(Protocol):
+    """Tell a service outside this computer that a backup was made.
+
+    That service sends the owner a message when it hears nothing for too long.
+    Thus the owner also learns about a computer that is off.
+    """
+
+    def backup_made(self) -> None:
+        """Tell that a backup was made.
+
+        Raises:
+            BackupStorageError: If the service does not answer.
+        """
+        ...
+
+
+class InvalidBackupError(Exception):
+    """Tell that a backup cannot be restored, and why."""
+
+
+class InvalidPrivateKeyError(Exception):
+    """Tell that a text is not a private key. The message never has the text."""
+
+
+class BackupStorageError(Exception):
+    """Tell that a service outside this computer failed or refused.
+
+    The core defines this error. An adapter converts the errors of its
+    libraries to this error with ``raise ... from err``.
     """
