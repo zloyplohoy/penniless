@@ -1,0 +1,51 @@
+- name: Add an export of a bank
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    export: "{{ lookup('env', 'PENNILESS_EXPORT') }}"
+    # In memory, so that the file never reaches the SD card
+    folder: /dev/shm/penniless-export
+  tasks:
+    - name: Add the export and delete the copy
+      block:
+        - name: Create a folder in memory
+          ansible.builtin.file:
+            path: "{{ folder }}"
+            state: directory
+            owner: penniless
+            mode: "0700"
+
+        - name: Copy the export
+          ansible.builtin.copy:
+            src: "{{ [lookup('env', 'PENNILESS_FOLDER'), export] | path_join }}"
+            dest: "{{ folder }}/{{ export | basename }}"
+            owner: penniless
+            mode: "0600"
+
+        - name: Add the export
+          ansible.builtin.command:
+            argv:
+              - runuser
+              - --user=penniless
+              - --
+              - env
+              - PENNILESS_DATABASE=/var/lib/penniless/penniless.sqlite
+              - /opt/penniless/bin/penniless
+              - export
+              - add
+              - "{{ folder }}/{{ export | basename }}"
+              - --account
+              - "{{ lookup('env', 'PENNILESS_ACCOUNT') }}"
+          register: result
+          changed_when: true
+
+        - name: Tell the result
+          ansible.builtin.debug:
+            var: result.stdout
+      always:
+        - name: Delete the copy
+          ansible.builtin.file:
+            path: "{{ folder }}"
+            state: absent

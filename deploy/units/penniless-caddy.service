@@ -1,0 +1,21 @@
+[Unit]
+Description=HTTPS for the Penniless web app
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+DynamicUser=yes
+StateDirectory=penniless-caddy
+Environment=XDG_DATA_HOME=/var/lib/penniless-caddy XDG_CONFIG_HOME=/var/lib/penniless-caddy
+Environment=PENNILESS_DOMAIN={{ domain }}
+LoadCredentialEncrypted=godaddy:/etc/credstore.encrypted/godaddy
+ExecStart=/opt/penniless-caddy/caddy run --config /opt/penniless-caddy/Caddyfile
+Restart=on-failure
+RestartSec=5s
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

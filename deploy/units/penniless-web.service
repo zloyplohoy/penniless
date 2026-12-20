@@ -1,0 +1,17 @@
+[Unit]
+Description=Penniless web app
+
+[Service]
+User=penniless
+Environment=PENNILESS_DATABASE=/var/lib/penniless/penniless.sqlite
+ExecStart=/opt/penniless/bin/penniless server
+Restart=always
+RestartSec=5s
+ProtectSystem=strict
+ReadWritePaths=/var/lib/penniless
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

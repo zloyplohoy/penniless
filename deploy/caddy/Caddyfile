@@ -1,0 +1,12 @@
+{$PENNILESS_DOMAIN} {
+	# The app has no sign-in yet, so only the home network and a VPN can use it
+	@outside not remote_ip private_ranges 100.64.0.0/10
+	abort @outside
+
+	tls {
+		dns godaddy {file.{$CREDENTIALS_DIRECTORY}/godaddy}
+		resolvers 1.1.1.1
+		propagation_timeout 10m
+	}
+	reverse_proxy 127.0.0.1:8000
+}
