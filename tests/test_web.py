@@ -102,8 +102,8 @@ def ingest_card_rows(
     def ingest(*card_rows: SheetRow) -> None:
         export = tmp_path / "card.xlsx"
         export.write_bytes(xlsx(export_rows(cards=[(CARD_1, CARDHOLDER_1, card_rows)])))
-        run_command("add-account", "seb-credit", "--type", "seb-credit")
-        run_command("ingest", str(export), "--account", "seb-credit")
+        run_command("account", "add", "seb-credit", "--type", "seb-credit")
+        run_command("export", "add", str(export), "--account", "seb-credit")
 
     return ingest
 
@@ -120,17 +120,17 @@ def ledger_client(
     store has an expense category, so its refund is an expense too. The refund
     of the museum shop has no category, so it is income.
     """
-    run_command("add-account", "revolut", "--type", "revolut")
-    run_command("ingest", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("account", "add", "revolut", "--type", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
     ingest_card_rows(
         data("2026-09-30", "2026-10-01", "GROCERY STORE 12", 330, city="GOTEBORG"),
         data("2026-10-02", "2026-10-03", "GROCERY STORE 12", -24.8, city="GOTEBORG"),
         data("2026-10-05", "2026-10-06", "MUSEUM SHOP", -147.38),
         data("2026-10-07", "2026-10-08", "REVOLUT**1111*", 5000),
     )
-    run_command("add-category", "Food", "--kind", "expense")
-    run_command("alias", "Grocer", "GROCERY STORE 12")
-    run_command("categorize", "Grocer", "Food")
+    run_command("category", "add", "Food", "--kind", "expense")
+    run_command("merchant", "add-alias", "Grocer", "GROCERY STORE 12")
+    run_command("merchant", "set-category", "Grocer", "Food")
     return client
 
 
@@ -207,7 +207,7 @@ def test_home_page_shows_each_transaction_from_new_to_old(
     ]
 
 
-def test_home_page_shows_the_same_kinds_that_report_monthly_sums(
+def test_home_page_shows_the_same_kinds_that_report_by_account_sums(
     ledger_client: TestClient, run_command: Callable[..., str]
 ) -> None:
     """The amounts of the page add up to the cells of the report."""
@@ -216,7 +216,7 @@ def test_home_page_shows_the_same_kinds_that_report_monthly_sums(
         _, _, day, account, _, _, _, kind, amount = row
         sums[str(day)[:7], str(account), str(kind)] += Decimal(str(amount))
 
-    header, *lines = run_command("report", "monthly").splitlines()
+    header, *lines = run_command("report", "by-account").splitlines()
 
     _, _, *kinds = header.split()
     cells = {
@@ -258,7 +258,7 @@ def test_home_page_without_transactions_tells_how_to_add_them(
     page = _Page(response.text)
     assert response.status_code == 200
     assert "There are no transactions yet." in page.text
-    assert "penniless ingest" in page.text
+    assert "penniless export add" in page.text
     assert page.column_names == []
 
 
@@ -289,8 +289,8 @@ def test_server_command_serves_the_database_only_on_this_computer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
 ) -> None:
     """The server gets the app on the same database, on the port of the owner."""
-    run_command("add-account", "revolut", "--type", "revolut")
-    run_command("ingest", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("account", "add", "revolut", "--type", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
     served: list[tuple[int, str, int]] = []
 
     def serve(app: FastAPI, *, host: str, port: int) -> None:

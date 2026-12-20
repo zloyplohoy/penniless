@@ -1,7 +1,7 @@
 """The command line. It is a driving adapter: it calls the core.
 
-The list, accounts and exports commands read the repository port. The other
-commands call a service.
+The transaction list, account list and export list commands read the repository
+port. The other commands call a service.
 """
 
 import argparse
@@ -35,7 +35,7 @@ from penniless.services.merchant_service import (
 )
 from penniless.services.report_service import ReportService
 
-_ADD_CATEGORY = "To add the category, use: penniless add-category NAME --kind KIND"
+_ADD_CATEGORY = "To add the category, use: penniless category add NAME --kind KIND"
 
 
 def _port(text: str) -> int:
@@ -44,156 +44,36 @@ def _port(text: str) -> int:
     raise argparse.ArgumentTypeError(f"{text!r} is not a port from 1 to 65535")
 
 
+type _Commands = argparse._SubParsersAction[argparse.ArgumentParser]
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="penniless",
         description="Penniless is a personal finance app.",
         suggest_on_error=True,
     )
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = _add_commands(parser)
 
-    ingest = commands.add_parser(
-        "ingest", help="Read an export and store its transactions."
+    account = _add_group(commands, "account", "Register accounts and see them.")
+    _build_account_commands(account)
+    export = _add_group(commands, "export", "Ingest and manage the files of a bank.")
+    _build_export_commands(export)
+    transaction = _add_group(
+        commands, "transaction", "See the transactions, or make them again."
     )
-    ingest.add_argument("export", type=Path, help="The path of the export file.")
-    ingest.add_argument(
-        "--account",
-        required=True,
-        help="The account of the transactions in the export. It must be"
-        " registered with add-account.",
+    _build_transaction_commands(transaction)
+    merchant = _add_group(
+        commands, "merchant", "Manage merchants, their aliases and their categories."
     )
+    _build_merchant_commands(merchant)
+    category = _add_group(commands, "category", "Manage categories and their kinds.")
+    _build_category_commands(category)
+    report = _add_group(commands, "report", "Print a table of totals.")
+    _build_report_commands(report)
 
-    add_account = commands.add_parser(
-        "add-account",
-        help="Register an account, so that exports of that account can be ingested.",
-    )
-    add_account.add_argument("account", help="The name of the account.")
-    add_account.add_argument(
-        "--type",
-        required=True,
-        choices=[account_type.value for account_type in AccountType],
-        help="The type of the account. It decides which exports the account"
-        " gets, and it cannot change later.",
-    )
-    commands.add_parser(
-        "accounts", help="Print the registered accounts and their types as a table."
-    )
-
-    commands.add_parser(
-        "rebuild",
-        help="Read all stored exports again, and replace the stored transactions.",
-    )
-    commands.add_parser("list", help="Print all stored transactions.")
-    commands.add_parser(
-        "exports",
-        help="Print the ingested exports and their accounts as a table.",
-    )
-    move_export = commands.add_parser(
-        "move-export",
-        help="Give an ingested export to a different account of the same type, and"
-        " make all transactions again.",
-    )
-    move_export.add_argument(
-        "sha256", help="The hash of the export, or its start as exports prints it."
-    )
-    move_export.add_argument("account", help="The name of the new account.")
-    remove_export = commands.add_parser(
-        "remove-export",
-        help="Delete an ingested export and the transactions that only it gave.",
-    )
-    remove_export.add_argument(
-        "sha256", help="The hash of the export, or its start as exports prints it."
-    )
-    delete_merchant = commands.add_parser(
-        "delete-merchant", help="Delete a merchant and its aliases."
-    )
-    delete_merchant.add_argument("name", help="The name of the merchant.")
-    alias = commands.add_parser(
-        "alias",
-        help="Give a description to a merchant. A new name adds a merchant. A"
-        " description of a different merchant moves.",
-    )
-    alias.add_argument("name", help="The name of the merchant.")
-    alias.add_argument("alias", help="The description, in upper or lower case.")
-    unalias = commands.add_parser(
-        "unalias",
-        help="Take a description from its merchant. A merchant without"
-        " descriptions is deleted.",
-    )
-    unalias.add_argument("alias", help="The description.")
-    add_category = commands.add_parser("add-category", help="Add a category.")
-    add_category.add_argument("name", help="The name of the category.")
-    add_category.add_argument(
-        "--kind",
-        required=True,
-        choices=[kind.value for kind in Kind],
-        help="The kind of the transactions of the category. A refund in an expense"
-        " category makes the expense smaller.",
-    )
-    set_kind = commands.add_parser(
-        "set-kind",
-        help="Give a category a kind. It replaces the kind that the category has.",
-    )
-    set_kind.add_argument("category", help="The name of the category.")
-    set_kind.add_argument(
-        "kind",
-        choices=[kind.value for kind in Kind],
-        help="The kind of the transactions of the category.",
-    )
-    delete_category = commands.add_parser(
-        "delete-category",
-        help="Delete a category. Its merchants stay, without a category.",
-    )
-    delete_category.add_argument("name", help="The name of the category.")
-    categorize = commands.add_parser(
-        "categorize",
-        help="Give a merchant a category. It replaces the category that the"
-        " merchant has.",
-    )
-    categorize.add_argument("merchant", help="The name of the merchant.")
-    categorize.add_argument("category", help="The name of the category.")
-    uncategorize = commands.add_parser(
-        "uncategorize", help="Take the category from a merchant."
-    )
-    uncategorize.add_argument("merchant", help="The name of the merchant.")
-    commands.add_parser(
-        "categories",
-        help="Print each category, its number of merchants and its number of"
-        " transactions as a table.",
-    )
-    commands.add_parser(
-        "merchants",
-        help="Print each merchant, its category, its number of aliases and its"
-        " number of transactions as a table.",
-    )
-    export_merchants = commands.add_parser(
-        "export-merchants",
-        help="Write the categories, and the merchants with their aliases, to a"
-        " backup file.",
-    )
-    export_merchants.add_argument(
-        "file", type=Path, help="The path of the file. An existing file is replaced."
-    )
-    import_merchants = commands.add_parser(
-        "import-merchants",
-        help="Replace all categories, merchants and aliases with those of a"
-        " backup file.",
-    )
-    import_merchants.add_argument("file", type=Path, help="The path of the file.")
-
-    report = commands.add_parser("report", help="Print a report as a table.")
-    report.add_argument(
-        "report",
-        choices=["monthly", "categories", "uncategorized"],
-        help="monthly: the income, the expense and the transfers of each account"
-        " in each month. categories: the income, the expense and their total for"
-        " each category in each month, without transfers. uncategorized: the"
-        " merchants without a category, the largest spend first, without"
-        " transfers.",
-    )
-
-    server = commands.add_parser(
-        "server", help="Start the web app on this computer. Ctrl+C stops it."
+    server = _add_command(
+        commands, "server", "Start the web app on this computer. Ctrl+C stops it."
     )
     server.add_argument(
         "--port",
@@ -202,6 +82,202 @@ def _build_parser() -> argparse.ArgumentParser:
         help="The port of the web app. The default is %(default)s.",
     )
     return parser
+
+
+def _add_commands(parser: argparse.ArgumentParser) -> _Commands:
+    # argparse must accept a missing command, so that parse can print the help
+    # of the parser that misses it.
+    parser.set_defaults(command=None, incomplete=parser)
+    return parser.add_subparsers(
+        title="commands",
+        metavar="COMMAND",
+        help="To see more about a command, add --help after it.",
+    )
+
+
+def _add_group(commands: _Commands, name: str, summary: str) -> _Commands:
+    return _add_commands(
+        commands.add_parser(
+            name, help=summary, description=summary, suggest_on_error=True
+        )
+    )
+
+
+def _add_command(
+    commands: _Commands, name: str, summary: str
+) -> argparse.ArgumentParser:
+    command = commands.add_parser(name, help=summary, description=summary)
+    # The name of the program is first in prog. The rest is the full command,
+    # such as "merchant remove".
+    command.set_defaults(command=command.prog.removeprefix("penniless "))
+    return command
+
+
+def _build_account_commands(account: _Commands) -> None:
+    add = _add_command(
+        account,
+        "add",
+        "Register an account, so that exports of that account can be ingested.",
+    )
+    add.add_argument("account", help="The name of the account.")
+    add.add_argument(
+        "--type",
+        required=True,
+        choices=[account_type.value for account_type in AccountType],
+        help="The type of the account. It decides which exports the account"
+        " gets, and it cannot change later.",
+    )
+    _add_command(
+        account, "list", "Print the registered accounts and their types as a table."
+    )
+
+
+def _build_export_commands(export: _Commands) -> None:
+    add = _add_command(export, "add", "Read an export and store its transactions.")
+    add.add_argument("export", type=Path, help="The path of the export file.")
+    add.add_argument(
+        "--account",
+        required=True,
+        help="The account of the transactions in the export. It must be"
+        " registered with account add.",
+    )
+    _add_command(
+        export, "list", "Print the ingested exports and their accounts as a table."
+    )
+    move = _add_command(
+        export,
+        "move",
+        "Give an ingested export to a different account of the same type, and"
+        " make all transactions again.",
+    )
+    move.add_argument(
+        "sha256", help="The hash of the export, or its start as export list prints it."
+    )
+    move.add_argument("account", help="The name of the new account.")
+    remove = _add_command(
+        export,
+        "remove",
+        "Remove an ingested export and the transactions that only it gave.",
+    )
+    remove.add_argument(
+        "sha256", help="The hash of the export, or its start as export list prints it."
+    )
+
+
+def _build_transaction_commands(transaction: _Commands) -> None:
+    _add_command(transaction, "list", "Print all stored transactions.")
+    _add_command(
+        transaction,
+        "rebuild",
+        "Read all stored exports again, and replace the stored transactions.",
+    )
+
+
+def _build_merchant_commands(merchant: _Commands) -> None:
+    _add_command(
+        merchant,
+        "list",
+        "Print each merchant, its category, its number of aliases and its"
+        " number of transactions as a table.",
+    )
+    remove = _add_command(merchant, "remove", "Remove a merchant and its aliases.")
+    remove.add_argument("name", help="The name of the merchant.")
+    add_alias = _add_command(
+        merchant,
+        "add-alias",
+        "Give a description to a merchant. A new name adds a merchant. A"
+        " description of a different merchant moves.",
+    )
+    add_alias.add_argument("name", help="The name of the merchant.")
+    add_alias.add_argument("alias", help="The description, in upper or lower case.")
+    remove_alias = _add_command(
+        merchant,
+        "remove-alias",
+        "Take a description from its merchant. A merchant without descriptions"
+        " is removed.",
+    )
+    remove_alias.add_argument("alias", help="The description.")
+    set_category = _add_command(
+        merchant,
+        "set-category",
+        "Give a merchant a category. It replaces the category that the merchant has.",
+    )
+    set_category.add_argument("merchant", help="The name of the merchant.")
+    set_category.add_argument("category", help="The name of the category.")
+    unset_category = _add_command(
+        merchant, "unset-category", "Take the category from a merchant."
+    )
+    unset_category.add_argument("merchant", help="The name of the merchant.")
+    export = _add_command(
+        merchant,
+        "export",
+        "Write the categories, and the merchants with their aliases, to a backup file.",
+    )
+    export.add_argument(
+        "file", type=Path, help="The path of the file. An existing file is replaced."
+    )
+    import_ = _add_command(
+        merchant,
+        "import",
+        "Replace all categories, merchants and aliases with those of a backup file.",
+    )
+    import_.add_argument("file", type=Path, help="The path of the file.")
+
+
+def _build_category_commands(category: _Commands) -> None:
+    add = _add_command(category, "add", "Add a category.")
+    add.add_argument("name", help="The name of the category.")
+    add.add_argument(
+        "--kind",
+        required=True,
+        choices=[kind.value for kind in Kind],
+        help="The kind of the transactions of the category. A refund in an expense"
+        " category makes the expense smaller.",
+    )
+    _add_command(
+        category,
+        "list",
+        "Print each category, its number of merchants and its number of"
+        " transactions as a table.",
+    )
+    set_kind = _add_command(
+        category,
+        "set-kind",
+        "Give a category a kind. It replaces the kind that the category has.",
+    )
+    set_kind.add_argument("category", help="The name of the category.")
+    set_kind.add_argument(
+        "kind",
+        choices=[kind.value for kind in Kind],
+        help="The kind of the transactions of the category.",
+    )
+    remove = _add_command(
+        category,
+        "remove",
+        "Remove a category. Its merchants stay, without a category.",
+    )
+    remove.add_argument("name", help="The name of the category.")
+
+
+def _build_report_commands(report: _Commands) -> None:
+    _add_command(
+        report,
+        "by-account",
+        "Print the income, the expense and the transfers of each account in each"
+        " month.",
+    )
+    _add_command(
+        report,
+        "by-category",
+        "Print the income, the expense and their total for each category in each"
+        " month, without transfers.",
+    )
+    _add_command(
+        report,
+        "uncategorized-merchants",
+        "Print the merchants without a category, the largest spend first, without"
+        " transfers.",
+    )
 
 
 def _print_error(message: str) -> None:
@@ -220,9 +296,14 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     Raises:
         SystemExit: If the arguments are not valid, with the exit code 2,
             or after the help text, with the exit code 0. argparse prints
-            the message.
+            the message. If a command is missing, the help text goes to
+            stderr and the exit code is 2.
     """
-    return _build_parser().parse_args(argv)
+    args = _build_parser().parse_args(argv)
+    if args.command is None:
+        args.incomplete.print_help(sys.stderr)
+        args.incomplete.exit(2)
+    return args
 
 
 def run(
@@ -241,12 +322,12 @@ def run(
 
     Args:
         args: The command and its arguments, from parse.
-        ingest_service: The service that the ingest, rebuild, add-account,
-            move-export and remove-export commands use.
-        transaction_repository: The repository that the list, exports and
-            accounts commands read.
-        report_service: The service that the report, merchants and categories
-            commands use.
+        ingest_service: The service that the commands that change accounts,
+            exports or transactions use.
+        transaction_repository: The repository that the transaction list, export
+            list and account list commands read.
+        report_service: The service that the report, merchant list and category
+            list commands use.
         merchant_service: The service that the commands that change or back up
             the merchant list use.
 
@@ -254,50 +335,50 @@ def run(
         The exit code. 0 tells that the command was successful.
     """
     try:
-        if args.command == "add-account":
+        if args.command == "account add":
             return _add_account(args.account, AccountType(args.type), ingest_service)
-        if args.command == "accounts":
+        if args.command == "account list":
             return _accounts(transaction_repository)
-        if args.command == "rebuild":
+        if args.command == "transaction rebuild":
             return _rebuild(ingest_service)
-        if args.command == "list":
+        if args.command == "transaction list":
             return _list(transaction_repository)
-        if args.command == "exports":
+        if args.command == "export list":
             return _exports(transaction_repository)
-        if args.command == "move-export":
+        if args.command == "export move":
             return _move_export(args.sha256, args.account, ingest_service)
-        if args.command == "remove-export":
+        if args.command == "export remove":
             return _remove_export(args.sha256, ingest_service)
-        if args.command == "delete-merchant":
-            return _delete_merchant(args.name, merchant_service)
-        if args.command == "alias":
-            return _alias(args.name, args.alias, merchant_service)
-        if args.command == "unalias":
-            return _unalias(args.alias, merchant_service)
-        if args.command == "add-category":
+        if args.command == "merchant remove":
+            return _remove_merchant(args.name, merchant_service)
+        if args.command == "merchant add-alias":
+            return _add_alias(args.name, args.alias, merchant_service)
+        if args.command == "merchant remove-alias":
+            return _remove_alias(args.alias, merchant_service)
+        if args.command == "category add":
             return _add_category(args.name, Kind(args.kind), merchant_service)
-        if args.command == "set-kind":
+        if args.command == "category set-kind":
             return _set_kind(args.category, Kind(args.kind), merchant_service)
-        if args.command == "delete-category":
-            return _delete_category(args.name, merchant_service)
-        if args.command == "categorize":
+        if args.command == "category remove":
+            return _remove_category(args.name, merchant_service)
+        if args.command == "merchant set-category":
             return _categorize(args.merchant, args.category, merchant_service)
-        if args.command == "uncategorize":
+        if args.command == "merchant unset-category":
             return _categorize(args.merchant, None, merchant_service)
-        if args.command == "categories":
+        if args.command == "category list":
             return _categories(report_service)
-        if args.command == "merchants":
+        if args.command == "merchant list":
             return _merchants(report_service)
-        if args.command == "export-merchants":
+        if args.command == "merchant export":
             return _export_merchants(args.file, merchant_service)
-        if args.command == "import-merchants":
+        if args.command == "merchant import":
             return _import_merchants(args.file, merchant_service)
-        if args.command == "report" and args.report == "categories":
-            return _report_categories(report_service)
-        if args.command == "report" and args.report == "uncategorized":
-            return _report_uncategorized(report_service)
-        if args.command == "report":
-            return _report_monthly(report_service)
+        if args.command == "report by-category":
+            return _report_by_category(report_service)
+        if args.command == "report uncategorized-merchants":
+            return _report_uncategorized_merchants(report_service)
+        if args.command == "report by-account":
+            return _report_by_account(report_service)
         return _ingest(args.export, args.account, ingest_service)
     except StorageError as err:
         _print_error(str(err))
@@ -405,23 +486,23 @@ def _unknown_account(err: UnknownAccountError) -> str:
     registered = ", ".join(err.registered) or "none"
     return (
         f"{err}. Registered accounts: {registered}."
-        " To add one, use: penniless add-account NAME --type TYPE"
+        " To add one, use: penniless account add NAME --type TYPE"
     )
 
 
-def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
+def _remove_merchant(name: str, merchant_service: MerchantService) -> int:
     deleted = merchant_service.delete_merchant(name)
 
     if not deleted:
         _print_error(
-            f"failed to delete the merchant: no merchant has the name {name!r}"
+            f"failed to remove the merchant: no merchant has the name {name!r}"
         )
         return 1
-    print(f"deleted the merchant {name!r} and its aliases")
+    print(f"removed the merchant {name!r} and its aliases")
     return 0
 
 
-def _alias(name: str, alias: str, merchant_service: MerchantService) -> int:
+def _add_alias(name: str, alias: str, merchant_service: MerchantService) -> int:
     try:
         moved = merchant_service.add_alias(name, alias)
     except InvalidInputError as err:
@@ -433,7 +514,7 @@ def _alias(name: str, alias: str, merchant_service: MerchantService) -> int:
     return 0
 
 
-def _unalias(alias: str, merchant_service: MerchantService) -> int:
+def _remove_alias(alias: str, merchant_service: MerchantService) -> int:
     removed = merchant_service.remove_alias(alias)
 
     if removed is None:
@@ -446,7 +527,7 @@ def _unalias(alias: str, merchant_service: MerchantService) -> int:
 def _deleted(removed: RemovedAlias | None) -> str:
     if removed is None or not removed.merchant_deleted:
         return ""
-    return f". Deleted the merchant {removed.merchant!r}, which has no more aliases"
+    return f". Removed the merchant {removed.merchant!r}, which has no more aliases"
 
 
 def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> int:
@@ -456,7 +537,9 @@ def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> i
         _print_error(str(err))
         return 2
     except CategoryKindError as err:
-        _print_error(f"{err}. To change it, use: penniless set-kind CATEGORY KIND")
+        _print_error(
+            f"{err}. To change it, use: penniless category set-kind CATEGORY KIND"
+        )
         return 1
 
     print(
@@ -478,15 +561,15 @@ def _set_kind(name: str, kind: Kind, merchant_service: MerchantService) -> int:
     return 0
 
 
-def _delete_category(name: str, merchant_service: MerchantService) -> int:
+def _remove_category(name: str, merchant_service: MerchantService) -> int:
     deleted = merchant_service.delete_category(name)
 
     if not deleted:
         _print_error(
-            f"failed to delete the category: no category has the name {name!r}"
+            f"failed to remove the category: no category has the name {name!r}"
         )
         return 1
-    print(f"deleted the category {name!r}. Its merchants stay, without a category")
+    print(f"removed the category {name!r}. Its merchants stay, without a category")
     return 0
 
 
@@ -498,7 +581,7 @@ def _categorize(
     except UnknownMerchantError as err:
         _print_error(
             f"failed to set the category: {err}. To see the merchants, use:"
-            " penniless merchants"
+            " penniless merchant list"
         )
         return 1
     except UnknownCategoryError as err:
@@ -594,7 +677,7 @@ def _count(number: int, noun: str, plural: str | None = None) -> str:
     return f"{number} {plural or noun + 's'}"
 
 
-def _report_monthly(report_service: ReportService) -> int:
+def _report_by_account(report_service: ReportService) -> int:
     monthly_totals = report_service.monthly_totals()
 
     rows = [
@@ -617,7 +700,7 @@ def _report_monthly(report_service: ReportService) -> int:
     return 0
 
 
-def _report_categories(report_service: ReportService) -> int:
+def _report_by_category(report_service: ReportService) -> int:
     rows = [
         (
             f"{item.month:%Y-%m}",
@@ -636,7 +719,7 @@ def _report_categories(report_service: ReportService) -> int:
     return 0
 
 
-def _report_uncategorized(report_service: ReportService) -> int:
+def _report_uncategorized_merchants(report_service: ReportService) -> int:
     rows = [
         (
             item.merchant,

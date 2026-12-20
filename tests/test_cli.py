@@ -48,7 +48,7 @@ def database(connection: sqlite3.Connection) -> sqlite3.Connection:
 def test_ingest_prints_the_counts_and_the_total(
     database: sqlite3.Connection, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The ingest command prints the report of the service and returns 0.
+    """The export add command prints the report of the service and returns 0.
 
     A later export of the fixture renames the 2 Transit transactions and adds
     one new transaction, so each count has a different number.
@@ -60,10 +60,10 @@ def test_ingest_prints_the_counts_and_the_total(
         "-45.00,0.00,SEK,COMPLETED,9409.59\n",
         encoding="utf-8",
     )
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["ingest", str(later), "--account", ACCOUNT], database)
+    exit_code = run_cli(["export", "add", str(later), "--account", ACCOUNT], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -74,20 +74,42 @@ def test_ingest_prints_the_counts_and_the_total(
 def test_ingest_without_account_is_a_usage_error(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The ingest command requires --account. Argparse exits with code 2."""
+    """The export add command requires --account. Argparse exits with code 2."""
     with pytest.raises(SystemExit) as excinfo:
-        run_cli(["ingest", str(FIXTURE)], connection)
+        run_cli(["export", "add", str(FIXTURE)], connection)
 
     assert excinfo.value.code == 2
     assert "--account" in capsys.readouterr().err
 
 
-def test_no_command_is_a_usage_error(connection: sqlite3.Connection) -> None:
-    """A call without a command exits with code 2 and does not succeed silently."""
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["account"],
+        ["export"],
+        ["transaction"],
+        ["merchant"],
+        ["category"],
+        ["report"],
+    ],
+    ids=" ".join,
+)
+def test_a_missing_command_prints_the_help_and_is_a_usage_error(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """The exit code is 2, and stderr has the --help text of the same level."""
+    with pytest.raises(SystemExit, match="0"):
+        run_cli([*argv, "--help"], connection)
+    help_text = capsys.readouterr().out
+
     with pytest.raises(SystemExit) as excinfo:
-        run_cli([], connection)
+        run_cli(argv, connection)
 
     assert excinfo.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == help_text
 
 
 def test_bad_export_prints_the_error_and_returns_1(
@@ -99,7 +121,9 @@ def test_bad_export_prints_the_error_and_returns_1(
     export_path = tmp_path / "bad.csv"
     export_path.write_text("Type,Product\nCard Payment\n")
 
-    exit_code = run_cli(["ingest", str(export_path), "--account", ACCOUNT], database)
+    exit_code = run_cli(
+        ["export", "add", str(export_path), "--account", ACCOUNT], database
+    )
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -124,7 +148,9 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     (tmp_path / "folder").mkdir()
     export_path = tmp_path / name
 
-    exit_code = run_cli(["ingest", str(export_path), "--account", ACCOUNT], database)
+    exit_code = run_cli(
+        ["export", "add", str(export_path), "--account", ACCOUNT], database
+    )
 
     captured = capsys.readouterr()
     assert exit_code == 2
@@ -157,7 +183,7 @@ def test_oserror_after_the_open_is_not_caught(database: sqlite3.Connection) -> N
     """
     with pytest.raises(OSError, match="disk full"):
         run_cli(
-            ["ingest", str(FIXTURE), "--account", ACCOUNT],
+            ["export", "add", str(FIXTURE), "--account", ACCOUNT],
             database,
             FailingRepository(database),
         )
@@ -170,7 +196,7 @@ def test_a_storage_error_prints_the_error_and_returns_1(
 
     All commands share one handler, so one command shows it.
     """
-    exit_code = run_cli(["list"], closed)
+    exit_code = run_cli(["transaction", "list"], closed)
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -184,11 +210,11 @@ def test_a_storage_error_prints_the_error_and_returns_1(
 def test_rebuild_prints_the_counts(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The rebuild command prints the count of transactions and of exports."""
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    """The command prints the count of transactions and of exports."""
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["rebuild"], database)
+    exit_code = run_cli(["transaction", "rebuild"], database)
 
     assert exit_code == 0
     assert (
@@ -213,7 +239,7 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
             (),
         )
 
-    exit_code = run_cli(["rebuild"], database)
+    exit_code = run_cli(["transaction", "rebuild"], database)
 
     captured = capsys.readouterr()
     assert exit_code == 1
@@ -228,7 +254,7 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
 def test_list_prints_each_stored_transaction_and_the_count(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The list command prints one line for each transaction, then the count."""
+    """The command prints one line for each transaction, then the count."""
     with SQLiteTransactionRepository(database).exclusive_change() as change:
         change.add_export(
             IngestedExport(
@@ -259,7 +285,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
             (),
         )
 
-    exit_code = run_cli(["list"], database)
+    exit_code = run_cli(["transaction", "list"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -282,10 +308,10 @@ def test_exports_prints_each_ingested_file_once(
         for export in (FIXTURE, OVERLAP_FIXTURE)
     ]
     for export in (FIXTURE, OVERLAP_FIXTURE):
-        run_cli(["ingest", str(export), "--account", ACCOUNT], database)
+        run_cli(["export", "add", str(export), "--account", ACCOUNT], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["exports"], database)
+    exit_code = run_cli(["export", "list"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -304,14 +330,14 @@ def test_report_with_an_unknown_name_is_a_usage_error(
         run_cli(["report", "yearly"], connection)
 
     assert excinfo.value.code == 2
-    assert "monthly" in capsys.readouterr().err
+    assert "by-account" in capsys.readouterr().err
 
 
 def test_add_account_registers_the_account_one_time(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The second add of the same account tells that it is registered already."""
-    command = ["add-account", "seb-debit", "--type", "seb-debit"]
+    command = ["account", "add", "seb-debit", "--type", "seb-debit"]
 
     exit_codes = [run_cli(command, connection) for _ in range(2)]
 
@@ -326,7 +352,7 @@ def test_add_account_with_a_blank_name_is_a_usage_error(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A blank name prints the rule of the service and returns 2."""
-    exit_code = run_cli(["add-account", " ", "--type", "revolut"], connection)
+    exit_code = run_cli(["account", "add", " ", "--type", "revolut"], connection)
 
     assert exit_code == 2
     assert capsys.readouterr().err == (
@@ -340,16 +366,20 @@ def test_add_account_with_a_blank_name_is_a_usage_error(
         (
             SQLiteTransactionRepository,
             "add_account",
-            ["add-account", "seb", "--type", "seb-debit"],
+            ["account", "add", "seb", "--type", "seb-debit"],
         ),
-        (SQLiteMerchantRepository, "add_alias", ["alias", "Grocer", "GROCER 12"]),
+        (
+            SQLiteMerchantRepository,
+            "add_alias",
+            ["merchant", "add-alias", "Grocer", "GROCER 12"],
+        ),
         (
             SQLiteMerchantRepository,
             "add_category",
-            ["add-category", "Food", "--kind", "expense"],
+            ["category", "add", "Food", "--kind", "expense"],
         ),
     ],
-    ids=["add-account", "alias", "add-category"],
+    ids=["account add", "merchant add-alias", "category add"],
 )
 def test_a_value_error_from_a_bug_is_not_caught(
     connection: sqlite3.Connection,
@@ -373,10 +403,10 @@ def test_accounts_prints_each_registered_account_and_its_type(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The table has one line for each account with its type, sorted by name."""
-    run_cli(["add-account", "seb", "--type", "seb-debit"], database)
+    run_cli(["account", "add", "seb", "--type", "seb-debit"], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["accounts"], database)
+    exit_code = run_cli(["account", "list"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -388,7 +418,7 @@ def test_add_account_with_a_different_type_prints_the_error_and_returns_1(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The type of a registered account does not change."""
-    exit_code = run_cli(["add-account", ACCOUNT, "--type", "seb-debit"], database)
+    exit_code = run_cli(["account", "add", ACCOUNT, "--type", "seb-debit"], database)
 
     assert exit_code == 1
     assert capsys.readouterr().err == (
@@ -402,7 +432,7 @@ def test_add_account_with_an_unknown_type_names_the_types(
 ) -> None:
     """Argparse rejects a type that is not known, with code 2."""
     with pytest.raises(SystemExit) as excinfo:
-        run_cli(["add-account", "x", "--type", "swedbank"], connection)
+        run_cli(["account", "add", "x", "--type", "swedbank"], connection)
 
     assert excinfo.value.code == 2
     error = capsys.readouterr().err
@@ -413,11 +443,13 @@ def test_ingest_of_an_export_of_another_account_prints_that_account(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The error tells which account has the export already."""
-    run_cli(["add-account", "revolut-b", "--type", "revolut"], database)
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["account", "add", "revolut-b", "--type", "revolut"], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["ingest", str(FIXTURE), "--account", "revolut-b"], database)
+    exit_code = run_cli(
+        ["export", "add", str(FIXTURE), "--account", "revolut-b"], database
+    )
 
     assert exit_code == 1
     assert capsys.readouterr().err == (
@@ -431,13 +463,15 @@ def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The error of a misspelled account tells how to fix it."""
-    exit_code = run_cli(["ingest", str(FIXTURE), "--account", "revolut-mian"], database)
+    exit_code = run_cli(
+        ["export", "add", str(FIXTURE), "--account", "revolut-mian"], database
+    )
 
     assert exit_code == 1
     assert capsys.readouterr().err == (
         f"penniless: failed to ingest {FIXTURE}: account must be a registered"
         f" account, got 'revolut-mian'. Registered accounts: {ACCOUNT}. To add"
-        " one, use: penniless add-account NAME --type TYPE\n"
+        " one, use: penniless account add NAME --type TYPE\n"
     )
 
 
@@ -445,7 +479,7 @@ def test_ingest_without_registered_accounts_tells_that_there_are_none(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The first ingest of a new database names no registered accounts."""
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], connection)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], connection)
 
     assert "Registered accounts: none." in capsys.readouterr().err
 
@@ -453,13 +487,13 @@ def test_ingest_without_registered_accounts_tells_that_there_are_none(
 def test_move_export_prints_both_accounts(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The command takes the start of the hash that the exports command prints."""
-    run_cli(["add-account", "revolut-b", "--type", "revolut"], database)
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    """The command takes the start of the hash that export list prints."""
+    run_cli(["account", "add", "revolut-b", "--type", "revolut"], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 
-    exit_code = run_cli(["move-export", start, "revolut-b"], database)
+    exit_code = run_cli(["export", "move", start, "revolut-b"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -471,12 +505,12 @@ def test_remove_export_prints_the_removed_export(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """After the command, the list has no transactions."""
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 
-    exit_code = run_cli(["remove-export", start], database)
-    run_cli(["list"], database)
+    exit_code = run_cli(["export", "remove", start], database)
+    run_cli(["transaction", "list"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -489,26 +523,26 @@ def test_remove_export_prints_the_removed_export(
     ("command", "message"),
     [
         pytest.param(
-            ["move-export", "START", "card"],
+            ["export", "move", "START", "card"],
             "failed to move the export: cannot read the stored export"
             " 'revolut-export.csv': seb-credit: ",
             id="move-to-another-type",
         ),
         pytest.param(
-            ["move-export", "START", "nobody"],
+            ["export", "move", "START", "nobody"],
             "failed to move the export: account must be a registered account, got"
             " 'nobody'. Registered accounts: card, revolut-main. To add one, use:"
-            " penniless add-account NAME --type TYPE",
+            " penniless account add NAME --type TYPE",
             id="move-to-an-unknown-account",
         ),
         pytest.param(
-            ["move-export", "x", "card"],
+            ["export", "move", "x", "card"],
             "failed to move the export: sha256 must be the start of the hash of"
             " exactly one stored export, got 'x', which matches 0",
             id="move-an-unknown-export",
         ),
         pytest.param(
-            ["remove-export", "x"],
+            ["export", "remove", "x"],
             "failed to remove the export: sha256 must be the start of the hash of"
             " exactly one stored export, got 'x', which matches 0",
             id="remove-an-unknown-export",
@@ -522,8 +556,8 @@ def test_a_bad_move_or_removal_prints_the_error_and_returns_1(
     message: str,
 ) -> None:
     """The error is one line on stderr. The export stays."""
-    run_cli(["add-account", "card", "--type", "seb-credit"], database)
-    run_cli(["ingest", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["account", "add", "card", "--type", "seb-credit"], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 

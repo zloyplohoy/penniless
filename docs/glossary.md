@@ -8,7 +8,7 @@ depends on something still Open, it is marked **(provisional)**.
 
 | Term | Meaning | Avoid |
 |---|---|---|
-| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. An account must be registered with its account type (`add-account`) before an export of it can be ingested. | wallet, card (for the account), source |
+| **account** | A place that holds money or debt and has its own balance: a bank account or a credit card account. A transaction belongs to exactly one account. An account must be registered with its account type (`account add`) before an export of it can be ingested. | wallet, card (for the account), source |
 | **account type** | Revolut, SEB debit or SEB credit. It decides which export reader reads the exports of an account. The owner gives it when the account is registered, and it does not change. It names the kind of account, not a file format. | source (for the type in code), kind (kind is income, expense or transfer) |
 | **card** | A payment card of an account. One account can have several cards, for example one SEB credit card for each cardholder. A transaction belongs to the account, not to the card. | account (for the card) |
 | **transaction** | One movement of money on one account, in the core convention. | row (a row is a line in a source file), entry, record, payment, database transaction (a group of database changes) |
