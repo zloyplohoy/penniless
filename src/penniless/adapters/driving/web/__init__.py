@@ -15,6 +15,8 @@ from starlette.datastructures import URL
 from penniless.domain import Kind
 from penniless.ports import (
     InvalidExportError,
+    MerchantExistsError,
+    RemovedAlias,
     StorageError,
     TransactionRepository,
     UnknownCategoryError,
@@ -27,7 +29,11 @@ from penniless.services.ingest_service import (
     UnknownAccountError,
 )
 from penniless.services.invalid_input import InvalidInputError
-from penniless.services.merchant_service import CategoryKindError, MerchantService
+from penniless.services.merchant_service import (
+    CategoryKindError,
+    MerchantService,
+    UnknownMerchantError,
+)
 from penniless.services.report_service import ReportService
 
 _FOLDER = Path(__file__).parent
@@ -220,7 +226,157 @@ def _pages(open_services: Callable[[], AbstractContextManager[Services]]) -> API
                 )
         return _see_other(request.url_for("categories"))
 
+    @pages.get("/merchants")
+    def merchants(request: Request) -> HTMLResponse:
+        with open_services() as services:
+            return _merchants_page(request, services)
+
+    @pages.post("/merchants/add-alias")
+    def add_alias_on_merchants_page(
+        request: Request, name: Annotated[str, Form()], alias: Annotated[str, Form()]
+    ) -> Response:
+        with open_services() as services:
+            try:
+                moved = services.merchant_service.add_alias(name, alias)
+            except InvalidInputError as err:
+                return _merchants_page(
+                    request,
+                    services,
+                    error=f"Failed to add the alias: {err}",
+                    status_code=422,
+                    entered={"name": name, "alias": alias},
+                )
+        return _see_other(_merchant_url(request, name, moved))
+
+    # The name of a merchant is in the query and not in the path, because a name
+    # can have a slash.
+    @pages.get("/merchant")
+    def merchant(
+        request: Request,
+        name: str,
+        moved_from: str | None = None,
+        deleted: bool = False,
+    ) -> HTMLResponse:
+        with open_services() as services:
+            return _merchant_page(
+                request, services, name, moved_from=moved_from, deleted=deleted
+            )
+
+    @pages.post("/merchant/set-category")
+    def set_category(
+        request: Request,
+        name: Annotated[str, Form()],
+        category: Annotated[str | None, Form()] = None,
+    ) -> Response:
+        # A browser sends an empty text for "No category", and FastAPI then gives
+        # the default.
+        with open_services() as services:
+            try:
+                services.merchant_service.set_category(name, category)
+            except (UnknownMerchantError, UnknownCategoryError) as err:
+                return _merchant_page(
+                    request,
+                    services,
+                    name,
+                    error=f"Failed to set the category: {err}",
+                    status_code=422,
+                )
+        return _see_other(_merchant_url(request, name))
+
+    @pages.post("/merchant/rename")
+    def rename_merchant(
+        request: Request,
+        name: Annotated[str, Form()],
+        new_name: Annotated[str, Form()],
+    ) -> Response:
+        existing = None
+        with open_services() as services:
+            try:
+                services.merchant_service.rename_merchant(name, new_name)
+            except (InvalidInputError, UnknownMerchantError) as err:
+                error, status_code = f"Failed to rename the merchant: {err}", 422
+            except MerchantExistsError as err:
+                error, status_code = f"Failed to rename the merchant: {err}.", 409
+                existing = new_name
+            else:
+                return _see_other(_merchant_url(request, new_name))
+            return _merchant_page(
+                request,
+                services,
+                name,
+                error=error,
+                status_code=status_code,
+                entered={"new_name": new_name},
+                existing=existing,
+            )
+
+    @pages.post("/merchant/add-alias")
+    def add_alias(
+        request: Request, name: Annotated[str, Form()], alias: Annotated[str, Form()]
+    ) -> Response:
+        with open_services() as services:
+            try:
+                moved = services.merchant_service.add_alias(name, alias)
+            except InvalidInputError as err:
+                return _merchant_page(
+                    request,
+                    services,
+                    name,
+                    error=f"Failed to add the alias: {err}",
+                    status_code=422,
+                    entered={"alias": alias},
+                )
+        return _see_other(_merchant_url(request, name, moved))
+
+    @pages.post("/merchant/remove-alias")
+    def remove_alias(
+        request: Request, name: Annotated[str, Form()], alias: Annotated[str, Form()]
+    ) -> Response:
+        with open_services() as services:
+            removed = services.merchant_service.remove_alias(alias)
+            if removed is None:
+                return _merchant_page(
+                    request,
+                    services,
+                    name,
+                    error=(
+                        "Failed to remove the alias: no merchant has the alias"
+                        f" {alias!r}"
+                    ),
+                    status_code=404,
+                )
+        if removed.merchant_deleted:
+            return _see_other(request.url_for("merchants"))
+        return _see_other(_merchant_url(request, name))
+
+    @pages.post("/merchant/delete")
+    def delete_merchant(request: Request, name: Annotated[str, Form()]) -> Response:
+        with open_services() as services:
+            if not services.merchant_service.delete_merchant(name):
+                return _merchant_page(
+                    request,
+                    services,
+                    name,
+                    error=(
+                        "Failed to delete the merchant: no merchant has the name"
+                        f" {name!r}"
+                    ),
+                    status_code=404,
+                )
+        return _see_other(request.url_for("merchants"))
+
     return pages
+
+
+def _merchant_url(
+    request: Request, name: str, moved: RemovedAlias | None = None
+) -> URL:
+    url = request.url_for("merchant").include_query_params(name=name)
+    if moved is None:
+        return url
+    return url.include_query_params(
+        moved_from=moved.merchant, deleted=moved.merchant_deleted
+    )
 
 
 def _see_other(url: URL) -> RedirectResponse:
@@ -245,6 +401,63 @@ def _categories_page(
             "kinds": tuple(Kind),
             "error": error,
             "entered": entered or {},
+        },
+        status_code=status_code,
+    )
+
+
+def _merchants_page(
+    request: Request,
+    services: Services,
+    *,
+    error: str | None = None,
+    status_code: int = 200,
+    entered: dict[str, str] | None = None,
+) -> HTMLResponse:
+    return _templates.TemplateResponse(
+        request,
+        "merchants.html",
+        {
+            "merchants": services.report_service.merchant_counts(),
+            "error": error,
+            "entered": entered or {},
+        },
+        status_code=status_code,
+    )
+
+
+def _merchant_page(
+    request: Request,
+    services: Services,
+    name: str,
+    *,
+    error: str | None = None,
+    status_code: int = 200,
+    entered: dict[str, str] | None = None,
+    existing: str | None = None,
+    moved_from: str | None = None,
+    deleted: bool = False,
+) -> HTMLResponse:
+    # An unknown merchant gives status 404, also after a failed change: the page
+    # then has nothing to change.
+    try:
+        merchant = services.merchant_service.merchant(name)
+    except UnknownMerchantError:
+        merchant, status_code = None, 404
+        error = error or f"No merchant has the name {name!r}."
+    return _templates.TemplateResponse(
+        request,
+        "merchant.html",
+        {
+            "merchant": merchant,
+            "categories": sorted(
+                item.category for item in services.report_service.category_counts()
+            ),
+            "error": error,
+            "entered": entered or {},
+            "existing": existing,
+            "moved_from": moved_from,
+            "deleted": deleted,
         },
         status_code=status_code,
     )

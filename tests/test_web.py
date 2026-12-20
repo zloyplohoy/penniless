@@ -373,6 +373,7 @@ def test_home_page_without_transactions_tells_how_to_add_them(
     assert page.column_names == []
     assert page.links == [
         ("/", "Penniless"),
+        ("/merchants", "Merchants"),
         ("/categories", "Categories"),
         ("/exports/add", "Add an export"),
         ("/exports/add", "Add an export"),
@@ -813,3 +814,438 @@ def test_change_to_a_deleted_category_tells_that_it_is_gone(
 
     assert response.status_code == 404
     assert _Page(response.text).alerts == [alert]
+
+
+def _merchant_of(page: _Page) -> str:
+    """Give the name of the merchant that a merchant page shows."""
+    return _form(page, "Add alias").fields["name"]
+
+
+def _buttons(page: _Page) -> list[str]:
+    """Give the name of each button, in the order of the page."""
+    return [button for form in page.forms for button in form.buttons]
+
+
+def test_merchants_page_shows_each_merchant_with_a_transaction(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """Each name links to the page of its merchant.
+
+    Bakery has an alias but no transactions, so it is hidden.
+    """
+    run_command("merchant", "add-alias", "Bakery", "BAKERY 1")
+
+    response = ledger_client.get("/merchants")
+
+    page = _Page(response.text)
+    assert response.status_code == 200
+    assert page.column_names == ["Merchant", "Category", "Aliases", "Transactions"]
+    assert page.rows == [
+        ("Grocer", "Food", "1", "2"),
+        ("Transit", "", "0", "2"),
+        ("MUSEUM SHOP", "", "0", "1"),
+        ("Pizza Place", "", "0", "1"),
+        ("REVOLUT**1111*", "", "0", "1"),
+        ("Software Co", "", "0", "1"),
+        ("Top-up by *1111", "", "0", "1"),
+    ]
+    names = [row[0] for row in page.rows]
+    merchant_links = [(str(href), text) for href, text in page.links if text in names]
+    assert [text for _, text in merchant_links] == names
+    for href, text in merchant_links:
+        assert _merchant_of(_get(ledger_client, href)) == text
+    assert page.fields == {"name": ("Merchant", True), "alias": ("Description", True)}
+
+
+def test_merchants_page_without_transactions_tells_that_it_has_no_merchants(
+    client: TestClient,
+) -> None:
+    """The form can still add a merchant."""
+    page = _get(client, "/merchants")
+
+    assert page.column_names == []
+    assert "No merchant has a transaction yet." in page.text
+    assert _form(page, "Add alias").fields == {"name": "", "alias": ""}
+
+
+def test_transactions_page_links_each_merchant_to_its_page(
+    ledger_client: TestClient,
+) -> None:
+    """The text of the link is the merchant of the row."""
+    page = _get(ledger_client, "/")
+
+    merchants = [str(row[5]) for row in page.rows]
+    links = [(str(href), text) for href, text in page.links if text in merchants]
+    assert [text for _, text in links] == merchants
+    for href, text in links:
+        assert _merchant_of(_get(ledger_client, href)) == text
+
+
+def test_merchant_page_shows_the_category_and_the_aliases(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """Case and extra spaces of the name do not matter."""
+    run_command("merchant", "add-alias", "Grocer", "GROCER ONLINE")
+
+    response = ledger_client.get("/merchant", params={"name": " grocer"})
+
+    page = _Page(response.text)
+    assert response.status_code == 200
+    assert _merchant_of(page) == "Grocer"
+    assert page.options == [("No category", "", False), ("Food", "Food", True)]
+    assert page.fields == {
+        "category": ("Category", False),
+        "new_name": ("New name", True),
+        "alias": ("Description", True),
+    }
+    assert _buttons(page) == [
+        "Save category",
+        "Rename",
+        "Remove the alias GROCER ONLINE",
+        "Remove the alias GROCERY STORE 12",
+        "Add alias",
+        "Delete merchant",
+    ]
+    assert _form(page, "Delete merchant").confirm == (
+        "Delete the merchant Grocer and its aliases? Each of its descriptions"
+        " becomes an automatic merchant again."
+    )
+    assert page.alerts == []
+
+
+def test_merchant_page_of_an_automatic_merchant_cannot_delete_it(
+    ledger_client: TestClient,
+) -> None:
+    """An automatic merchant is not stored, and has no aliases."""
+    page = _get(ledger_client, "/merchant?name=museum shop")
+
+    assert _merchant_of(page) == "MUSEUM SHOP"
+    assert "No aliases." in page.text
+    assert page.options == [("No category", "", True), ("Food", "Food", False)]
+    assert _buttons(page) == ["Save category", "Rename", "Add alias"]
+
+
+def test_merchant_page_of_an_unknown_name_offers_nothing(client: TestClient) -> None:
+    """The page links to the list of merchants."""
+    response = client.get("/merchant?name=Nobody")
+
+    page = _Page(response.text)
+    assert response.status_code == 404
+    assert page.alerts == ["No merchant has the name 'Nobody'."]
+    assert page.forms == []
+    assert ("/merchants", "See the merchants") in page.links
+
+
+def test_merchant_with_html_and_a_slash_in_its_name_has_a_working_page(
+    client: TestClient, ingest_card_rows: Callable[..., None]
+) -> None:
+    """The name adds no tag, ends no attribute and stays one query value."""
+    name = """A/B <b>Fish</b> & "Chips" #1?"""
+    ingest_card_rows(data("2026-10-01", "2026-10-02", name, 99))
+    (href,) = [h for h, text in _get(client, "/merchants").links if text == name]
+
+    page = _get(client, str(href))
+    response = _submit(client, page, "Add alias", alias="FISH AND CHIPS")
+
+    assert _merchant_of(page) == name
+    assert name in page.text
+    assert _merchant_of(_Page(response.text)) == name
+    assert "Remove the alias FISH AND CHIPS" in _buttons(_Page(response.text))
+
+
+def test_set_category_of_an_automatic_merchant_stores_it(
+    ledger_client: TestClient,
+) -> None:
+    """The museum shop refund then is an expense that makes the total smaller."""
+    page = _get(ledger_client, "/merchant?name=MUSEUM SHOP")
+
+    response = _submit(ledger_client, page, "Save category", category="Food")
+
+    page = _Page(response.text)
+    assert _redirected_to(response).startswith("/merchant?")
+    assert _merchant_of(page) == "MUSEUM SHOP"
+    assert page.options == [("No category", "", False), ("Food", "Food", True)]
+    assert "Delete merchant" in _buttons(page)
+    home = _get(ledger_client, "/")
+    assert [row[6:8] for row in home.rows if row[5] == "MUSEUM SHOP"] == [
+        ("Food", "expense")
+    ]
+
+
+def test_set_no_category_takes_the_category_away(ledger_client: TestClient) -> None:
+    """The merchant keeps its aliases."""
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, "Save category", category="")
+
+    page = _Page(response.text)
+    assert page.options == [("No category", "", True), ("Food", "Food", False)]
+    assert "Remove the alias GROCERY STORE 12" in _buttons(page)
+
+
+def test_add_alias_on_the_merchants_page_adds_a_merchant(
+    ledger_client: TestClient,
+) -> None:
+    """The owner then sees the page of the new merchant."""
+    page = _get(ledger_client, "/merchants")
+
+    response = _submit(
+        ledger_client, page, "Add alias", name="Museum", alias="museum shop"
+    )
+
+    page = _Page(response.text)
+    assert _redirected_to(response).startswith("/merchant?")
+    assert _merchant_of(page) == "Museum"
+    assert "Remove the alias museum shop" in _buttons(page)
+    assert "moved" not in page.text
+    assert ("Museum", "", "1", "1") in _get(ledger_client, "/merchants").rows
+
+
+@pytest.mark.parametrize(
+    ("other_aliases", "notice", "grocer_status"),
+    [
+        pytest.param(
+            (),
+            "The alias moved from Grocer. Grocer had no other alias, so it is deleted.",
+            404,
+            id="last-alias",
+        ),
+        pytest.param(
+            ("GROCER ONLINE",), "The alias moved from Grocer.", 200, id="other-alias"
+        ),
+    ],
+)
+def test_add_alias_of_a_different_merchant_moves_it(
+    ledger_client: TestClient,
+    run_command: Callable[..., str],
+    other_aliases: tuple[str, ...],
+    notice: str,
+    grocer_status: int,
+) -> None:
+    """The page tells the owner where the alias came from."""
+    for alias in other_aliases:
+        run_command("merchant", "add-alias", "Grocer", alias)
+    page = _get(ledger_client, "/merchant?name=MUSEUM SHOP")
+
+    response = _submit(ledger_client, page, "Add alias", alias="grocery store 12")
+
+    page = _Page(response.text)
+    assert notice in page.text
+    assert "Remove the alias grocery store 12" in _buttons(page)
+    home = _get(ledger_client, "/")
+    assert [row[5] for row in home.rows if row[4] == "GROCERY STORE 12"] == [
+        "MUSEUM SHOP"
+    ] * 2
+    assert ledger_client.get("/merchant?name=Grocer").status_code == grocer_status
+
+
+def test_rename_merchant_shows_the_page_of_the_new_name(
+    ledger_client: TestClient,
+) -> None:
+    """The merchant keeps its aliases and its category. The old name is gone."""
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, "Rename", new_name="Groceries")
+
+    page = _Page(response.text)
+    assert _merchant_of(page) == "Groceries"
+    assert page.options[1] == ("Food", "Food", True)
+    assert "Remove the alias GROCERY STORE 12" in _buttons(page)
+    assert ledger_client.get("/merchant?name=Grocer").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("new_name", "status_code", "alert"),
+    [
+        pytest.param(
+            " Groceries",
+            422,
+            "Failed to rename the merchant: name must not start or end with white"
+            " space, got ' Groceries'",
+            id="bad-name",
+        ),
+        pytest.param(
+            "museum",
+            409,
+            "Failed to rename the merchant: a different merchant has the name"
+            " 'museum'. To move a description to it, add the description as an"
+            " alias on its page.",
+            id="stored-name",
+        ),
+    ],
+)
+def test_rename_merchant_that_fails_changes_nothing(
+    ledger_client: TestClient,
+    run_command: Callable[..., str],
+    new_name: str,
+    status_code: int,
+    alert: str,
+) -> None:
+    """The form keeps the new name, and the page names the merchant."""
+    run_command("merchant", "add-alias", "Museum", "MUSEUM SHOP")
+    before = _get(ledger_client, "/merchants").rows
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, "Rename", new_name=new_name)
+
+    page = _Page(response.text)
+    assert response.status_code == status_code
+    assert page.alerts == [alert]
+    assert _merchant_of(page) == "Grocer"
+    assert _form(page, "Rename").fields["new_name"] == new_name
+    assert _get(ledger_client, "/merchants").rows == before
+
+
+def test_rename_to_a_stored_name_links_to_its_page(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """There the owner can add an alias, which moves a description."""
+    run_command("merchant", "add-alias", "Museum", "MUSEUM SHOP")
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, "Rename", new_name="Museum")
+
+    (href,) = [h for h, text in _Page(response.text).links if text == "its page"]
+    assert _merchant_of(_get(ledger_client, str(href))) == "Museum"
+
+
+@pytest.mark.parametrize(
+    ("page_path", "values", "alert", "entered"),
+    [
+        pytest.param(
+            "/merchant?name=Grocer",
+            {"alias": " "},
+            "Failed to add the alias: alias must not be blank, got ' '",
+            {"name": "Grocer", "alias": " "},
+            id="merchant-page",
+        ),
+        pytest.param(
+            "/merchants",
+            {"name": " Museum", "alias": "MUSEUM SHOP"},
+            "Failed to add the alias: name must not start or end with white space,"
+            " got ' Museum'",
+            {"name": " Museum", "alias": "MUSEUM SHOP"},
+            id="merchants-page",
+        ),
+    ],
+)
+def test_add_alias_that_is_not_valid_changes_nothing(
+    ledger_client: TestClient,
+    page_path: str,
+    values: dict[str, str],
+    alert: str,
+    entered: dict[str, str],
+) -> None:
+    """The same page shows what is wrong, and keeps what the owner entered."""
+    before = _get(ledger_client, "/merchants").rows
+
+    response = _submit(
+        ledger_client, _get(ledger_client, page_path), "Add alias", **values
+    )
+
+    page = _Page(response.text)
+    assert response.status_code == 422
+    assert page.alerts == [alert]
+    assert _form(page, "Add alias").fields == entered
+    assert _get(ledger_client, "/merchants").rows == before
+
+
+def test_remove_alias_keeps_a_merchant_with_other_aliases(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The owner stays on the page of the merchant."""
+    run_command("merchant", "add-alias", "Grocer", "GROCER ONLINE")
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, "Remove the alias GROCER ONLINE")
+
+    page = _Page(response.text)
+    assert _merchant_of(page) == "Grocer"
+    assert "Remove the alias GROCER ONLINE" not in _buttons(page)
+    assert "Remove the alias GROCERY STORE 12" in _buttons(page)
+
+
+@pytest.mark.parametrize(
+    "button", ["Remove the alias GROCERY STORE 12", "Delete merchant"]
+)
+def test_remove_last_alias_or_delete_merchant_shows_the_merchants(
+    ledger_client: TestClient, button: str
+) -> None:
+    """Each description of the merchant becomes an automatic merchant again."""
+    page = _get(ledger_client, "/merchant?name=Grocer")
+
+    response = _submit(ledger_client, page, button)
+
+    assert _redirected_to(response) == "/merchants"
+    assert ("GROCERY STORE 12", "", "0", "2") in _Page(response.text).rows
+    assert ledger_client.get("/merchant?name=Grocer").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("button", "values", "alert"),
+    [
+        pytest.param(
+            "Save category",
+            {"category": "Food"},
+            "Failed to set the category: name must be the name of a merchant, got"
+            " 'Grocer'",
+            id="set-category",
+        ),
+        pytest.param(
+            "Rename",
+            {"new_name": "Groceries"},
+            "Failed to rename the merchant: name must be the name of a merchant,"
+            " got 'Grocer'",
+            id="rename",
+        ),
+        pytest.param(
+            "Remove the alias GROCERY STORE 12",
+            {},
+            "Failed to remove the alias: no merchant has the alias 'GROCERY STORE 12'",
+            id="remove-alias",
+        ),
+        pytest.param(
+            "Delete merchant",
+            {},
+            "Failed to delete the merchant: no merchant has the name 'Grocer'",
+            id="delete",
+        ),
+    ],
+)
+def test_change_to_a_deleted_merchant_tells_that_it_is_gone(
+    ledger_client: TestClient,
+    run_command: Callable[..., str],
+    button: str,
+    values: dict[str, str],
+    alert: str,
+) -> None:
+    """A page that is older than the change still has the merchant."""
+    page = _get(ledger_client, "/merchant?name=Grocer")
+    run_command("merchant", "remove", "Grocer")
+
+    response = _submit(ledger_client, page, button, **values)
+
+    page = _Page(response.text)
+    assert response.status_code == 404
+    assert page.alerts == [alert]
+    assert page.forms == []
+
+
+def test_set_category_that_was_deleted_changes_nothing(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The page of the merchant tells that the category is gone."""
+    page = _get(ledger_client, "/merchant?name=MUSEUM SHOP")
+    run_command("category", "remove", "Food")
+
+    response = _submit(ledger_client, page, "Save category", category="Food")
+
+    page = _Page(response.text)
+    assert response.status_code == 422
+    assert page.alerts == [
+        (
+            "Failed to set the category: category must be the name of a category,"
+            " got 'Food'"
+        )
+    ]
+    assert _buttons(page) == ["Save category", "Rename", "Add alias"]

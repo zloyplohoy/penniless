@@ -28,7 +28,10 @@
                             <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ entry.transaction.started_on }}</td>
                             <td class="px-3 py-2 whitespace-nowrap">{{ entry.transaction.account }}</td>
                             <td class="min-w-48 px-3 py-2 wrap-anywhere">{{ entry.transaction.description }}</td>
-                            <td class="min-w-40 px-3 py-2 wrap-anywhere">{{ entry.merchant.name }}</td>
+                            <td class="min-w-40 px-3 py-2 wrap-anywhere">
+                                <a href="{{ url_for('merchant').include_query_params(name=entry.merchant.name)|relative }}"
+                                   class="text-blue-700 hover:underline">{{ entry.merchant.name }}</a>
+                            </td>
                             <td class="px-3 py-2">{{ entry.category or "" }}</td>
                             <td class="px-3 py-2">{{ entry.kind }}</td>
                             <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">{{ entry.transaction.amount }}</td>

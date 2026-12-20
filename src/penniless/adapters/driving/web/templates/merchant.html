@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}{{ merchant.name if merchant else "Merchant" }} · Penniless{% endblock %}
+{% block content %}
+    {% if error %}
+        <p role="alert"
+           class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800 wrap-anywhere">
+            {{ error }}
+            {% if existing %}
+                To move a description to it, add the description as an alias on <a href="{{ url_for('merchant').include_query_params(name=existing)|relative }}"
+                                                                                   class="underline">its page</a>.
+            {% endif %}
+        </p>
+    {% endif %}
+    {% if merchant %}
+        <h1 class="text-2xl font-semibold wrap-anywhere">{{ merchant.name }}</h1>
+        {% if moved_from %}
+            <p role="status"
+               class="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-3 wrap-anywhere">
+                The alias moved from
+                {% if deleted %}
+                    {{ moved_from }}. {{ moved_from }} had no other alias, so it is deleted.
+                {% else %}
+                    <a href="{{ url_for('merchant').include_query_params(name=moved_from)|relative }}"
+                       class="text-blue-700 underline">{{ moved_from }}</a>.
+                {% endif %}
+            </p>
+        {% endif %}
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+            <form method="post"
+                  action="{{ url_for('set_category').path }}"
+                  class="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-4 py-4">
+                <input type="hidden" name="name" value="{{ merchant.name }}">
+                <label for="category" class="text-sm font-medium">Category</label>
+                <select id="category"
+                        name="category"
+                        class="rounded border border-slate-300 bg-white px-2 py-1">
+                    <option value="" {{ "" if merchant.category else "selected" }}>No category</option>
+                    {% for category in categories %}
+                        <option value="{{ category }}"
+                                {{ "selected" if category == merchant.category else "" }}>{{ category }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit"
+                        class="self-start rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white">
+                    Save category
+                </button>
+                <p class="text-sm text-slate-600">
+                    <a href="{{ url_for('categories').path }}"
+                       class="text-blue-700 underline">Add or change a category</a>
+                </p>
+            </form>
+            <form method="post"
+                  action="{{ url_for('rename_merchant').path }}"
+                  class="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-4 py-4">
+                <input type="hidden" name="name" value="{{ merchant.name }}">
+                <label for="new_name" class="text-sm font-medium">New name</label>
+                <input id="new_name"
+                       name="new_name"
+                       required
+                       value="{{ entered.get('new_name', '') }}"
+                       class="rounded border border-slate-300 px-2 py-1">
+                <button type="submit"
+                        class="self-start rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white">
+                    Rename
+                </button>
+            </form>
+        </div>
+        <h2 class="mt-8 text-lg font-semibold">Aliases</h2>
+        {% if merchant.aliases %}
+            <ul class="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white sm:max-w-xl">
+                {% for alias in merchant.aliases|sort %}
+                    <li class="flex items-center justify-between gap-4 px-4 py-2">
+                        <span class="wrap-anywhere">{{ alias }}</span>
+                        <form method="post" action="{{ url_for('remove_alias').path }}">
+                            <input type="hidden" name="name" value="{{ merchant.name }}">
+                            <input type="hidden" name="alias" value="{{ alias }}">
+                            <button type="submit"
+                                    aria-label="Remove the alias {{ alias }}"
+                                    class="rounded border border-slate-300 bg-white px-2 py-1 text-sm font-medium">
+                                Remove
+                            </button>
+                        </form>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="mt-2 text-slate-600">
+                No aliases. The app made this merchant from a description. A category, an alias or a new name stores it.
+            </p>
+        {% endif %}
+        <form method="post"
+              action="{{ url_for('add_alias').path }}"
+              class="mt-4 flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-4 py-4 sm:max-w-md">
+            <input type="hidden" name="name" value="{{ merchant.name }}">
+            <label for="alias" class="text-sm font-medium">Description</label>
+            <input id="alias"
+                   name="alias"
+                   required
+                   value="{{ entered.get('alias', '') }}"
+                   class="rounded border border-slate-300 px-2 py-1">
+            <p class="text-sm text-slate-600">A description of a different merchant moves to this one.</p>
+            <button type="submit"
+                    class="self-start rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white">
+                Add alias
+            </button>
+        </form>
+        {% if merchant.aliases %}
+            <form method="post"
+                  action="{{ url_for('delete_merchant').path }}"
+                  hx-boost="true"
+                  hx-confirm="Delete the merchant {{ merchant.name }} and its aliases? Each of its descriptions becomes an automatic merchant again."
+                  class="mt-8">
+                <input type="hidden" name="name" value="{{ merchant.name }}">
+                <button type="submit"
+                        class="rounded border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-700">
+                    Delete merchant
+                </button>
+            </form>
+        {% endif %}
+    {% else %}
+        <h1 class="text-2xl font-semibold">Merchant</h1>
+        <p class="mt-2">
+            <a href="{{ url_for('merchants').path }}"
+               class="text-blue-700 underline">See the merchants</a>
+        </p>
+    {% endif %}
+{% endblock %}
