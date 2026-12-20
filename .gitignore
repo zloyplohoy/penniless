@@ -3,6 +3,9 @@ sandbox/
 docs/study/
 .claude/worktrees/
 
+# just css makes it
+src/penniless/adapters/driving/web/static/app.css
+
 ########################################################################################################################
 # https://github.com/github/gitignore/blob/eeb775f7cbd229e8cd487ef06a1176dc239201d9/Python.gitignore
 ########################################################################################################################

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{% block title %}Penniless{% endblock %}</title>
+        <link rel="stylesheet" href="{{ url_for('static', path='app.css').path }}">
+        <script src="{{ url_for('static', path='htmx-2.0.11.min.js').path }}" defer></script>
+    </head>
+    <body class="bg-slate-50 text-slate-900">
+        <header class="border-b border-slate-200 bg-white">
+            <div class="mx-auto max-w-5xl px-4 py-3">
+                <a href="/" class="text-lg font-semibold">Penniless</a>
+            </div>
+        </header>
+        <main class="mx-auto max-w-5xl px-4 py-6">
+            {% block content %}{% endblock %}
+        </main>
+    </body>
+</html>

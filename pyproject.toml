@@ -5,7 +5,10 @@ requires-python = ">=3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "fastapi>=0.168.3",
+    "jinja2>=3.1.6",
     "openpyxl>=3.1.5",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -18,14 +21,17 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "coverage>=7.18.0",
+    "djlint>=1.54.9",
+    "httpx2>=2.18.1",
     "import-linter>=2.17",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "tailwindcss-bin>=4.3.5",
     "ty>=1.4.0",
 ]
 
 [tool.uv]
-preview-features = ["check-command"]
+preview-features = ["audit-command", "check-command"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -44,22 +50,35 @@ fail_under = 100
 [tool.ruff.lint]
 extend-select = [
     "ANN",
+    "ASYNC",
     "B",
     "C4",
     "D",
     "DTZ",
     "E",
     "F",
+    "FAST",
     "I",
     "PT",
     "RET",
     "RUF",
+    "S",
     "SIM",
     "UP",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+# The queries insert only constants of the module, never values.
+"src/penniless/adapters/driven/sqlite_storage/transaction_repository.py" = ["S608"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.djlint]
+profile = "jinja"
+# H030 asks for a meta description. It is for search engines.
+ignore = "H030"
 
 [tool.importlinter]
 root_package = "penniless"
@@ -94,3 +113,16 @@ type = "forbidden"
 source_modules = ["penniless"]
 forbidden_modules = ["sqlite3"]
 ignore_imports = ["penniless.adapters.driven.sqlite_storage.** -> sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "Only the web adapter and main import the web framework"
+type = "forbidden"
+source_modules = [
+    "penniless.domain",
+    "penniless.ledger",
+    "penniless.ports",
+    "penniless.services",
+    "penniless.adapters.driven",
+    "penniless.adapters.driving.cli",
+]
+forbidden_modules = ["fastapi", "jinja2", "starlette", "uvicorn"]
