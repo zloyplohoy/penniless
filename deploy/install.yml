@@ -60,24 +60,18 @@
       vars: &backup_can_run
         backup_can_run: "{{ backup_needs.results | map(attribute='stat.exists') is all }}"
 
-    - name: Install venv
-      ansible.builtin.apt:
-        name: python3-venv
-        update_cache: true
-        cache_valid_time: 86400
-
-    - name: Create the environment of uv
-      ansible.builtin.command:
-        cmd: python3 -m venv /opt/uv
-        creates: /opt/uv/bin/pip
-
-    - name: Install uv
-      ansible.builtin.command: /opt/uv/bin/pip install --quiet uv=={{ uv_version }}
-      changed_when: false
+    - name: Install uv for all users
+      ansible.builtin.unarchive:
+        src: https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-aarch64-unknown-linux-gnu.tar.gz
+        dest: /usr/local/bin/
+        remote_src: true
+        owner: root
+        group: root
+        extra_opts: [--strip-components=1]
 
     - name: Create the environment of the app, with its own Python
       ansible.builtin.command:
-        cmd: /opt/uv/bin/uv venv --managed-python --python 3.14 /opt/penniless
+        cmd: /usr/local/bin/uv venv --managed-python --python 3.14 /opt/penniless
         creates: /opt/penniless/bin/python
       environment:
         UV_PYTHON_INSTALL_DIR: /opt/uv-python
@@ -97,7 +91,7 @@
 
     - name: Install the app with the locked versions of its packages
       ansible.builtin.command: >-
-        /opt/uv/bin/uv pip install --python /opt/penniless/bin/python --compile-bytecode
+        /usr/local/bin/uv pip install --python /opt/penniless/bin/python --compile-bytecode
         {{ item }}
       loop:
         - --require-hashes --requirements /opt/penniless-package/requirements.txt
