@@ -1,5 +1,7 @@
 """The web pages. They are a driving adapter: they call the core."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
@@ -7,6 +9,8 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+from penniless.services.report_service import ReportService
 
 _FOLDER = Path(__file__).parent
 
@@ -19,16 +23,15 @@ _templates = Jinja2Templates(
     )
 )
 
-_pages = APIRouter(default_response_class=HTMLResponse)
 
-
-@_pages.get("/")
-def _home(request: Request) -> HTMLResponse:
-    return _templates.TemplateResponse(request, "home.html")
-
-
-def create_app() -> FastAPI:
+def create_app(
+    open_report_service: Callable[[], AbstractContextManager[ReportService]],
+) -> FastAPI:
     """Make the web app.
+
+    Args:
+        open_report_service: Gives a report service that works inside the
+            context, in the thread that entered it.
 
     Returns:
         The app with all pages and their static files. It has no pages for API
@@ -37,5 +40,24 @@ def create_app() -> FastAPI:
     """
     app = FastAPI(openapi_url=None)
     app.mount("/static", StaticFiles(directory=_FOLDER / "static"), name="static")
-    app.include_router(_pages)
+    app.include_router(_pages(open_report_service))
     return app
+
+
+def _pages(
+    open_report_service: Callable[[], AbstractContextManager[ReportService]],
+) -> APIRouter:
+    pages = APIRouter(default_response_class=HTMLResponse)
+
+    @pages.get("/")
+    def transactions(request: Request) -> HTMLResponse:
+        # Open the service here and not in a dependency with yield. FastAPI can
+        # run a sync dependency and its route in different threads, and a SQLite
+        # connection works only in the thread that opened it.
+        with open_report_service() as report_service:
+            entries = report_service.entries_newest_first()
+        return _templates.TemplateResponse(
+            request, "transactions.html", {"entries": entries}
+        )
+
+    return pages

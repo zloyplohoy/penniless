@@ -23,6 +23,7 @@ from penniless.ledger import (
     UncategorizedTotal,
     category_counts,
     category_totals,
+    entries_newest_first,
     merchant_counts,
     monthly_totals,
     uncategorized_totals,
@@ -104,6 +105,25 @@ def test_the_kind_is_income_from_zero_up_and_expense_below_zero() -> None:
         Kind.INCOME,
         Kind.INCOME,
         Kind.EXPENSE,
+    ]
+
+
+def test_entries_newest_first_keep_the_order_of_the_ledger_in_one_date() -> None:
+    """The entries go from the newest date to the oldest one."""
+    values = (
+        ("revolut", date(2026, 10, 1), "Transit", Decimal("-38.00")),
+        ("revolut", date(2026, 10, 12), "Pizza Place", Decimal("-237.00")),
+        ("seb", date(2026, 9, 30), "Rent", Decimal("-9000.00")),
+        ("seb", date(2026, 10, 12), "Coffee", Decimal("-42.50")),
+    )
+
+    entries = entries_newest_first(make_ledger(values))
+
+    assert [entry.transaction.description for entry in entries] == [
+        "Pizza Place",
+        "Coffee",
+        "Transit",
+        "Rent",
     ]
 
 

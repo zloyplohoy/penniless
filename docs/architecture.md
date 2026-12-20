@@ -85,14 +85,7 @@ delete the old entry. When an Open item is decided, remove it from Open.
 
 ## Leaning
 
-- **UI: FastAPI + Jinja2 + HTMX.** HTTP routes that only map requests to service calls keep the UI a thin
-  adapter and teach the boundary best; partials fit upload-then-show-counts and inline recategorizing.
-  Charts need a small JS lib or server-rendered Plotly (~10 lines).
-  Considered: *Streamlit* (fastest for charts, but its rerun model and one-line SQL/pandas in pages pull
-  logic into the UI; its editable table is hard to test); *NiceGUI* (FastAPI-based, event-driven, the
-  strongest no-JS alternative). The owner confirmed this choice on 2026-12-20. Delete this item when the first
-  screen exists, because the code then shows it. A throwaway Streamlit viewer over the
-  same services is fine for early data checks.
+Nothing now.
 
 ## Open
 

@@ -4,7 +4,9 @@ This is the only module that builds concrete adapters.
 """
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
 from penniless.adapters.driving import cli, web
+from penniless.ports import TransactionRepository
 from penniless.services.ingest_service import IngestService
 from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
@@ -30,8 +33,36 @@ DATABASE_PATH = Path("data") / "penniless.sqlite"
 """The database file, relative to the current folder."""
 
 
+@dataclass(frozen=True, slots=True)
+class _Services:
+    ingest_service: IngestService
+    transaction_repository: TransactionRepository
+    report_service: ReportService
+    merchant_service: MerchantService
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+@contextmanager
+def _open_services(database_path: Path) -> Generator[_Services]:
+    with open_database(database_path) as connection:
+        transaction_repository = SQLiteTransactionRepository(connection)
+        merchant_repository = SQLiteMerchantRepository(connection)
+        export_readers = (
+            RevolutExportReader(),
+            SebDebitExportReader(),
+            SebCreditExportReader(),
+        )
+        yield _Services(
+            ingest_service=IngestService(export_readers, transaction_repository, _now),
+            transaction_repository=transaction_repository,
+            report_service=ReportService(transaction_repository, merchant_repository),
+            merchant_service=MerchantService(
+                merchant_repository, JsonMerchantList(), transaction_repository
+            ),
+        )
 
 
 def main(
@@ -53,30 +84,32 @@ def main(
     if argv is None:
         argv = sys.argv[1:]
 
-    with open_database(database_path) as connection:
-        transaction_repository = SQLiteTransactionRepository(connection)
-
-        export_readers = (
-            RevolutExportReader(),
-            SebDebitExportReader(),
-            SebCreditExportReader(),
-        )
-        ingest_service = IngestService(export_readers, transaction_repository, _now)
-        merchant_repository = SQLiteMerchantRepository(connection)
-        report_service = ReportService(transaction_repository, merchant_repository)
-        merchant_service = MerchantService(
-            merchant_repository, JsonMerchantList(), transaction_repository
-        )
-
+    with _open_services(database_path) as services:
         return cli.run(
             argv,
-            ingest_service=ingest_service,
-            transaction_repository=transaction_repository,
-            report_service=report_service,
-            merchant_service=merchant_service,
+            ingest_service=services.ingest_service,
+            transaction_repository=services.transaction_repository,
+            report_service=services.report_service,
+            merchant_service=services.merchant_service,
         )
 
 
-def web_app() -> FastAPI:
-    """Build the web app. The web server calls this once, when it starts."""
-    return web.create_app()
+def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
+    """Build the web app. The web server calls this once, when it starts.
+
+    Each request opens the database and closes it, as each command does.
+
+    Args:
+        database_path: The database file. Tests give a temporary file. The
+            web server gives none.
+
+    Returns:
+        The web app.
+    """
+
+    @contextmanager
+    def open_report_service() -> Generator[ReportService]:
+        with _open_services(database_path) as services:
+            yield services.report_service
+
+    return web.create_app(open_report_service)
