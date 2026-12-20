@@ -27,7 +27,7 @@ dev = [
     "coverage>=7.18.0",
     "djlint>=1.54.9",
     "httpx2>=2.18.1",
-    "import-linter>=2.17",
+    "import-linter>=2.18",
     "pyrage-stubs>=1.4.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
@@ -120,7 +120,7 @@ name = "Only the storage adapter imports sqlite3"
 type = "forbidden"
 source_modules = ["penniless"]
 forbidden_modules = ["sqlite3"]
-ignore_imports = ["penniless.adapters.driven.sqlite_storage.** -> sqlite3"]
+allowed_imports = ["penniless.adapters.driven.sqlite_storage.** -> sqlite3"]
 
 [[tool.importlinter.contracts]]
 name = "Only the web adapter and main import the web framework"
