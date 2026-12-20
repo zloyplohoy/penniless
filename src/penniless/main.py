@@ -112,7 +112,7 @@ def _run_server(port: int, database_path: Path) -> int:
 def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
     """Build the web app, once for each start of the web server.
 
-    The server command calls this. `just web` gives its name to uvicorn, which can
+    The server command calls this. `just dev` gives its name to uvicorn, which can
     then load the code again after a change.
 
     Each request opens the database and closes it, as each command does.
