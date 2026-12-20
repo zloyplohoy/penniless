@@ -1,38 +1,5 @@
-_default:
-    @just --list --unsorted
-
-# Run uv check, ruff and djlint (lint and format check) and the import rules
-check: no-suppressions data-is-ignored safe-templates
-    uv check
-    uv run ruff check
-    uv run ruff format --check
-    uv run djlint --lint {{web}}/templates
-    uv run djlint --check {{web}}/templates
-    uv run lint-imports
-
-# Make the stylesheet of the web pages from the classes in the templates
-css:
-    uv run tailwindcss --input {{web}}/app.css --output {{web}}/static/app.css --minify
-
-# Start the web app on this computer, and start it again when the code changes
-web: css
-    uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
-
-# Build the package in dist/, with the stylesheet that git ignores
-build: css
-    uv build
-
-# Run the tests with branch coverage
-test: css
-    uv run coverage run -m pytest
-
-# Report the coverage of the last test run, and fail if it is less than 100%
-coverage:
-    uv run coverage report
-
-# Find known vulnerabilities in the dependencies. Needs the network
-audit:
-    uv audit
+# Give the arguments of a recipe as "$@", so that an argument can have spaces
+set positional-arguments
 
 web := 'src/penniless/adapters/driving/web'
 
@@ -43,16 +10,79 @@ pylint_suppression := 'pylint: *disable'
 coverage_suppression := 'pragma: *no *(cover|branch)'
 suppression_comment := '#.*(' + lint_suppression + '|' + format_suppression + '|' + type_check_suppression + '|' + pylint_suppression + '|' + coverage_suppression + ')'
 
-[private]
-no-suppressions:
-    ! git grep --untracked -n -E '{{suppression_comment}}' -- '*.py'
-
 # Text from a bank must stay escaped, and scripts and styles must stay in files
 unsafe_template := '\|\s*safe\b|autoescape|<script(?![^>]*\ssrc=)|<style|\s(on[a-z]+|hx-on[^=\s]*|style)=|\bjs:|djlint:\s*off'
 
+_default:
+    @just --list --unsorted
+
+alias p := penniless
+
+# Run the command line. A relative path starts at the project root
+[group('app')]
+[no-exit-message]
+penniless *args:
+    @uv run penniless "$@"
+
+# Start the web app on this computer, and start it again when the code changes
+[group('app')]
+dev: css
+    uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
+
+# Run everything that must pass before a change is complete
+[group('quality')]
+check: lint coverage
+
+# Check the types, the style, the templates and the import rules
+[group('quality')]
+lint: no-suppressions data-is-ignored safe-templates
+    uv check
+    uv run ruff check
+    uv run ruff format --check
+    uv run djlint --lint {{web}}/templates
+    uv run djlint --check {{web}}/templates
+    uv run lint-imports
+
+# Run the tests without coverage. Arguments go to pytest, such as -k merchant
+[group('quality')]
+test *args: css
+    uv run pytest "$@"
+
+# Run all tests, and fail if the branch coverage is less than 100%
+[group('quality')]
+coverage: css
+    uv run coverage run -m pytest
+    uv run coverage report
+
+# Format the code and the templates
+[group('quality')]
+format:
+    uv run ruff format
+    @# djlint exits with 1 when it changes a file, so check the result
+    uv run djlint --reformat --quiet {{web}}/templates || uv run djlint --check --quiet {{web}}/templates
+
+# Find known vulnerabilities in the dependencies. Needs the network
+[group('release')]
+audit:
+    uv audit
+
+# Build the package in dist/, with the stylesheet that git ignores
+[group('release')]
+build: css
+    uv build
+
+# Make the stylesheet of the web pages from the classes in the templates
+[private]
+css:
+    uv run tailwindcss --input {{web}}/app.css --output {{web}}/static/app.css --minify
+
+[private]
+no-suppressions:
+    @! git grep --untracked -n -E '{{suppression_comment}}' -- '*.py'
+
 [private]
 safe-templates:
-    ! git grep --untracked -n -i -P '{{unsafe_template}}' -- '*.html'
+    @! git grep --untracked -n -i -P '{{unsafe_template}}' -- '*.html'
 
 [private]
 data-is-ignored:
