@@ -2,8 +2,8 @@
 
 The services run on the SQLite adapters of a database in memory, because only
 the storage gives the merchant of a transaction. The fixture export has the
-merchant keys transit (2 transactions), pizza place, software co and top up
-by (1 transaction each).
+descriptions Transit (2 transactions), Pizza Place, Software Co and Top-up by
+*1111 (1 transaction each).
 """
 
 import sqlite3
@@ -42,38 +42,32 @@ def fail(
     return captured.err
 
 
-@pytest.mark.parametrize(
-    ("noun", "options"), [("merchant", []), ("category", ["--kind", "expense"])]
-)
-def test_add_adds_the_name_one_time(
-    connection: sqlite3.Connection,
-    capsys: pytest.CaptureFixture[str],
-    noun: str,
-    options: list[str],
+def test_add_category_adds_the_name_one_time(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The second add tells that the name exists, and succeeds."""
-    assert succeed([f"add-{noun}", "Grocer", *options], connection, capsys) == (
-        f"added the {noun} 'Grocer'\n"
-    )
-    assert succeed([f"add-{noun}", "Grocer", *options], connection, capsys) == (
-        f"the {noun} 'Grocer' exists already\n"
+    command = ["add-category", "Food", "--kind", "expense"]
+    assert succeed(command, connection, capsys) == "added the category 'Food'\n"
+    assert succeed(command, connection, capsys) == (
+        "the category 'Food' exists already\n"
     )
 
 
 @pytest.mark.parametrize(
     ("command", "field"),
     [
-        (["add-merchant", " "], "name"),
+        (["alias", " ", "Grocer 12"], "name"),
+        (["alias", "Grocer", " "], "alias"),
         (["add-category", " ", "--kind", "expense"], "category"),
     ],
 )
-def test_add_with_a_blank_name_is_a_usage_error(
+def test_a_blank_name_or_alias_is_a_usage_error(
     connection: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
     command: list[str],
     field: str,
 ) -> None:
-    """A blank name gives the rule on stderr and code 2."""
+    """A blank text gives the rule on stderr and code 2."""
     assert fail(command, connection, capsys, 2) == (
         f"penniless: {field} must not be blank, got ' '\n"
     )
@@ -83,7 +77,7 @@ def test_delete_merchant_deletes_a_known_merchant(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A known merchant is deleted. An unknown name fails with code 1."""
-    succeed(["add-merchant", "Grocer"], connection, capsys)
+    succeed(["alias", "Grocer", "GROCER 12"], connection, capsys)
 
     assert succeed(["delete-merchant", "Grocer"], connection, capsys) == (
         "deleted the merchant 'Grocer' and its aliases\n"
@@ -93,76 +87,40 @@ def test_delete_merchant_deletes_a_known_merchant(
     )
 
 
-def test_alias_prints_the_key_and_the_merchant_it_moved_from(
+def test_alias_tells_the_merchant_that_the_description_moved_from(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The command makes the key from the text, and tells a move."""
-    succeed(["add-merchant", "Grocer"], connection, capsys)
-    succeed(["add-merchant", "Shop"], connection, capsys)
-
+    """The command adds a new merchant, and tells when it deletes the old one."""
     assert succeed(["alias", "Shop", "GROCER 12"], connection, capsys) == (
-        "gave the merchant key 'grocer' to 'Shop'\n"
+        "gave the alias 'GROCER 12' to 'Shop'\n"
     )
-    assert succeed(["alias", "Grocer", "grocer"], connection, capsys) == (
-        "gave the merchant key 'grocer' to 'Grocer', moved from 'Shop'\n"
+    succeed(["alias", "Shop", "Grocer 13"], connection, capsys)
+
+    assert succeed(["alias", "Grocer", "Grocer 12"], connection, capsys) == (
+        "gave the alias 'Grocer 12' to 'Grocer', moved from 'Shop'\n"
+    )
+    assert succeed(["alias", "Grocer", "Grocer 13"], connection, capsys) == (
+        "gave the alias 'Grocer 13' to 'Grocer', moved from 'Shop'. Deleted the"
+        " merchant 'Shop', which has no more aliases\n"
     )
 
 
-def test_alias_to_an_unknown_merchant_tells_how_to_add_it(
+def test_unalias_removes_the_alias_one_time(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An unknown name gives code 1 and the command that adds a merchant."""
-    assert fail(["alias", "Grocer", "grocer"], connection, capsys, 1) == (
-        "penniless: failed to add the alias: name must be the name of a merchant,"
-        " got 'Grocer'. To add the merchant, use: penniless add-merchant NAME\n"
-    )
-
-
-@pytest.mark.parametrize(
-    "argv", [["alias", "Grocer", "***"], ["unalias", "***"]], ids=["alias", "unalias"]
-)
-def test_a_text_without_a_merchant_key_is_a_usage_error(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], argv: list[str]
-) -> None:
-    """A text that gives an empty merchant key gives the rule and code 2."""
-    succeed(["add-merchant", "Grocer"], connection, capsys)
-
-    assert fail(argv, connection, capsys, 2) == (
-        "penniless: alias must have a merchant key that is not empty, got '***'\n"
-    )
-
-
-def test_unalias_removes_the_key_of_the_text(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The key is removed once. A key that no merchant has fails with code 1."""
-    succeed(["add-merchant", "Grocer"], connection, capsys)
-    succeed(["alias", "Grocer", "grocer"], connection, capsys)
+    """An alias that no merchant has fails with code 1."""
+    succeed(["alias", "Grocer", "Grocer 12"], connection, capsys)
+    succeed(["alias", "Grocer", "Grocer 13"], connection, capsys)
 
     assert succeed(["unalias", "GROCER 12"], connection, capsys) == (
-        "removed the alias 'grocer'\n"
+        "removed the alias 'GROCER 12' from 'Grocer'\n"
     )
     assert fail(["unalias", "GROCER 12"], connection, capsys, 1) == (
-        "penniless: failed to remove the alias: no merchant has the merchant key"
-        " 'grocer'\n"
+        "penniless: failed to remove the alias: no merchant has the alias 'GROCER 12'\n"
     )
-
-
-def test_merchant_keys_prints_each_key_with_its_merchant(
-    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A key without a merchant has an empty merchant cell."""
-    succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
-    succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
-    succeed(["add-merchant", "Commute"], connection, capsys)
-    succeed(["alias", "Commute", "Transit"], connection, capsys)
-
-    assert succeed(["merchant-keys"], connection, capsys) == (
-        "merchant key  merchant  transactions\n"
-        "transit       Commute              2\n"
-        "pizza place                        1\n"
-        "software co                        1\n"
-        "top up by                          1\n"
+    assert succeed(["unalias", "GROCER 13"], connection, capsys) == (
+        "removed the alias 'GROCER 13' from 'Grocer'. Deleted the merchant"
+        " 'Grocer', which has no more aliases\n"
     )
 
 
@@ -171,13 +129,13 @@ def test_categorize_and_uncategorize_change_the_tables(
 ) -> None:
     """The tables show the category of the transactions that are stored already.
 
-    A merchant without a category has an empty category cell. The delete of a
+    A merchant without a category has an empty category cell. Software Co is
+    an automatic merchant until it gets a category. The delete of a
     category tells that its merchants stay.
     """
     succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
     for name, text in (("Commute", "Transit"), ("Pizza", "Pizza Place")):
-        succeed(["add-merchant", name], connection, capsys)
         succeed(["alias", name, text], connection, capsys)
     for name in ("Eating out", "Travel"):
         succeed(["add-category", name, "--kind", "expense"], connection, capsys)
@@ -190,9 +148,11 @@ def test_categorize_and_uncategorize_change_the_tables(
         "the merchant 'Pizza' has no category now\n"
     )
     assert succeed(["merchants"], connection, capsys) == (
-        "merchant  category  aliases  transactions\n"
-        "Commute   Travel          1             2\n"
-        "Pizza                     1             1\n"
+        "merchant         category  aliases  transactions\n"
+        "Commute          Travel          1             2\n"
+        "Pizza                            1             1\n"
+        "Software Co                      0             1\n"
+        "Top-up by *1111                  0             1\n"
     )
     assert succeed(["categories"], connection, capsys) == (
         "category    kind     merchants  transactions\n"
@@ -205,11 +165,16 @@ def test_categorize_and_uncategorize_change_the_tables(
         "2026-10            5000.00  -391.74  4608.26\n"
     )
     assert succeed(["report", "uncategorized"], connection, capsys) == (
-        "merchant  merchant key  transactions    total\n"
-        "Pizza                              1  -237.00\n"
-        "          software co              1  -154.74\n"
-        "          top up by                1  5000.00\n"
+        "merchant         transactions    total\n"
+        "Pizza                       1  -237.00\n"
+        "Software Co                 1  -154.74\n"
+        "Top-up by *1111             1  5000.00\n"
     )
+    succeed(["categorize", "software co", "Eating out"], connection, capsys)
+    assert "Software Co      Eating out        1             1\n" in succeed(
+        ["merchants"], connection, capsys
+    )
+    succeed(["unalias", "Software Co"], connection, capsys)
     assert succeed(["delete-category", "Travel"], connection, capsys) == (
         "deleted the category 'Travel'. Its merchants stay, without a category\n"
     )
@@ -219,13 +184,13 @@ def test_categorize_and_uncategorize_change_the_tables(
     )
 
 
-def test_an_unknown_merchant_or_category_tells_how_to_add_it(
+def test_an_unknown_merchant_or_category_tells_what_to_do(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An unknown name gives code 1 and the command that adds it."""
+    """An unknown name gives code 1 and the command that helps."""
     unknown_merchant = (
         "penniless: failed to set the category: name must be the name of a merchant,"
-        " got 'Grocer'. To add the merchant, use: penniless add-merchant NAME\n"
+        " got 'Grocer'. To see the merchants, use: penniless merchants\n"
     )
     succeed(["add-category", "Food", "--kind", "expense"], connection, capsys)
     assert fail(["categorize", "Grocer", "Food"], connection, capsys, 1) == (
@@ -233,7 +198,7 @@ def test_an_unknown_merchant_or_category_tells_how_to_add_it(
     )
     assert fail(["uncategorize", "Grocer"], connection, capsys, 1) == unknown_merchant
 
-    succeed(["add-merchant", "Grocer"], connection, capsys)
+    succeed(["alias", "Grocer", "grocer"], connection, capsys)
     assert fail(["categorize", "Grocer", "Fod"], connection, capsys, 1) == (
         "penniless: failed to set the category: category must be the name of a"
         " category, got 'Fod'. To add the category, use: penniless add-category"
@@ -264,8 +229,7 @@ def test_set_kind_corrects_the_reports_of_stored_transactions(
     """
     succeed(["add-account", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(["ingest", str(FIXTURE), "--account", "revolut-main"], connection, capsys)
-    succeed(["add-merchant", "Bank"], connection, capsys)
-    succeed(["alias", "Bank", "Top-up by"], connection, capsys)
+    succeed(["alias", "Bank", "Top-up by *1111"], connection, capsys)
     succeed(["add-category", "Own", "--kind", "expense"], connection, capsys)
     succeed(["categorize", "Bank", "Own"], connection, capsys)
     header = "month    account       income  expense  transfer\n"
@@ -317,9 +281,6 @@ def test_the_lists_of_an_empty_database_print_only_the_header(
     assert succeed(["categories"], connection, capsys) == (
         "category  kind  merchants  transactions\n"
     )
-    assert succeed(["merchant-keys"], connection, capsys) == (
-        "merchant key  merchant  transactions\n"
-    )
 
 
 def test_export_replaces_a_longer_file(
@@ -331,7 +292,6 @@ def test_export_replaces_a_longer_file(
     backup = tmp_path / "merchants.json"
     backup.write_text("an older backup that is longer than the new one" * 10)
     new_file = tmp_path / "new.json"
-    succeed(["add-merchant", "Grocer"], connection, capsys)
     succeed(["alias", "Grocer", "grocer"], connection, capsys)
     succeed(["alias", "Grocer", "grocer northside"], connection, capsys)
 
@@ -350,7 +310,6 @@ def test_a_count_of_one_takes_the_singular_noun(
     """One of each reads "1 category and 1 merchant with 1 alias"."""
     backup = tmp_path / "merchants.json"
     succeed(["add-category", "Food", "--kind", "expense"], connection, capsys)
-    succeed(["add-merchant", "Grocer"], connection, capsys)
     succeed(["alias", "Grocer", "grocer"], connection, capsys)
 
     assert succeed(["export-merchants", str(backup)], connection, capsys) == (

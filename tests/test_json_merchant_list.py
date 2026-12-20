@@ -14,9 +14,9 @@ MERCHANT_LIST = MerchantList(
         Category("Food", Kind.EXPENSE),
     ),
     (
-        Merchant("Grocer", frozenset({"grocer northside", "grocer"}), "Food"),
-        Merchant("Åre Café", frozenset({"are cafe"})),
-        Merchant("Bakery"),
+        Merchant("Grocer", frozenset({"Grocer Northside", "GROCER 12"}), "Food"),
+        Merchant("Åre Café", frozenset({"Åre Café"})),
+        Merchant("Bakery", frozenset({"BAKERY"})),
     ),
 )
 
@@ -37,21 +37,23 @@ EXPECTED_FILE = """\
   "merchants": [
     {
       "name": "Bakery",
-      "aliases": [],
+      "aliases": [
+        "BAKERY"
+      ],
       "category": null
     },
     {
       "name": "Grocer",
       "aliases": [
-        "grocer",
-        "grocer northside"
+        "GROCER 12",
+        "Grocer Northside"
       ],
       "category": "Food"
     },
     {
       "name": "Åre Café",
       "aliases": [
-        "are cafe"
+        "Åre Café"
       ],
       "category": null
     }
@@ -254,10 +256,14 @@ def merchants(*items: str) -> bytes:
             id="alias-number",
         ),
         pytest.param(
-            merchants('{"name": "Grocer", "aliases": ["GROCER 12"], "category": null}'),
-            "merchants[0]: alias must be a merchant key, got 'GROCER 12', whose"
-            " merchant key is 'grocer'",
-            id="alias-not-a-key",
+            merchants('{"name": "Grocer", "aliases": [" "], "category": null}'),
+            "merchants[0]: alias must not be blank, got ' '",
+            id="alias-blank",
+        ),
+        pytest.param(
+            merchants('{"name": "Grocer", "aliases": [], "category": null}'),
+            "merchant list: merchant must have an alias, got none in 'Grocer'",
+            id="no-alias",
         ),
         pytest.param(
             merchants(

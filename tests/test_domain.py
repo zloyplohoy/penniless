@@ -18,9 +18,9 @@ from penniless.domain import (
     SourceRow,
     Transaction,
     TransferPair,
+    comparison_text,
     deduplicate,
     match_transfers,
-    merchant_key,
 )
 
 
@@ -431,37 +431,19 @@ def test_each_pair_follows_the_rule_and_uses_a_transaction_once() -> None:
 
 
 @pytest.mark.parametrize(
-    ("description", "expected"),
+    ("text", "expected"),
     [
-        pytest.param("Pizza Place", "pizza place", id="lowercase"),
-        pytest.param("PIZZA PLACE", "pizza place", id="uppercase"),
-        pytest.param("Västra Bageriet", "vastra bageriet", id="swedish-letters"),
-        pytest.param("VASTRA BAGERIET", "vastra bageriet", id="without-accents"),
-        pytest.param("Åre Café", "are cafe", id="ring-and-acute"),
-        pytest.param("NYX*Pizza Place", "pizza place", id="three-letter-code"),
-        pytest.param("Q*Pizza Place", "pizza place", id="one-letter-code"),
-        pytest.param("bkg *Pizza Place", "pizza place", id="code-before-a-space"),
-        pytest.param("*Pizza Place", "pizza place", id="nothing-before-star"),
-        pytest.param("TAXI   *TRIP", "taxi", id="trip-after-star"),
-        pytest.param("airline.example*Riga", "airline example", id="city-after-star"),
-        pytest.param("BANKNAME**1234*", "bankname", id="card-number-after-stars"),
-        pytest.param("Top-up by *1111", "top up by", id="words-before-star"),
-        pytest.param("SHOP*ORDER", "shop", id="four-letters-before-star"),
-        pytest.param("Pizza  &  Place!", "pizza place", id="punctuation-runs"),
-        pytest.param("GROCER NORTHSIDE", "grocer northside", id="place-after-merchant"),
-        pytest.param("BAKERY 238", "bakery", id="store-number"),
-        pytest.param("AIRLINE.EXAMPLE AB12C", "airline example", id="order-code"),
-        pytest.param("Bakery 12 A1B2", "bakery", id="two-codes"),
-        pytest.param("7-Eleven Central", "7 eleven central", id="digit-not-last"),
-        pytest.param("46700000000", "46700000000", id="single-number-word"),
-        pytest.param("", "", id="empty"),
-        pytest.param(" -- *** ..", "", id="punctuation-only"),
-        pytest.param("*", "", id="only-a-star"),
+        pytest.param("COOP Kalleback", "coop kalleback", id="case"),
+        pytest.param("  Coop \t Kalleback\n", "coop kalleback", id="spaces"),
+        pytest.param("ÅRE CAFÉ", "åre café", id="accents-stay"),
+        pytest.param("NYX*Coop, 1234", "nyx*coop, 1234", id="all-else-stays"),
     ],
 )
-def test_merchant_key(description: str, expected: str) -> None:
-    """The merchant key is the same for the spellings of one merchant."""
-    assert merchant_key(description) == expected
+def test_comparison_text_ignores_only_case_and_extra_spaces(
+    text: str, expected: str
+) -> None:
+    """No other difference is ignored, so the app never groups descriptions."""
+    assert comparison_text(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -487,44 +469,39 @@ def test_merchant_rejects_a_bad_name(name: str, message: str) -> None:
         Merchant(name)
 
 
-@pytest.mark.parametrize(
-    ("alias", "message"),
-    [
-        pytest.param("", "alias must not be empty, got ''", id="empty"),
-        pytest.param(
-            "Grocer",
-            "alias must be a merchant key, got 'Grocer', whose merchant key is"
-            " 'grocer'",
-            id="not-casefolded",
-        ),
-        pytest.param(
-            "***",
-            "alias must be a merchant key, got '***', whose merchant key is ''",
-            id="no-letters",
-        ),
-    ],
-)
-def test_merchant_rejects_an_alias_that_is_not_a_merchant_key(
-    alias: str, message: str
-) -> None:
-    """Each alias must match a whole merchant key, so a transaction can have it."""
-    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+@pytest.mark.parametrize("alias", ["", " \t"])
+def test_merchant_rejects_a_blank_alias(alias: str) -> None:
+    """No transaction has a blank description, so a blank alias is a mistake."""
+    message = re.escape(f"alias must not be blank, got {alias!r}")
+    with pytest.raises(ValueError, match=f"^{message}$"):
         Merchant("Grocer", frozenset({"grocer", alias}))
 
 
 def test_merchant_list_rejects_a_name_two_times() -> None:
-    """Two merchants with one name raise ValueError, also with other aliases."""
+    """Names that differ only in case and spaces are the same name."""
     with pytest.raises(
         ValueError,
-        match=r"^name must be different for each merchant, got 'Grocer' two times$",
+        match=r"^name must be different for each merchant, got 'The Grocer' two"
+        r" times$",
     ):
         MerchantList(
-            merchants=(Merchant("Grocer", frozenset({"grocer"})), Merchant("Grocer"))
+            merchants=(
+                Merchant("The Grocer", frozenset({"a"})),
+                Merchant("THE  Grocer", frozenset({"b"})),
+            )
         )
 
 
+def test_merchant_list_rejects_a_merchant_without_aliases() -> None:
+    """A merchant without aliases is an automatic one, and is not in the list."""
+    with pytest.raises(
+        ValueError, match=r"^merchant must have an alias, got none in 'Grocer'$"
+    ):
+        MerchantList(merchants=(Merchant("Grocer"),))
+
+
 def test_merchant_list_rejects_an_alias_of_two_merchants() -> None:
-    """A merchant key has at most one merchant. The message names both."""
+    """Aliases that differ only in case are the same. The message names both."""
     with pytest.raises(
         ValueError,
         match=r"^alias must belong to one merchant, got 'grocer' in 'Grocer' and in"
@@ -532,10 +509,39 @@ def test_merchant_list_rejects_an_alias_of_two_merchants() -> None:
     ):
         MerchantList(
             merchants=(
-                Merchant("Grocer", frozenset({"grocer"})),
+                Merchant("Grocer", frozenset({"GROCER"})),
                 Merchant("Shop", frozenset({"shop", "grocer"})),
             )
         )
+
+
+def test_merchants_of_takes_the_alias_then_the_name_then_an_automatic_merchant() -> (
+    None
+):
+    """An alias wins over a name. Spellings of one text share a merchant.
+
+    "Kiosk" is the name of one merchant and an alias of a different one. The
+    first spelling names the automatic merchant, without extra spaces.
+    """
+    grocer = Merchant("Grocer", frozenset({"GROCER NORTH", "Kiosk"}))
+    kiosk = Merchant("Kiosk", frozenset({"Kiosk 12"}))
+    merchant_list = MerchantList(merchants=(grocer, kiosk))
+
+    assert merchant_list.merchants_of(
+        ("grocer  north", "GROCER", "kiosk", "Kiosk 12", "Grocer 5", "The  Zoo", "ZOO")
+    ) == (
+        grocer,
+        grocer,
+        grocer,
+        kiosk,
+        Merchant("Grocer 5"),
+        Merchant("The Zoo"),
+        Merchant("ZOO"),
+    )
+    assert merchant_list.merchants_of(("Cafe  A", "CAFE a")) == (
+        Merchant("Cafe A"),
+        Merchant("Cafe A"),
+    )
 
 
 def test_merchant_list_rejects_a_merchant_with_an_unknown_category() -> None:
@@ -545,7 +551,8 @@ def test_merchant_list_rejects_a_merchant_with_an_unknown_category() -> None:
         match=r"^category must be in the list of categories, got 'Fod' in 'Grocer'$",
     ):
         MerchantList(
-            (Category("Food", Kind.EXPENSE),), (Merchant("Grocer", category="Fod"),)
+            (Category("Food", Kind.EXPENSE),),
+            (Merchant("Grocer", frozenset({"grocer"}), "Fod"),),
         )
 
 

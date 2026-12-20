@@ -7,7 +7,7 @@ from penniless.adapters.driven.sqlite_storage.database import (
     storage_failures,
 )
 from penniless.domain import Category, Kind, Merchant, MerchantList
-from penniless.ports import UnknownCategoryError, UnknownMerchantError
+from penniless.ports import RemovedAlias, UnknownCategoryError
 
 
 class SQLiteMerchantRepository:
@@ -53,48 +53,22 @@ class SQLiteMerchantRepository:
             ).fetchall()
             result = self._connection.execute(
                 """
-                SELECT m.name, c.name, a.merchant_key
+                SELECT m.name, c.name, a.alias
                 FROM merchants AS m
                 LEFT JOIN categories AS c ON c.id = m.category_id
-                LEFT JOIN merchant_aliases AS a ON a.merchant_id = m.id
+                JOIN merchant_aliases AS a ON a.merchant_id = m.id
                 """
             ).fetchall()
         aliases: dict[tuple[str, str | None], set[str]] = {}
         for name, category, alias in result:
-            keys = aliases.setdefault((name, category), set())
-            if alias is not None:
-                keys.add(alias)
+            aliases.setdefault((name, category), set()).add(alias)
         return MerchantList(
             tuple(Category(name, Kind(kind)) for name, kind in categories),
             tuple(
-                Merchant(name, frozenset(keys), category)
-                for (name, category), keys in aliases.items()
+                Merchant(name, frozenset(texts), category)
+                for (name, category), texts in aliases.items()
             ),
         )
-
-    def add_merchant(self, name: str) -> bool:
-        """Insert the merchant into merchants, if no merchant has the name.
-
-        Args:
-            name: The name of the merchant.
-
-        Returns:
-            True if the merchant is new, False if it was stored already.
-
-        Raises:
-            StorageError: The connection is closed, or the database is locked.
-        """
-        with storage_failures("add the merchant"):
-            inserted = self._connection.execute(
-                """
-                INSERT INTO merchants (name)
-                VALUES (?)
-                ON CONFLICT (name) DO NOTHING
-                RETURNING id
-                """,
-                (name,),
-            ).fetchall()
-        return bool(inserted)
 
     def delete_merchant(self, name: str) -> bool:
         """Delete the merchant. The foreign key deletes its aliases.
@@ -110,78 +84,58 @@ class SQLiteMerchantRepository:
         """
         with storage_failures("delete the merchant"):
             deleted = self._connection.execute(
-                "DELETE FROM merchants WHERE name = ? RETURNING id", (name,)
+                """
+                DELETE FROM merchants
+                WHERE comparison_text(name) = comparison_text(?)
+                RETURNING id
+                """,
+                (name,),
             ).fetchall()
         return bool(deleted)
 
-    def add_alias(self, merchant_key: str, name: str) -> str | None:
+    def add_alias(self, alias: str, name: str) -> RemovedAlias | None:
         """Store the alias for the merchant, in one database transaction.
 
-        An alias of a different merchant gets the id of this merchant. Call
-        add_alias only when the connection has no open database transaction.
+        Call add_alias only when the connection has no open database
+        transaction.
 
         Args:
-            merchant_key: The alias.
+            alias: The alias.
             name: The name of the merchant.
 
         Returns:
-            The name of the merchant that had the alias before, or None if no
-            different merchant had it.
+            The removal from the different merchant that had the alias, or
+            None.
 
         Raises:
-            UnknownMerchantError: No merchant has the name. Nothing changes.
             StorageError: The connection is closed, or the database is locked.
                 Nothing changes.
         """
         with storage_failures("add the alias"), database_transaction(self._connection):
-            merchant = self._connection.execute(
-                "SELECT id FROM merchants WHERE name = ?", (name,)
-            ).fetchone()
-            if merchant is None:
-                raise UnknownMerchantError(name)
-            (merchant_id,) = merchant
-            previous = self._connection.execute(
-                """
-                SELECT m.name
-                FROM merchant_aliases AS a
-                JOIN merchants AS m ON m.id = a.merchant_id
-                WHERE a.merchant_key = ? AND a.merchant_id <> ?
-                """,
-                (merchant_key, merchant_id),
-            ).fetchone()
-            self._connection.execute(
-                """
-                INSERT INTO merchant_aliases (merchant_key, merchant_id)
-                VALUES (?, ?)
-                ON CONFLICT (merchant_key) DO UPDATE
-                SET merchant_id = excluded.merchant_id
-                """,
-                (merchant_key, merchant_id),
-            )
-        return None if previous is None else previous[0]
+            _, removed = self._give_alias(alias, name)
+        return removed
 
-    def remove_alias(self, merchant_key: str) -> bool:
-        """Delete the alias from merchant_aliases.
+    def remove_alias(self, alias: str) -> RemovedAlias | None:
+        """Delete the alias, in one database transaction.
+
+        Call remove_alias only when the connection has no open database
+        transaction.
 
         Args:
-            merchant_key: The alias.
+            alias: The alias.
 
         Returns:
-            True if an alias was deleted, False if no merchant had the key.
+            The removal, or None if no merchant had the alias.
 
         Raises:
             StorageError: The connection is closed, or the database is locked.
+                Nothing changes.
         """
-        with storage_failures("remove the alias"):
-            deleted = self._connection.execute(
-                """
-                DELETE FROM merchant_aliases
-                WHERE merchant_key = ?
-                RETURNING merchant_id
-                """,
-                (merchant_key,),
-            ).fetchall()
-        return bool(deleted)
+        with (
+            storage_failures("remove the alias"),
+            database_transaction(self._connection),
+        ):
+            return self._take_alias(alias)
 
     def add_category(self, category: Category) -> bool:
         """Insert the category into categories, if no category has the name.
@@ -256,7 +210,6 @@ class SQLiteMerchantRepository:
                 away.
 
         Raises:
-            UnknownMerchantError: No merchant has the name. Nothing changes.
             UnknownCategoryError: No category has the name. Nothing changes.
             StorageError: The connection is closed, or the database is locked.
                 Nothing changes.
@@ -265,21 +218,21 @@ class SQLiteMerchantRepository:
             storage_failures("set the category"),
             database_transaction(self._connection),
         ):
-            # An unknown category gives NULL here. The error rolls it back.
-            updated = self._connection.execute(
-                """
-                UPDATE merchants
-                SET category_id = (SELECT id FROM categories WHERE name = ?)
-                WHERE name = ?
-                RETURNING category_id
-                """,
-                (category, merchant),
-            ).fetchone()
-            if updated is None:
-                raise UnknownMerchantError(merchant)
-            (category_id,) = updated
-            if category is not None and category_id is None:
-                raise UnknownCategoryError(category)
+            merchant_id = self._merchant_id(merchant)
+            category_id = None
+            if category is not None:
+                row = self._connection.execute(
+                    "SELECT id FROM categories WHERE name = ?", (category,)
+                ).fetchone()
+                if row is None:
+                    raise UnknownCategoryError(category)
+                (category_id,) = row
+                if merchant_id is None:
+                    merchant_id, _ = self._give_alias(merchant, merchant)
+            self._connection.execute(
+                "UPDATE merchants SET category_id = ? WHERE id = ?",
+                (category_id, merchant_id),
+            )
 
     def replace_merchant_list(self, merchant_list: MerchantList) -> None:
         """Delete the stored list and store this one, in one database transaction.
@@ -316,8 +269,67 @@ class SQLiteMerchantRepository:
                 ).fetchone()
                 self._connection.executemany(
                     """
-                    INSERT INTO merchant_aliases (merchant_key, merchant_id)
+                    INSERT INTO merchant_aliases (alias, merchant_id)
                     VALUES (?, ?)
                     """,
                     [(alias, merchant_id) for alias in sorted(merchant.aliases)],
                 )
+
+    def _merchant_id(self, name: str) -> int | None:
+        row = self._connection.execute(
+            "SELECT id FROM merchants WHERE comparison_text(name) = comparison_text(?)",
+            (name,),
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def _give_alias(self, alias: str, name: str) -> tuple[int, RemovedAlias | None]:
+        merchant_id = self._merchant_id(name)
+        if merchant_id is None:
+            (merchant_id,) = self._connection.execute(
+                "INSERT INTO merchants (name) VALUES (?) RETURNING id", (name,)
+            ).fetchone()
+        owner = self._connection.execute(
+            """
+            SELECT merchant_id
+            FROM merchant_aliases
+            WHERE comparison_text(alias) = comparison_text(?)
+            """,
+            (alias,),
+        ).fetchone()
+        if owner == (merchant_id,):
+            return merchant_id, None
+        removed = self._take_alias(alias)
+        self._connection.execute(
+            "INSERT INTO merchant_aliases (alias, merchant_id) VALUES (?, ?)",
+            (alias, merchant_id),
+        )
+        return merchant_id, removed
+
+    def _take_alias(self, alias: str) -> RemovedAlias | None:
+        taken = self._connection.execute(
+            """
+            DELETE FROM merchant_aliases
+            WHERE comparison_text(alias) = comparison_text(?)
+            RETURNING merchant_id
+            """,
+            (alias,),
+        ).fetchall()
+        if not taken:
+            return None
+        # All of them have the same merchant, because an alias belongs to one.
+        merchant_id = taken[0][0]
+        (name, has_alias) = self._connection.execute(
+            """
+            SELECT
+                name,
+                EXISTS (SELECT 1 FROM merchant_aliases WHERE merchant_id = m.id)
+            FROM merchants AS m
+            WHERE id = ?
+            """,
+            (merchant_id,),
+        ).fetchone()
+        if not has_alias:
+            self._connection.execute(
+                "DELETE FROM merchants WHERE id = ?", (merchant_id,)
+            )
+        return RemovedAlias(name, merchant_deleted=not has_alias)

@@ -10,9 +10,9 @@ from penniless.domain import AccountType, Kind, MerchantList
 from penniless.ports import (
     InvalidExportError,
     InvalidMerchantListError,
+    RemovedAlias,
     StorageError,
     UnknownCategoryError,
-    UnknownMerchantError,
 )
 from penniless.services.ingest_service import (
     AccountTypeError,
@@ -23,7 +23,11 @@ from penniless.services.ingest_service import (
     UnknownExportError,
 )
 from penniless.services.list_service import ListService
-from penniless.services.merchant_service import CategoryKindError, MerchantService
+from penniless.services.merchant_service import (
+    CategoryKindError,
+    MerchantService,
+    UnknownMerchantError,
+)
 from penniless.services.report_service import ReportService
 
 _ADD_CATEGORY = "To add the category, use: penniless add-category NAME --kind KIND"
@@ -89,23 +93,23 @@ def _build_parser() -> argparse.ArgumentParser:
     remove_export.add_argument(
         "sha256", help="The hash of the export, or its start as exports prints it."
     )
-    add_merchant = commands.add_parser("add-merchant", help="Add a merchant.")
-    add_merchant.add_argument("name", help="The name of the merchant.")
     delete_merchant = commands.add_parser(
         "delete-merchant", help="Delete a merchant and its aliases."
     )
     delete_merchant.add_argument("name", help="The name of the merchant.")
     alias = commands.add_parser(
         "alias",
-        help="Give the merchant key of a text to a merchant. A key of a different"
-        " merchant moves.",
+        help="Give a description to a merchant. A new name adds a merchant. A"
+        " description of a different merchant moves.",
     )
     alias.add_argument("name", help="The name of the merchant.")
-    alias.add_argument("text", help="A description or a merchant key.")
+    alias.add_argument("alias", help="The description, in upper or lower case.")
     unalias = commands.add_parser(
-        "unalias", help="Take the merchant key of a text from its merchant."
+        "unalias",
+        help="Take a description from its merchant. A merchant without"
+        " descriptions is deleted.",
     )
-    unalias.add_argument("text", help="A description or a merchant key.")
+    unalias.add_argument("alias", help="The description.")
     add_category = commands.add_parser("add-category", help="Add a category.")
     add_category.add_argument("name", help="The name of the category.")
     add_category.add_argument(
@@ -151,11 +155,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print each merchant, its category, its number of aliases and its"
         " number of transactions as a table.",
     )
-    commands.add_parser(
-        "merchant-keys",
-        help="Print each merchant key of the stored transactions, its merchant and"
-        " its number of transactions as a table.",
-    )
     export_merchants = commands.add_parser(
         "export-merchants",
         help="Write the categories, and the merchants with their aliases, to a"
@@ -178,8 +177,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="monthly: the income, the expense and the transfers of each account"
         " in each month. categories: the income, the expense and their total for"
         " each category in each month, without transfers. uncategorized: the"
-        " merchants without a category and the merchant keys without a merchant,"
-        " the largest spend first, without transfers.",
+        " merchants without a category, the largest spend first, without"
+        " transfers.",
     )
     return parser
 
@@ -206,8 +205,8 @@ def run(
             move-export and remove-export commands use.
         list_service: The service that the list, exports and accounts
             commands use.
-        report_service: The service that the report, merchants, categories and
-            merchant-keys commands use.
+        report_service: The service that the report, merchants and categories
+            commands use.
         merchant_service: The service that the commands that change or back up
             the merchant list use.
 
@@ -236,14 +235,12 @@ def run(
             return _move_export(args.sha256, args.account, ingest_service)
         if args.command == "remove-export":
             return _remove_export(args.sha256, ingest_service)
-        if args.command == "add-merchant":
-            return _add_merchant(args.name, merchant_service)
         if args.command == "delete-merchant":
             return _delete_merchant(args.name, merchant_service)
         if args.command == "alias":
-            return _alias(args.name, args.text, merchant_service)
+            return _alias(args.name, args.alias, merchant_service)
         if args.command == "unalias":
-            return _unalias(args.text, merchant_service)
+            return _unalias(args.alias, merchant_service)
         if args.command == "add-category":
             return _add_category(args.name, Kind(args.kind), merchant_service)
         if args.command == "set-kind":
@@ -258,8 +255,6 @@ def run(
             return _categories(report_service)
         if args.command == "merchants":
             return _merchants(report_service)
-        if args.command == "merchant-keys":
-            return _merchant_keys(report_service)
         if args.command == "export-merchants":
             return _export_merchants(args.file, merchant_service)
         if args.command == "import-merchants":
@@ -378,21 +373,6 @@ def _unknown_account(err: UnknownAccountError) -> str:
     )
 
 
-def _add_merchant(name: str, merchant_service: MerchantService) -> int:
-    try:
-        added = merchant_service.add_merchant(name)
-    except ValueError as err:
-        _print_error(str(err))
-        return 2
-
-    print(
-        f"added the merchant {name!r}"
-        if added
-        else f"the merchant {name!r} exists already"
-    )
-    return 0
-
-
 def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
     deleted = merchant_service.delete_merchant(name)
 
@@ -405,39 +385,32 @@ def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
     return 0
 
 
-def _alias(name: str, text: str, merchant_service: MerchantService) -> int:
+def _alias(name: str, alias: str, merchant_service: MerchantService) -> int:
     try:
-        added = merchant_service.add_alias(name, text)
-    except ValueError as err:
-        _print_error(str(err))
-        return 2
-    except UnknownMerchantError as err:
-        _print_error(
-            f"failed to add the alias: {err}. To add the merchant, use:"
-            " penniless add-merchant NAME"
-        )
-        return 1
-
-    moved = "" if added.moved_from is None else f", moved from {added.moved_from!r}"
-    print(f"gave the merchant key {added.merchant_key!r} to {name!r}{moved}")
-    return 0
-
-
-def _unalias(text: str, merchant_service: MerchantService) -> int:
-    try:
-        removed = merchant_service.remove_alias(text)
+        moved = merchant_service.add_alias(name, alias)
     except ValueError as err:
         _print_error(str(err))
         return 2
 
-    if not removed.removed:
-        _print_error(
-            "failed to remove the alias: no merchant has the merchant key"
-            f" {removed.merchant_key!r}"
-        )
-        return 1
-    print(f"removed the alias {removed.merchant_key!r}")
+    source = "" if moved is None else f", moved from {moved.merchant!r}"
+    print(f"gave the alias {alias!r} to {name!r}{source}{_deleted(moved)}")
     return 0
+
+
+def _unalias(alias: str, merchant_service: MerchantService) -> int:
+    removed = merchant_service.remove_alias(alias)
+
+    if removed is None:
+        _print_error(f"failed to remove the alias: no merchant has the alias {alias!r}")
+        return 1
+    print(f"removed the alias {alias!r} from {removed.merchant!r}{_deleted(removed)}")
+    return 0
+
+
+def _deleted(removed: RemovedAlias | None) -> str:
+    if removed is None or not removed.merchant_deleted:
+        return ""
+    return f". Deleted the merchant {removed.merchant!r}, which has no more aliases"
 
 
 def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> int:
@@ -488,8 +461,8 @@ def _categorize(
         merchant_service.set_category(merchant, category)
     except UnknownMerchantError as err:
         _print_error(
-            f"failed to set the category: {err}. To add the merchant, use:"
-            " penniless add-merchant NAME"
+            f"failed to set the category: {err}. To see the merchants, use:"
+            " penniless merchants"
         )
         return 1
     except UnknownCategoryError as err:
@@ -534,17 +507,6 @@ def _merchants(report_service: ReportService) -> int:
             ("merchant", "category", "aliases", "transactions"), rows, left_columns=2
         )
     )
-    return 0
-
-
-def _merchant_keys(report_service: ReportService) -> int:
-    merchant_keys = report_service.merchant_key_counts()
-
-    rows = [
-        (item.merchant_key, item.merchant or "", str(item.transactions))
-        for item in merchant_keys
-    ]
-    print(_table(("merchant key", "merchant", "transactions"), rows, left_columns=2))
     return 0
 
 
@@ -641,18 +603,13 @@ def _report_categories(report_service: ReportService) -> int:
 def _report_uncategorized(report_service: ReportService) -> int:
     rows = [
         (
-            item.merchant or "",
-            item.merchant_key or "",
+            item.merchant,
             str(item.transactions),
             str(item.total),
         )
         for item in report_service.uncategorized_totals()
     ]
-    print(
-        _table(
-            ("merchant", "merchant key", "transactions", "total"), rows, left_columns=2
-        )
-    )
+    print(_table(("merchant", "transactions", "total"), rows, left_columns=1))
     return 0
 
 

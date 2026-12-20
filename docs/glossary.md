@@ -21,12 +21,12 @@ depends on something still Open, it is marked **(provisional)**.
 | **started on** (`started_on`) | The date the transaction was made, not the date the bank posted it. | transaction date, purchase date, date (alone) |
 | **posted on** | The date the bank booked the transaction. It can be later than the started-on date. Not part of the core convention. | booking date (use only for the SEB debit column name), settled |
 | **description** | The text the source gives for the counterparty or purpose. Sources spell it differently, and Revolut changes it later. | name, merchant (a merchant is the shop that the owner adds), text, memo |
-| **merchant key** | Text that the core makes from a description, so that the spellings of one merchant become one text. A rebuild makes it again. | merchant id, normalized name |
-| **merchant** | A shop or a counterparty that the owner adds by name. Its aliases tell which transactions are its transactions. It is not stored on a transaction. | payee, vendor, store, description (the text the source gives) |
-| **alias** | A merchant key that the owner gives to one merchant. Each transaction with that merchant key is a transaction of that merchant. | mapping, rename rule, pattern |
+| **merchant** | A shop or a counterparty. Each transaction has one, which its description gives. The owner makes a merchant by giving it an alias or a category. It is not stored on a transaction. | payee, vendor, store, description (the text the source gives) |
+| **automatic merchant** | The merchant of a description that the owner has not given to a merchant. The description is its name, and it has no aliases and no category. It is not stored. | default merchant, unknown merchant, unassigned |
+| **alias** | A description that the owner gives to one merchant, stored as it was written. Each transaction with that description is a transaction of that merchant. Case and extra spaces do not matter. | mapping, rename rule, pattern |
 | **category** | A label with a kind that the owner keeps in a list and gives to merchants, such as groceries (expense) or salary (income). A merchant has at most one category, and it is the category of each transaction of that merchant. It is not stored on a transaction. | tag, group, kind (a category has a kind), budget |
 | **ledger** | All transactions, each with its kind, its merchant and its category. The core makes it from the stored transactions, the transfer links and the merchant list each time, and makes every report from it. It is not stored. | journal, gold (in code), view |
-| **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. Its backup file holds all of it, and an import replaces all of it. | rules, mapping |
+| **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. It has no automatic merchants. Its backup file holds all of it, and an import replaces all of it. | rules, mapping |
 | **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
 
 ## Ingestion terms

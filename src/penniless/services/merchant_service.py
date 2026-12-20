@@ -1,10 +1,14 @@
 """The service that keeps the merchant list."""
 
-from dataclasses import dataclass
 from typing import BinaryIO
 
-from penniless.domain import Category, Kind, Merchant, MerchantList, merchant_key
-from penniless.ports import MerchantListFormat, MerchantRepository
+from penniless.domain import Category, Kind, Merchant, MerchantList, comparison_text
+from penniless.ports import (
+    MerchantListFormat,
+    MerchantRepository,
+    RemovedAlias,
+    TransactionRepository,
+)
 
 
 class CategoryKindError(Exception):
@@ -30,73 +34,51 @@ class CategoryKindError(Exception):
         self.kind = kind
 
 
-@dataclass(frozen=True, slots=True)
-class AddedAlias:
-    """Tell what one added alias did.
+class UnknownMerchantError(Exception):
+    """Tell that no merchant has the name that a caller gave.
 
     Attributes:
-        merchant_key: The merchant key that the service made from the text.
-        moved_from: The name of the merchant that had the key before, or None
-            if no different merchant had it.
+        name: The name that the caller gave.
     """
 
-    merchant_key: str
-    moved_from: str | None
+    def __init__(self, name: str) -> None:
+        """Make the error for one name.
 
-
-@dataclass(frozen=True, slots=True)
-class RemovedAlias:
-    """Tell what one removed alias did.
-
-    Attributes:
-        merchant_key: The merchant key that the service made from the text.
-        removed: True if a merchant had the key, False if no merchant had it.
-    """
-
-    merchant_key: str
-    removed: bool
+        Args:
+            name: The name that the caller gave.
+        """
+        super().__init__(f"name must be the name of a merchant, got {name!r}")
+        self.name = name
 
 
 class MerchantService:
     """Keep the merchant list, and back it up.
 
-    The owner gives a merchant key to a merchant as an alias. The service
-    makes the key from any text with the merchant key rule, so the owner can
-    give a description as it is. The owner also keeps a list of categories,
-    and gives each merchant at most one of them.
+    The owner groups descriptions by giving them to a merchant as aliases. The
+    owner also keeps a list of categories, and gives each merchant at most one
+    of them.
 
     The service uses only the ports. The composition root gives it the
     adapters.
     """
 
     def __init__(
-        self, repository: MerchantRepository, list_format: MerchantListFormat
+        self,
+        repository: MerchantRepository,
+        list_format: MerchantListFormat,
+        transactions: TransactionRepository,
     ) -> None:
         """Make the service with its dependencies.
 
         Args:
             repository: Keeps the merchants, their aliases and the categories.
             list_format: Writes and reads the backup file of the merchant list.
+            transactions: Gives the descriptions that name the automatic
+                merchants.
         """
         self._repository = repository
         self._list_format = list_format
-
-    def add_merchant(self, name: str) -> bool:
-        """Add a merchant without aliases.
-
-        Args:
-            name: The name of the merchant.
-
-        Returns:
-            True if the merchant is new, False if a merchant has the name
-            already.
-
-        Raises:
-            ValueError: If the name is not valid for a ``Merchant``.
-            StorageError: If the repository cannot add the merchant. The
-                service does not change the error of the repository.
-        """
-        return self._repository.add_merchant(Merchant(name).name)
+        self._transactions = transactions
 
     def delete_merchant(self, name: str) -> bool:
         """Delete a merchant and its aliases.
@@ -114,44 +96,43 @@ class MerchantService:
         """
         return self._repository.delete_merchant(name)
 
-    def add_alias(self, name: str, text: str) -> AddedAlias:
-        """Give the merchant key of a text to a merchant.
+    def add_alias(self, name: str, alias: str) -> RemovedAlias | None:
+        """Give a description to a merchant, and add the merchant if it is new.
 
-        A merchant key has at most one merchant, so a key of a different
+        A description belongs to one merchant, so an alias of a different
         merchant moves to this merchant.
 
         Args:
             name: The name of the merchant.
-            text: A description or a merchant key.
+            alias: The description. No transaction needs to have it yet.
 
         Returns:
-            The merchant key, and the merchant that it moved from.
+            The removal from the different merchant, or None if no different
+            merchant had the alias.
 
         Raises:
-            ValueError: If the text gives an empty merchant key.
-            UnknownMerchantError: If no merchant has the name.
+            ValueError: If the name or the alias is not valid for a
+                ``Merchant``.
             StorageError: If the repository cannot store the alias. The
                 service does not change the error of the repository.
         """
-        key = _alias(text)
-        return AddedAlias(key, self._repository.add_alias(key, name))
+        Merchant(name, frozenset({alias}))
+        return self._repository.add_alias(alias, name)
 
-    def remove_alias(self, text: str) -> RemovedAlias:
-        """Take the merchant key of a text from the merchant that has it.
+    def remove_alias(self, alias: str) -> RemovedAlias | None:
+        """Take a description from the merchant that has it as an alias.
 
         Args:
-            text: A description or a merchant key.
+            alias: The alias.
 
         Returns:
-            The merchant key, and whether a merchant had it.
+            The removal, or None if no merchant had the alias.
 
         Raises:
-            ValueError: If the text gives an empty merchant key.
             StorageError: If the repository cannot remove the alias. The
                 service does not change the error of the repository.
         """
-        key = _alias(text)
-        return RemovedAlias(key, self._repository.remove_alias(key))
+        return self._repository.remove_alias(alias)
 
     def add_category(self, name: str, kind: Kind) -> bool:
         """Add a category without merchants.
@@ -218,10 +199,11 @@ class MerchantService:
         """Give a merchant a category in place of the one that it has.
 
         Each transaction of the merchant then has this category, also a
-        transaction that is stored already.
+        transaction that is stored already. An automatic merchant that gets a
+        category becomes a stored merchant.
 
         Args:
-            merchant: The name of the merchant.
+            merchant: The name of the merchant. It can be an automatic one.
             category: The name of the category, or None to take the category
                 away.
 
@@ -231,7 +213,18 @@ class MerchantService:
             StorageError: If the repository cannot store the category. The
                 service does not change the error of the repository.
         """
-        self._repository.set_category(merchant, category)
+        merchant_list = self._repository.merchant_list()
+        merchants = merchant_list.merchants_of(
+            t.description for t in self._transactions.list_all()
+        )
+        names = {
+            comparison_text(m.name): m.name
+            for m in (*merchant_list.merchants, *merchants)
+        }
+        name = names.get(comparison_text(merchant))
+        if name is None:
+            raise UnknownMerchantError(merchant)
+        self._repository.set_category(name, category)
 
     def export_merchants(self, stream: BinaryIO) -> MerchantList:
         """Write the merchant list to a backup file.
@@ -273,12 +266,3 @@ class MerchantService:
         merchant_list = self._list_format.read(stream)
         self._repository.replace_merchant_list(merchant_list)
         return merchant_list
-
-
-def _alias(text: str) -> str:
-    key = merchant_key(text)
-    if key == "":
-        raise ValueError(
-            f"alias must have a merchant key that is not empty, got {text!r}"
-        )
-    return key

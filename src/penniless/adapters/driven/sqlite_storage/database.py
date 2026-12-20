@@ -6,7 +6,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from penniless.adapters.driven.sqlite_storage.migrations import MIGRATIONS
-from penniless.domain import merchant_key
+from penniless.domain import comparison_text
 from penniless.ports import StorageError
 
 
@@ -22,8 +22,8 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
 
     Yields:
         An open connection. isolation_level is None. SQLite enforces
-        foreign keys. The SQL function merchant_key gives the merchant key
-        of a description. The schema matches MIGRATIONS.
+        foreign keys. The SQL function comparison_text is the one of the
+        domain. The schema matches MIGRATIONS.
 
     Raises:
         OSError: A parent folder cannot be created.
@@ -38,7 +38,12 @@ def open_database(path: Path) -> Generator[sqlite3.Connection]:
         # SQLite does not enforce foreign keys by default. SQLite ignores this
         # statement in an open database transaction, so it comes before migrate.
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.create_function("merchant_key", 1, merchant_key, deterministic=True)
+        connection.create_function(
+            "comparison_text", 1, comparison_text, deterministic=True
+        )
+        # An old migration calls merchant_key to fill a column that a later
+        # migration drops, so the result does not matter.
+        connection.create_function("merchant_key", 1, str)
         migrate(connection)
         yield connection
     finally:

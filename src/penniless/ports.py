@@ -1,5 +1,6 @@
 """Ports. The core uses them, and driven adapters implement them."""
 
+from dataclasses import dataclass
 from typing import BinaryIO, Protocol
 
 from penniless.domain import (
@@ -223,13 +224,31 @@ class TransactionRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class RemovedAlias:
+    """Tell which merchant lost an alias.
+
+    Attributes:
+        merchant: The name of the merchant that had the alias.
+        merchant_deleted: True if it was the last alias of the merchant. Then
+            the merchant and its category are gone.
+    """
+
+    merchant: str
+    merchant_deleted: bool
+
+
 class MerchantRepository(Protocol):
     """Keep the merchants that the owner adds, their aliases and the categories.
 
     The merchants and the categories are owner data. A rebuild replaces the
     stored transactions, and does not change the merchants or the categories.
-    Each alias is a merchant key, and a merchant key is an alias of at most
-    one merchant. A merchant has at most one category.
+    Only the merchants of the owner are stored, not the automatic ones. Each
+    stored merchant has an alias: a change that takes its last alias deletes
+    it. A merchant has at most one category.
+
+    The methods compare the names of merchants and the aliases as
+    ``comparison_text`` gives them.
 
     One port keeps all of them, because an import replaces them together.
 
@@ -242,24 +261,6 @@ class MerchantRepository(Protocol):
 
         Returns:
             The merchant list. It is empty if nothing is stored.
-
-        Raises:
-            StorageError: If the storage fails for a reason outside the app,
-                for example a database file that a different process uses.
-        """
-        ...
-
-    def add_merchant(self, name: str) -> bool:
-        """Store a new merchant without aliases and without a category.
-
-        A merchant that is stored already keeps its aliases and its category.
-
-        Args:
-            name: The name of the merchant, valid as in ``Merchant``.
-
-        Returns:
-            True if the merchant is new, False if a merchant has the name
-            already.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
@@ -283,41 +284,41 @@ class MerchantRepository(Protocol):
         """
         ...
 
-    def add_alias(self, merchant_key: str, name: str) -> str | None:
-        """Give a merchant key to a merchant as an alias.
+    def add_alias(self, alias: str, name: str) -> RemovedAlias | None:
+        """Give an alias to a merchant, and store the merchant if it is new.
 
-        If a different merchant has the merchant key, the key moves to this
-        merchant, because a merchant key has at most one merchant.
+        An alias of a different merchant moves to this merchant, because an
+        alias belongs to one merchant. The method does all of this or nothing.
 
         Args:
-            merchant_key: The alias, valid as in ``Merchant``.
-            name: The name of the merchant.
+            alias: The alias, valid as in ``Merchant``.
+            name: The name of the merchant, valid as in ``Merchant``. A stored
+                merchant keeps its name as it is.
 
         Returns:
-            The name of the merchant that the key moved from, or None if no
-            different merchant had the key.
+            The removal from the different merchant, or None if no different
+            merchant had the alias.
 
         Raises:
-            UnknownMerchantError: If no merchant has the name. Then nothing
-                changes.
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
                 Then nothing changes.
         """
         ...
 
-    def remove_alias(self, merchant_key: str) -> bool:
-        """Take a merchant key from the merchant that has it.
+    def remove_alias(self, alias: str) -> RemovedAlias | None:
+        """Take an alias from the merchant that has it.
 
         Args:
-            merchant_key: The alias.
+            alias: The alias.
 
         Returns:
-            True if a merchant had the key, False if no merchant had it.
+            The removal, or None if no merchant had the alias.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
+                Then nothing changes.
         """
         ...
 
@@ -374,14 +375,16 @@ class MerchantRepository(Protocol):
     def set_category(self, merchant: str, category: str | None) -> None:
         """Give a merchant a category in place of the one that it has.
 
+        If no stored merchant has the name, the method stores a merchant with
+        the name, the name as its alias, and the category. Without a category,
+        it then stores nothing, because an automatic merchant has none.
+
         Args:
             merchant: The name of the merchant.
             category: The name of the category, or None to take the category
                 away.
 
         Raises:
-            UnknownMerchantError: If no merchant has the name. Then nothing
-                changes.
             UnknownCategoryError: If no category has the name. Then nothing
                 changes.
             StorageError: If the storage fails for a reason outside the app,
@@ -405,26 +408,6 @@ class MerchantRepository(Protocol):
                 Then the stored merchant list does not change.
         """
         ...
-
-
-class UnknownMerchantError(Exception):
-    """Tell that no stored merchant has the name that a caller gave.
-
-    The core defines this error, and a ``MerchantRepository`` raises it for an
-    unknown name.
-
-    Attributes:
-        name: The name that the caller gave.
-    """
-
-    def __init__(self, name: str) -> None:
-        """Make the error for one name.
-
-        Args:
-            name: The name that the caller gave.
-        """
-        super().__init__(f"name must be the name of a merchant, got {name!r}")
-        self.name = name
 
 
 class UnknownCategoryError(Exception):

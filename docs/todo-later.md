@@ -20,7 +20,8 @@ of each other, unless an item says so. Delete an item when it is done.
   exports.
 - **Before a migration that deletes data,** count the rows in `data/penniless.sqlite`, read-only. If it has data, stop
   and ask. On 2026-12-20 the file did not exist.
-- **Migration 12 calls the SQL function `merchant_key`.** `open_database` must keep registering it.
+- **Migration 12 calls the SQL function `merchant_key`.** `open_database` must keep registering a stand-in for it,
+  until [item 11](#11-start-the-migrations-again-and-drop-merchant_key) is done.
 
 Do not propose these again:
 
@@ -40,7 +41,7 @@ the description. The owner needs them to find a wrong category.
 
 - `Ledger.entries` already holds a `LedgerEntry` for each transaction. `ReportService` builds the ledger but returns
   only totals and counts.
-- Do not calculate a kind or a category in the web adapter. Every report reads them from the ledger (D18, D22).
+- Do not calculate a kind or a category in the web adapter. Every report reads them from the ledger (D22, D24).
 - A transaction is named by its account and its identity key (D14). Item 2 needs both in the page.
 
 **Done when.** The list shows the same kinds that `report monthly` sums.
@@ -54,7 +55,7 @@ and the merchant.
 transfer pair or mark a missed one. Build it after item 1, because a click on a row names the transaction. `list`
 prints no identifier that a command could use.
 
-**Needs a decision.** This adds an exception to D16, D17, D18 and D22. The order of the kind becomes: the category of
+**Needs a decision.** This adds an exception to D16, D22, D23 and D24. The order of the kind becomes: the category of
 the correction, the transfer pair, the category of the merchant, the sign.
 
 **Questions for the owner.**
@@ -74,28 +75,29 @@ the correction, the transfer pair, the category of the merchant, the sign.
 **Done when.** Tests cover the order of the kind, a rebuild, a moved export, a correction without its transaction, and
 export and import of the backup.
 
-## 3. Suggest the merchant of a new merchant key
+## 3. Suggest a merchant for an automatic merchant
 
-**What.** Add a screen that lists the merchant keys without a merchant, suggests merchants for each one, and adds an
+**What.** Add a screen that lists the automatic merchants, suggests a merchant of the owner for each one, and adds an
 alias when the owner accepts.
 
-**Why.** An alias matches a whole merchant key (D17), so a new spelling of a known merchant gets no merchant. With
-hundreds of keys, it takes long to assign each one by hand. The real exports had 306 keys on 2026-12-18.
+**Why.** The app never groups descriptions (D23), so a new spelling of a known merchant starts as an automatic merchant.
+The real exports had 328 descriptions on 2026-12-20, and it takes long to group them by hand.
 
 **Details.**
 
-- The owner confirms every alias. Accepting a suggestion without the owner would change D17.
-- Start without suggestions. `uncategorized_totals` already ranks the unassigned keys by spend and leaves out
-  transfers. It also lists merchants without a category.
-- Each row shows the key, two or three descriptions, the account, the count, the sum, and up to three suggestions with a
-  short reason. The actions are accept, choose a different merchant, make a new merchant, and dismiss.
-- A merchant page lists and removes aliases. It can also merge two merchants.
-- Dismissed keys are new owner data. A rebuild does not change them. Decide whether the backup file includes them.
+- The owner confirms every alias. Accepting a suggestion without the owner would change D23.
+- Start without suggestions. `uncategorized_totals` already ranks the merchants without a category by spend and leaves
+  out transfers.
+- Each row shows the name, the account, the count, the sum, and up to three suggestions with a short reason. The actions
+  are accept, choose a different merchant, make a new merchant, and dismiss.
+- A merchant page lists and removes aliases. It can also rename a merchant and merge two merchants.
+- Dismissed descriptions are new owner data. A rebuild does not change them. Decide whether the backup file includes
+  them.
 - Put the matching behind a driven port, so that techniques can be compared:
-  `suggest(keys, merchants) -> tuple[Suggestion(merchant_key, merchant, score, reason), ...]`.
-- Try shared words first, with less weight for words that occur in many unrelated keys. Grouping the 306 keys by first
-  word gave 32 groups, and about 25 were right by eye. The wrong ones came from payment processor prefixes, transfers
-  next to a merchant of the same name, and keys that do not start with the merchant.
+  `suggest(descriptions, merchants) -> tuple[Suggestion(description, merchant, score, reason), ...]`.
+- Try shared words first, with less weight for words that occur in many unrelated descriptions. Grouping by first word
+  gave 32 groups on 2026-12-18, and about 25 were right by eye. The wrong ones came from payment processor prefixes,
+  transfers next to a merchant of the same name, and descriptions that do not start with the merchant.
 - Other techniques are fuzzy text (for example `rapidfuzz`), a classifier trained on the aliases of the owner, a local
   LLM, and an offline brand list. Add one only if it measures better.
 - Measure before you show a score. Hide one alias, ask the matcher, and record whether the right merchant comes first.
@@ -105,7 +107,7 @@ hundreds of keys, it takes long to assign each one by hand. The real exports had
 
 **Questions for the owner.**
 
-- Does a dismissed key come back when its spend grows?
+- Does a dismissed description come back when its spend grows?
 - Should a suggestion also offer a new merchant when no known one fits?
 
 **Done when.** Accepting a suggestion adds the alias and updates its row, and the measurement can be run again.
@@ -118,13 +120,13 @@ hundreds of keys, it takes long to assign each one by hand. The real exports had
 
 **Details.**
 
-- In `MerchantService`, the methods `delete_merchant`, `delete_category`, `set_category` and `set_category_kind` only
-  forward. `add_merchant` also checks the name, so it stays.
+- In `MerchantService`, the methods `delete_merchant`, `delete_category`, `remove_alias` and `set_category_kind` only
+  forward. `set_category` also checks the name of the merchant, so it stays.
 - Without them, a driving adapter calls `MerchantRepository` for some changes and the service for others. Ask the owner
   whether that is clearer before you do this part.
 - Let the adapters inherit from the Protocol and mark the methods with `@override`. Ruff then needs no docstring there.
   An adapter documents only what is different.
-- Do this after the [deletion of `ListService`](todo-before-ui.md#4-delete-listservice).
+- Do this after the [deletion of `ListService`](todo-before-ui.md#3-delete-listservice).
 
 **Done when.** No adapter repeats the contract of its port.
 
@@ -134,7 +136,7 @@ hundreds of keys, it takes long to assign each one by hand. The real exports had
 `transfers` in one script that can be edited.
 
 **Why.** A rebuild makes these two tables again, but each change to them still needs a frozen migration with a hash. Of
-the 19 migrations, 9 touch only derived tables or views.
+the 20 migrations, 9 touch only derived tables or views.
 
 **Needs a decision.** This narrows D12.
 
@@ -232,3 +234,25 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
   before it reads the arguments.
 
 **Done when.** The owner has answered each point.
+
+## 11. Start the migrations again, and drop `merchant_key`
+
+**What.** Replace all migrations with one that creates the current tables. Delete the `merchant_key` stand-in from
+`open_database`.
+
+**Why.** The old migrations build and drop tables, views and columns that no code uses now. Only migration 12 still
+needs a `merchant_key` function, which nothing else uses.
+
+**Needs a decision.** This is a one-time exception to D12, because a database on an older version cannot be opened after
+it.
+
+**Details.**
+
+- Do this before `data/penniless.sqlite` holds real data. If the file exists, stop and ask. The exports can be ingested
+  again, and `export-merchants` keeps the merchants and categories.
+- Make sure that a database from before the change is rejected with a clear error. `migrate` compares only version
+  numbers, so an old database at version 1 would look current.
+- Delete the tests that open a database on an old migration, and store the hash of the new migration.
+- Do this together with item 5 if both get a yes, because both write the table definitions again.
+
+**Done when.** A new database has the same tables as before, and `merchant_key` is in no file.

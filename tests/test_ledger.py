@@ -19,13 +19,11 @@ from penniless.ledger import (
     CategoryTotals,
     Ledger,
     MerchantCount,
-    MerchantKeyCount,
     MonthlyTotals,
     UncategorizedTotal,
     category_counts,
     category_totals,
     merchant_counts,
-    merchant_key_counts,
     monthly_totals,
     uncategorized_totals,
 )
@@ -155,7 +153,7 @@ def test_category_totals_net_refunds_and_leave_transfers_out() -> None:
     """A refund makes the expense of its category smaller, and is not income.
 
     The bill is a transfer, so its category has no item. Kiosk has no category
-    and Salary has no merchant, so they share the item without a category. It
+    and Salary has an automatic merchant, so they share the item without a category. It
     comes last in its month, after the categories from the largest expense up.
     """
     values = (
@@ -198,13 +196,14 @@ def test_category_totals_net_refunds_and_leave_transfers_out() -> None:
     assert totals[3].total == Decimal("24100.00")
 
 
-def test_uncategorized_totals_list_merchants_and_unassigned_keys_by_spend() -> None:
+def test_uncategorized_totals_list_merchants_by_spend() -> None:
     """The largest spend comes first, so income comes last.
 
-    The two keys of Kiosk count together, and its refund offsets its expense.
+    The two aliases of Kiosk count together, and its refund offsets its expense.
     Grocer has a category, and the card bill is a transfer, so neither is in
     the list. Bakery and Cafe have the same total, so their names give the
-    order, whichever of them is a merchant.
+    order, whichever of them is automatic. The app does not group the two
+    descriptions of the tailor.
     """
     day = date(2026, 10, 7)
     values = (
@@ -232,11 +231,12 @@ def test_uncategorized_totals_list_merchants_and_unassigned_keys_by_spend() -> N
     assert uncategorized_totals(
         make_ledger(values, merchant_list, first_two_are_a_transfer=True)
     ) == (
-        UncategorizedTotal(None, "tailor", 2, Decimal("-300.00")),
-        UncategorizedTotal("Kiosk", None, 3, Decimal("-100.50")),
-        UncategorizedTotal(None, "bakery", 1, Decimal("-40.00")),
-        UncategorizedTotal("Cafe", None, 1, Decimal("-40.00")),
-        UncategorizedTotal(None, "salary", 1, Decimal("25000.00")),
+        UncategorizedTotal("Tailor", 1, Decimal("-150.00")),
+        UncategorizedTotal("TAILOR 12", 1, Decimal("-150.00")),
+        UncategorizedTotal("Kiosk", 3, Decimal("-100.50")),
+        UncategorizedTotal("Bakery", 1, Decimal("-40.00")),
+        UncategorizedTotal("Cafe", 1, Decimal("-40.00")),
+        UncategorizedTotal("Salary", 1, Decimal("25000.00")),
     )
 
 
@@ -248,47 +248,28 @@ def on_one_day(*descriptions: str) -> tuple[tuple[str, date, str, Decimal], ...]
     )
 
 
-def test_merchant_key_counts_count_the_transactions_of_each_key() -> None:
-    """Spellings of one key count together, the largest count first.
-
-    Keys with the same count are sorted by the key. A key gives the merchant
-    that has it as an alias, or None.
-    """
-    values = on_one_day(
-        "Cafe", "Zoo", "BAKERY 12", "CAFÉ", "Arcade 5", "Bakery", "arcade"
-    )
-    merchant_list = MerchantList(merchants=(Merchant("Bakery", frozenset({"bakery"})),))
-
-    assert merchant_key_counts(make_ledger(values, merchant_list)) == (
-        MerchantKeyCount("arcade", None, 2),
-        MerchantKeyCount("bakery", "Bakery", 2),
-        MerchantKeyCount("cafe", None, 2),
-        MerchantKeyCount("zoo", None, 1),
-    )
-
-
 def test_merchant_counts_sum_the_counts_of_the_aliases() -> None:
-    """Two keys aliased to one merchant give one merchant with the sum.
+    """Two aliases of one merchant give one merchant with the sum.
 
-    A merchant without transactions is in the list with a count of 0. The
-    largest count comes first, then the names in order.
+    A merchant without transactions is hidden. An automatic merchant has no
+    aliases. The largest count comes first, then the names in order.
     """
     values = on_one_day("GROCER 12", "Grocer", "Grocer Northside", "Cafe", "Zoo")
     merchant_list = MerchantList(
         (Category("Food", Kind.EXPENSE),),
         (
-            Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+            Merchant(
+                "Grocer", frozenset({"grocer", "grocer 12", "grocer northside"}), "Food"
+            ),
             Merchant("Cafe", frozenset({"cafe"})),
             Merchant("Bakery", frozenset({"bakery"}), "Food"),
-            Merchant("Arcade"),
         ),
     )
 
     assert merchant_counts(make_ledger(values, merchant_list)) == (
-        MerchantCount("Grocer", "Food", aliases=2, transactions=3),
+        MerchantCount("Grocer", "Food", aliases=3, transactions=3),
         MerchantCount("Cafe", None, aliases=1, transactions=1),
-        MerchantCount("Arcade", None, aliases=0, transactions=0),
-        MerchantCount("Bakery", "Food", aliases=1, transactions=0),
+        MerchantCount("Zoo", None, aliases=0, transactions=1),
     )
 
 
@@ -296,8 +277,8 @@ def test_category_counts_sum_the_counts_of_the_merchants() -> None:
     """Each merchant and each transaction counts one time for its category.
 
     A category without merchants is in the list with counts of 0. The largest
-    count of transactions comes first, then the names in order. Zoo has no
-    merchant, and Kiosk has no category, so no category counts them.
+    count of transactions comes first, then the names in order. Zoo and Kiosk
+    have no category, so no category counts them.
     """
     values = on_one_day(
         "GROCER 12", "Grocer", "Grocer Northside", "Bakery", "Kiosk", "Zoo"
@@ -309,7 +290,9 @@ def test_category_counts_sum_the_counts_of_the_merchants() -> None:
             Category("Books", Kind.EXPENSE),
         ),
         (
-            Merchant("Grocer", frozenset({"grocer", "grocer northside"}), "Food"),
+            Merchant(
+                "Grocer", frozenset({"grocer", "grocer 12", "grocer northside"}), "Food"
+            ),
             Merchant("Bakery", frozenset({"bakery", "bread"}), "Food"),
             Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
             Merchant("Kiosk", frozenset({"kiosk"})),
@@ -325,7 +308,9 @@ def test_category_counts_sum_the_counts_of_the_merchants() -> None:
 
 def test_merchant_and_category_counts_include_transfers() -> None:
     """A transaction in a transfer still counts for its merchant and category."""
-    revolut = Merchant("Revolut", frozenset({"revolut", "top up by"}), "Own accounts")
+    revolut = Merchant(
+        "Revolut", frozenset({"REVOLUT**1111*", "Top-up by *1111"}), "Own accounts"
+    )
     ledger = make_ledger(
         TOP_UP,
         MerchantList((Category("Own accounts", Kind.TRANSFER),), (revolut,)),
@@ -341,27 +326,20 @@ def test_merchant_and_category_counts_include_transfers() -> None:
 
 
 def test_uncategorized_totals_order_equal_totals_by_name_without_the_case() -> None:
-    """Only the letters a to z lose their case, so "Ö" comes after "z".
-
-    A merchant key comes before a merchant with the same text.
-    """
-    values = on_one_day("Zoo", "Other bakery", "Cafe", "Cafe North", "Ost", "Arcade")
-    merchants = {"bakery": "other bakery", "CAFE": "cafe north", "Öst": "ost"}
+    """The order is the same for stored and automatic merchants."""
+    values = on_one_day("Zoo", "bakery 1", "CAFE", "Öst", "Arcade")
     merchant_list = MerchantList(
-        merchants=tuple(
-            Merchant(name, frozenset({alias})) for name, alias in merchants.items()
-        )
+        merchants=(Merchant("bakery", frozenset({"Bakery 1"})),)
     )
 
     totals = uncategorized_totals(make_ledger(values, merchant_list))
 
-    assert [(item.merchant, item.merchant_key) for item in totals] == [
-        (None, "arcade"),
-        ("bakery", None),
-        (None, "cafe"),
-        ("CAFE", None),
-        (None, "zoo"),
-        ("Öst", None),
+    assert [item.merchant for item in totals] == [
+        "Arcade",
+        "bakery",
+        "CAFE",
+        "Zoo",
+        "Öst",
     ]
 
 
@@ -417,7 +395,7 @@ def test_the_kind_of_a_category_moves_its_transactions_in_the_reports() -> None:
         ),
         (
             Merchant("Tailor", frozenset({"tailor"}), "Clothes"),
-            Merchant("Bank", frozenset({"top up by"}), "Own accounts"),
+            Merchant("Bank", frozenset({"Top-up by *1111"}), "Own accounts"),
             Merchant("Employer", frozenset({"employer"}), "Salary"),
             Merchant("Kiosk", frozenset({"kiosk"})),
         ),
