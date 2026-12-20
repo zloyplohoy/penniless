@@ -1,0 +1,167 @@
+- name: Install or update Penniless
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    uv_version: 0.14.0
+    data: /var/lib/penniless
+    secrets: /etc/credstore.encrypted
+  tasks:
+    - name: Find the GoDaddy key
+      ansible.builtin.stat:
+        path: "{{ secrets }}/godaddy"
+      register: godaddy
+
+    - name: Stop if the GoDaddy key is missing
+      ansible.builtin.assert:
+        that: godaddy.stat.exists
+        fail_msg: "First use: just remote set-secret {{ inventory_hostname }} godaddy"
+
+    - name: Create the user of the services
+      ansible.builtin.user:
+        name: penniless
+        system: true
+        home: "{{ data }}"
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create the folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ data }}", owner: penniless, mode: "0700" }
+        - { path: "{{ secrets }}", owner: root, mode: "0700" }
+        - { path: /opt/penniless-package, owner: root, mode: "0755" }
+        - { path: /opt/penniless-caddy, owner: root, mode: "0755" }
+
+    - name: Find what the backup needs
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ data }}/backup-key.pub"
+        - "{{ secrets }}/google"
+        - "{{ secrets }}/alert"
+      register: backup_needs
+
+    - name: Find the backup service of an earlier installation
+      ansible.builtin.stat:
+        path: /etc/systemd/system/penniless-backup.service
+      register: backup_service
+
+    - name: Back up before the update
+      ansible.builtin.systemd_service:
+        name: penniless-backup.service
+        state: started
+      when: backup_service.stat.exists and backup_can_run
+      vars: &backup_can_run
+        backup_can_run: "{{ backup_needs.results | map(attribute='stat.exists') is all }}"
+
+    - name: Install uv for all users
+      ansible.builtin.unarchive:
+        src: https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-aarch64-unknown-linux-gnu.tar.gz
+        dest: /usr/local/bin/
+        remote_src: true
+        owner: root
+        group: root
+        extra_opts: [--strip-components=1]
+
+    - name: Create the environment of the app, with its own Python
+      ansible.builtin.command:
+        cmd: /usr/local/bin/uv venv --managed-python --python 3.14 /opt/penniless
+        creates: /opt/penniless/bin/python
+      environment:
+        UV_PYTHON_INSTALL_DIR: /opt/uv-python
+
+    - name: Copy the app
+      ansible.builtin.copy:
+        src: build/app/
+        dest: /opt/penniless-package/
+        mode: "0644"
+
+    - name: Stop the web app and the backup timer
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: [penniless-web.service, penniless-backup.timer]
+      when: backup_service.stat.exists
+
+    - name: Install the app with the locked versions of its packages
+      ansible.builtin.command: >-
+        /usr/local/bin/uv pip install --python /opt/penniless/bin/python --compile-bytecode
+        {{ item }}
+      loop:
+        - --require-hashes --requirements /opt/penniless-package/requirements.txt
+        - --no-deps --reinstall {{ lookup('fileglob', 'build/app/*.whl') | basename }}
+      args:
+        chdir: /opt/penniless-package
+      changed_when: true
+
+    - name: Copy Caddy and its configuration
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: /opt/penniless-caddy/
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: build/caddy, mode: "0755" }
+        - { src: caddy/Caddyfile, mode: "0644" }
+
+    - name: Copy the service of Caddy with the domain
+      ansible.builtin.template:
+        src: units/penniless-caddy.service
+        dest: /etc/systemd/system/
+        mode: "0644"
+
+    - name: Copy the other services
+      ansible.builtin.copy:
+        src: units/{{ item }}
+        dest: /etc/systemd/system/
+        mode: "0644"
+      loop: [penniless-web.service, penniless-backup.service, penniless-backup.timer]
+
+    - name: Start the web app
+      ansible.builtin.systemd_service:
+        name: penniless-web.service
+        daemon_reload: true
+        enabled: true
+        state: restarted
+
+    - name: Wait until the web app answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/
+      register: answer
+      until: answer is success
+      retries: 15
+      delay: 2
+
+    - name: Start Caddy
+      ansible.builtin.systemd_service:
+        name: penniless-caddy.service
+        enabled: true
+        state: restarted
+
+    - name: Wait for the certificate, which can take some minutes
+      ansible.builtin.uri:
+        url: https://{{ domain }}/
+      register: answer
+      until: answer is success
+      retries: 60
+      delay: 10
+
+    - name: Turn on the nightly backup
+      ansible.builtin.systemd_service:
+        name: penniless-backup.timer
+        enabled: true
+        state: started
+      when: backup_can_run
+      vars: *backup_can_run
+
+    - name: Tell the result
+      ansible.builtin.debug:
+        msg: >-
+          https://{{ domain }} works. The nightly backup is
+          {{ 'on' if backup_can_run else 'off, because a key or a secret is missing' }}.
+      vars: *backup_can_run

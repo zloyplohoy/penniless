@@ -18,6 +18,9 @@ _default:
 
 alias p := penniless
 
+# Install the app on a Raspberry Pi and use it there
+mod remote 'deploy/remote.just'
+
 # Run the command line. A relative path starts at the project root
 [group('app')]
 [no-exit-message]
@@ -42,6 +45,7 @@ lint: no-suppressions data-is-ignored safe-templates
     uv run djlint --lint {{web}}/templates
     uv run djlint --check {{web}}/templates
     uv run lint-imports
+    uv run --group deploy ansible-playbook --syntax-check --inventory localhost, deploy/*.yml
 
 # Run the tests without coverage. Arguments go to pytest, such as -k merchant
 [group('quality')]

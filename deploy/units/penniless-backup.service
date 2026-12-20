@@ -1,0 +1,23 @@
+[Unit]
+Description=Penniless backup
+Wants=network-online.target
+After=network-online.target
+# After a failure, try again for about an hour
+StartLimitIntervalSec=2h
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+User=penniless
+Environment=PENNILESS_DATABASE=/var/lib/penniless/penniless.sqlite
+LoadCredentialEncrypted=google:/etc/credstore.encrypted/google
+LoadCredentialEncrypted=alert:/etc/credstore.encrypted/alert
+ExecStart=/opt/penniless/bin/penniless backup create
+Restart=on-failure
+RestartSec=6min
+TimeoutStartSec=15min
+ProtectSystem=strict
+ReadWritePaths=/var/lib/penniless
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

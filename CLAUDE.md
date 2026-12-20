@@ -9,6 +9,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
   fundamental decisions.
 - `docs/direction.md`: goals and ideas. **Direction, not a plan.** Don't treat its order or concepts as requirements.
 - `docs/todo-later.md`: the remaining work, and the rules for every item.
+- `docs/raspberry-pi.md`: the owner's step-by-step guide to the Raspberry Pi. Update it when a `just remote` command changes.
 - `docs/glossary.md`: one word per meaning. Use these terms in code, docstrings and docs, and avoid the listed synonyms.
 
 ## Working rules

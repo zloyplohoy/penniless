@@ -5,6 +5,7 @@ port. The other commands call a service.
 """
 
 import argparse
+import getpass
 import io
 import sys
 from collections.abc import Sequence
@@ -12,14 +13,19 @@ from pathlib import Path
 
 from penniless.domain import AccountType, Kind, MerchantList
 from penniless.ports import (
+    BackupStorageError,
+    BackupStorageLogin,
+    InvalidBackupError,
     InvalidExportError,
     InvalidMerchantListError,
+    InvalidPrivateKeyError,
     MerchantExistsError,
     RemovedAlias,
     StorageError,
     TransactionRepository,
     UnknownCategoryError,
 )
+from penniless.services.backup_service import BackupService, UnknownBackupError
 from penniless.services.ingest_service import (
     AccountTypeError,
     ExportAccountError,
@@ -73,6 +79,10 @@ def _build_parser() -> argparse.ArgumentParser:
     _build_category_commands(category)
     report = _add_group(commands, "report", "Print a table of totals.")
     _build_report_commands(report)
+    backup = _add_group(
+        commands, "backup", "Keep encrypted backups of the database on Google Drive."
+    )
+    _build_backup_commands(backup)
 
     server = _add_command(
         commands, "server", "Start the web app on this computer. Ctrl+C stops it."
@@ -290,6 +300,29 @@ def _build_report_commands(report: _Commands) -> None:
     )
 
 
+def _build_backup_commands(backup: _Commands) -> None:
+    _add_command(
+        backup, "key", "Make the private key that opens the backups, or use your own."
+    )
+    _add_command(
+        backup,
+        "login",
+        "Log in to Google Drive, and print the login. The login is a secret.",
+    )
+    _add_command(backup, "create", "Back up the database now.")
+    _add_command(backup, "list", "List the backups, oldest first. The times are UTC.")
+    restore = _add_command(
+        backup,
+        "restore",
+        "Replace the database with a backup. The previous database is kept.",
+    )
+    restore.add_argument(
+        "timestamp",
+        nargs="?",
+        help="The backup, as backup list prints it. The default is the newest one.",
+    )
+
+
 def _print_error(message: str) -> None:
     print(f"penniless: {message}", file=sys.stderr)
 
@@ -395,6 +428,85 @@ def run(
     except StorageError as err:
         _print_error(str(err))
         return 1
+
+
+def run_backup(
+    args: argparse.Namespace,
+    *,
+    backup_service: BackupService,
+    storage_login: BackupStorageLogin,
+) -> int:
+    """Run one backup command and return its exit code.
+
+    These commands are not in run, because they work on the whole database file
+    while the app has no connection to it.
+
+    Args:
+        args: The command and its arguments, from parse.
+        backup_service: The service that all these commands except login use.
+        storage_login: Gets the login for the backup storage.
+
+    Returns:
+        The exit code. 0 tells that the command was successful.
+    """
+    try:
+        if args.command == "backup key":
+            return _set_key(backup_service)
+        if args.command == "backup login":
+            return _log_in(storage_login)
+        if args.command == "backup create":
+            print(f"stored the backup {backup_service.create()}")
+            return 0
+        if args.command == "backup list":
+            for timestamp in backup_service.timestamps():
+                print(timestamp)
+            return 0
+        return _restore(args.timestamp, backup_service)
+    except (
+        BackupStorageError,
+        InvalidBackupError,
+        InvalidPrivateKeyError,
+        StorageError,
+        UnknownBackupError,
+    ) as err:
+        _print_error(str(err))
+        return 1
+
+
+def _set_key(backup_service: BackupService) -> int:
+    print("If you have a private key already, paste it. It does not show.")
+    private_key = getpass.getpass("Press Enter to make a new one: ").strip()
+    if not private_key:
+        private_key = backup_service.new_private_key()
+        print(f"\nSave this private key in your password manager:\n\n{private_key}\n")
+        if getpass.getpass("Paste it here to check it: ").strip() != private_key:
+            _print_error("the two keys are different, so nothing changed. Try again")
+            return 1
+    backup_service.use_private_key(private_key)
+    print("the next backups use this key")
+    return 0
+
+
+def _log_in(storage_login: BackupStorageLogin) -> int:
+    # stdout has only the login, so that a different program can store it
+    print("Google client ID:", file=sys.stderr)
+    client_id = input().strip()
+    client_secret = getpass.getpass("Google client secret (it does not show): ")
+
+    def show(address: str, code: str) -> None:
+        print(f"\nOpen {address}\nand enter the code {code}\n", file=sys.stderr)
+
+    print(storage_login.log_in(client_id, client_secret.strip(), show))
+    return 0
+
+
+def _restore(timestamp: str | None, backup_service: BackupService) -> int:
+    private_key = getpass.getpass("Private key (it does not show): ").strip()
+    restored = backup_service.restore(private_key, timestamp)
+    print(f"restored the backup {restored.timestamp}")
+    if restored.previous:
+        print(f"the previous database is {restored.previous}")
+    return 0
 
 
 def _add_account(

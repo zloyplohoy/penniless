@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.168.3",
     "jinja2>=3.1.6",
     "openpyxl>=3.1.5",
+    "pyrage>=1.4.0",
     "uvicorn>=0.58.0",
 ]
 
@@ -19,11 +20,15 @@ requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
+deploy = [
+    "ansible-core>=2.22.1",
+]
 dev = [
     "coverage>=7.18.0",
     "djlint>=1.54.9",
     "httpx2>=2.18.1",
     "import-linter>=2.17",
+    "pyrage-stubs>=1.4.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
     "tailwindcss-bin>=4.3.5",
@@ -71,6 +76,9 @@ extend-select = [
 "tests/**" = ["S"]
 # The queries insert only constants of the module, never values.
 "src/penniless/adapters/driven/sqlite_storage/transaction_repository.py" = ["S608"]
+# The addresses are constants, or the one that the owner set.
+"src/penniless/adapters/driven/google_drive.py" = ["S310"]
+"src/penniless/adapters/driven/http_alert.py" = ["S310"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
