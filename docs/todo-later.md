@@ -3,7 +3,7 @@
 The web app shows the transactions. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
-a replacement entry and get a yes before you write code. Items 2, 3, 12 and 13 belong to the UI. The others are
+a replacement entry and get a yes before you write code. Items 2, 3 and 13 belong to the UI. The others are
 independent of each other, unless an item says so. Delete an item when it is done.
 
 ## Rules for every item
@@ -211,37 +211,13 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 
 **Done when.** The owner has answered each point.
 
-## 12. Serve the web app on the domain of the owner, with TLS
-
-**What.** Put Caddy in front of the web app. It gets and renews the Let's Encrypt certificate itself.
-
-**Why.** The app stays free of certificates and listens only on this computer.
-
-**Details.**
-
-- Use the DNS-01 challenge through the [GoDaddy plugin](https://github.com/caddy-dns/godaddy). It needs no open port. The
-  domain must use the nameservers of GoDaddy. Caddy does not include the plugin, so build Caddy with it and pin both
-  versions.
-- The plugin takes a GoDaddy API key as `KEY:SECRET`. Give it in an environment variable, and never commit it. GoDaddy will
-  replace these keys with [personal access tokens](https://developer.godaddy.com/docs/api-users/auth).
-- Test with the staging server of Let's Encrypt first.
-- The web app trusts forwarded headers only from Caddy.
-- `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder creates a new empty
-  database without a warning. `penniless server` also uses this path. Decide the path before Caddy needs the server.
-- **Until item 13 is done, the name resolves to a private address (LAN or VPN), never to a public one.**
-
-**Questions for the owner.**
-
-- Does it run on a machine at home or on a rented server?
-
-**Done when.** A browser on another device opens the domain without a certificate warning.
-
 ## 13. Sign in with OIDC, outside the app
 
 **What.** Let the proxy ask for a sign-in before a request reaches the web app: Caddy `forward_auth` with
 [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integrations/caddy), and one allowed address.
 
-**Why.** The app then stores no passwords and has no sign-in pages. Build it after item 12.
+**Why.** The app then stores no passwords and has no sign-in pages. Until then, `deploy/caddy/Caddyfile` answers only
+the home network and a VPN, and the domain must point to a private address.
 
 **Details.**
 

@@ -2,9 +2,9 @@
 Description=Penniless backup
 Wants=network-online.target
 After=network-online.target
-# Three attempts each night
+# After a failure, try again for about an hour
 StartLimitIntervalSec=1h
-StartLimitBurst=3
+StartLimitBurst=10
 
 [Service]
 Type=oneshot
@@ -14,7 +14,7 @@ LoadCredentialEncrypted=google:/etc/credstore.encrypted/google
 LoadCredentialEncrypted=alert:/etc/credstore.encrypted/alert
 ExecStart=/opt/penniless/bin/penniless backup create
 Restart=on-failure
-RestartSec=10min
+RestartSec=6min
 TimeoutStartSec=15min
 ProtectSystem=strict
 ReadWritePaths=/var/lib/penniless

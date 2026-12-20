@@ -26,7 +26,9 @@ depends on something still Open, it is marked **(provisional)**.
 | **alias** | A description that the owner gives to one merchant, stored as it was written. Each transaction with that description is a transaction of that merchant. Case and extra spaces do not matter. | mapping, rename rule, pattern |
 | **category** | A label with a kind that the owner keeps in a list and gives to merchants, such as groceries (expense) or salary (income). A merchant has at most one category, and it is the category of each transaction of that merchant. It is not stored on a transaction. | tag, group, kind (a category has a kind), budget |
 | **ledger** | All transactions, each with its kind, its merchant and its category. The core makes it from the stored transactions, the transfer links and the merchant list each time, and makes every report from it. It is not stored. | journal, gold (in code), view |
-| **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. It has no automatic merchants. Its backup file holds all of it, and an import replaces all of it. | rules, mapping |
+| **merchant list** | All categories and merchants of the owner, with the aliases and the category of each merchant. It has no automatic merchants. The file of `merchant export` holds all of it, and an import replaces all of it. | rules, mapping |
+| **backup** | An encrypted copy of the whole database, stored on Google Drive. Its timestamp, in UTC, is its name. | dump, archive, snapshot (the copy before it is encrypted), merchant list file |
+| **private key** | The text that decrypts the backups. Only the owner has it, and the app never stores it. The app encrypts with the public key, which is not a secret. | password, passphrase, secret key |
 | **home currency** | SEK, the only currency the core accepts. Input in any other currency is rejected until multi-currency is decided. | base currency, local currency |
 
 ## Ingestion terms
