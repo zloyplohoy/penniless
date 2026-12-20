@@ -1,6 +1,7 @@
 # To do later
 
-The web app shows the transactions and adds an export to a registered account. The next item of the UI is item 2.
+The web app shows the transactions, adds an export to a registered account, and manages the categories, the merchants
+and their aliases. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
 a replacement entry and get a yes before you write code. Items 2, 3 and 13 belong to the UI. The others are
@@ -74,7 +75,7 @@ The real exports had 328 descriptions on 2026-12-20, and it takes long to group 
   out transfers.
 - Each row shows the name, the account, the count, the sum, and up to three suggestions with a short reason. The actions
   are accept, choose a different merchant, make a new merchant, and dismiss.
-- A merchant page lists and removes aliases. It can also rename a merchant and merge two merchants.
+- Let the merchant page (`/merchant`) merge two merchants.
 - Dismissed descriptions are new owner data. A rebuild does not change them. Decide whether the backup file includes
   them.
 - Put the matching behind a driven port, so that techniques can be compared:
