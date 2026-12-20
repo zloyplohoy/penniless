@@ -94,6 +94,22 @@ def main(
         )
 
 
-def web_app() -> FastAPI:
-    """Build the web app. The web server calls this once, when it starts."""
-    return web.create_app()
+def web_app(*, database_path: Path = DATABASE_PATH) -> FastAPI:
+    """Build the web app. The web server calls this once, when it starts.
+
+    Each request opens the database and closes it, as each command does.
+
+    Args:
+        database_path: The database file. Tests give a temporary file. The
+            web server gives none.
+
+    Returns:
+        The web app.
+    """
+
+    @contextmanager
+    def open_report_service() -> Generator[ReportService]:
+        with _open_services(database_path) as services:
+            yield services.report_service
+
+    return web.create_app(open_report_service)

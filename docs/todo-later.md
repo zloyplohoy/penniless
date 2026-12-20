@@ -1,9 +1,9 @@
 # To do later
 
-The work before the UI is done. Start the UI with item 1, together with item 11.
+The web app shows the transactions. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
-a replacement entry and get a yes before you write code. Items 1 to 3 and 11 to 13 belong to the UI. The others are
+a replacement entry and get a yes before you write code. Items 2, 3, 12 and 13 belong to the UI. The others are
 independent of each other, unless an item says so. Delete an item when it is done.
 
 ## Rules for every item
@@ -30,30 +30,14 @@ Do not propose these again:
   days, it paired an unrelated incoming Swish with a restaurant purchase. A wrong pair hides a real income or expense,
   so a missed pair is the safer error.
 
-## 1. Show transactions with their kind, merchant and category
-
-**What.** Add a report method that returns the ledger entries, and show them as the transaction list of the UI.
-
-**Why.** No service returns these facts for each transaction. `list` prints only the date, the account, the amount and
-the description. The owner needs them to find a wrong category.
-
-**Details.**
-
-- `Ledger.entries` already holds a `LedgerEntry` for each transaction. `ReportService` builds the ledger but returns
-  only totals and counts.
-- Do not calculate a kind or a category in the web adapter. Every report reads them from the ledger (D22, D24).
-- A transaction is named by its account and its identity key (D14). Item 2 needs both in the page.
-
-**Done when.** The list shows the same kinds that `report monthly` sums.
-
 ## 2. Let the owner correct one transaction
 
 **What.** Store a correction that gives one transaction a category and an optional note. It wins over the transfer pair
 and the merchant.
 
 **Why.** A category applies to every transaction of a merchant. The owner cannot change only one of them, undo a wrong
-transfer pair or mark a missed one. Build it after item 1, because a click on a row names the transaction. `list`
-prints no identifier that a command could use.
+transfer pair or mark a missed one. In the web app, a click on a row of the transaction list can name the transaction.
+`list` prints no identifier that a command could use.
 
 **Needs a decision.** This adds an exception to D22, D23 and D24. The order of the kind becomes: the category of
 the correction, the transfer pair, the category of the merchant, the sign.
@@ -66,7 +50,7 @@ the correction, the transfer pair, the category of the merchant, the sign.
 
 **Details.**
 
-- A correction names the transaction by account and identity key.
+- A correction names the transaction by account and identity key. Each row of the transaction list has both.
 - Corrections are owner data. A rebuild does not change them. The backup file includes them, in a new version.
 - If the key rules of a reader change, a correction can lose its transaction. Keep it and show it to the owner. Never
   delete it silently.
@@ -229,29 +213,6 @@ catch an `OSError` after the file is open, and only `ingest` has a test for that
 
 **Done when.** The owner has answered each point.
 
-## 11. Build the services in one place for both adapters
-
-**What.** Move the code that builds the repositories and the services out of `main()` into a function in `main.py`
-that takes an open connection.
-
-**Why.** `main()` builds everything for one command and then closes the database. The web app needs the same services
-for each request. Without a shared function, the two lists of adapters can become different.
-
-**When.** Do this with the first screen, [item 1](#1-show-transactions-with-their-kind-merchant-and-category). Only the
-CLI would use the function before that (D4).
-
-**Details.**
-
-- `main.py` stays the only module that builds concrete adapters.
-- In the web app, open one connection for each request, and use it in one thread only. A read from a second thread
-  raised `sqlite3.ProgrammingError`. FastAPI can run a sync dependency and its route in different threads, so test
-  this with the framework.
-- `open_database` also applies migrations. Decide whether each request does that check, or only the start of the app.
-- `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder would create a new
-  empty database without a warning. Decide the path when you add the start command.
-
-**Done when.** `main()` uses the function, the web app uses it too, and the CLI behaves as before.
-
 ## 12. Serve the web app on the domain of the owner, with TLS
 
 **What.** Put Caddy in front of the web app. It gets and renews the Let's Encrypt certificate itself.
@@ -267,6 +228,8 @@ CLI would use the function before that (D4).
   replace these keys with [personal access tokens](https://developer.godaddy.com/docs/api-users/auth).
 - Test with the staging server of Let's Encrypt first.
 - The web app trusts forwarded headers only from Caddy.
+- `DATABASE_PATH` is relative to the current folder. A web server that starts in a different folder creates a new empty
+  database without a warning. Decide the path when you add the command that starts the server.
 - **Until item 13 is done, the name resolves to a private address (LAN or VPN), never to a public one.**
 
 **Questions for the owner.**

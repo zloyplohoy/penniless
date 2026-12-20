@@ -202,6 +202,24 @@ class UncategorizedTotal:
     total: Decimal
 
 
+def entries_newest_first(ledger: Ledger) -> tuple[LedgerEntry, ...]:
+    """Order the entries for a list that the owner reads.
+
+    Args:
+        ledger: The ledger.
+
+    Returns:
+        All entries, ordered by the started-on date from new to old. Entries
+        of the same date keep the order of the ledger.
+    """
+    # With reverse=True, sorted keeps the order of entries with equal dates.
+    return tuple(
+        sorted(
+            ledger.entries, key=lambda entry: entry.transaction.started_on, reverse=True
+        )
+    )
+
+
 def monthly_totals(ledger: Ledger) -> tuple[MonthlyTotals, ...]:
     """Sum the income, the expense and the transfers of each account and month.
 
