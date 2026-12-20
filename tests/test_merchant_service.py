@@ -199,9 +199,11 @@ def test_add_category_does_not_change_the_kind_of_a_stored_category(
     """The same kind again changes nothing. A different kind is an error."""
     assert service.add_category("Salary", Kind.INCOME) is True
     assert service.add_category("Salary", Kind.INCOME) is False
-    with pytest.raises(CategoryKindError, match="with the kind 'income', got 'expe"):
+    with pytest.raises(CategoryKindError) as excinfo:
         service.add_category("Salary", Kind.EXPENSE)
 
+    assert excinfo.value.stored == Category("Salary", Kind.INCOME)
+    assert excinfo.value.kind is Kind.EXPENSE
     assert repository.merchant_list().categories == (Category("Salary", Kind.INCOME),)
 
 

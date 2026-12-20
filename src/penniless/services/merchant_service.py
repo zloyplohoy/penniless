@@ -8,7 +8,12 @@ from penniless.ports import MerchantListFormat, MerchantRepository
 
 
 class CategoryKindError(Exception):
-    """Tell that a stored category has a different kind."""
+    """Tell that a stored category has a different kind.
+
+    Attributes:
+        stored: The category as it is stored.
+        kind: The kind that the caller gave.
+    """
 
     def __init__(self, stored: Category, kind: Kind) -> None:
         """Make the error for one category.
@@ -21,6 +26,8 @@ class CategoryKindError(Exception):
             f"the category {stored.name!r} exists already with the kind"
             f" {stored.kind.value!r}, got {kind.value!r}"
         )
+        self.stored = stored
+        self.kind = kind
 
 
 @dataclass(frozen=True, slots=True)
