@@ -8,8 +8,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
 - `docs/architecture.md`: **confirmed** architectural decisions, plus Leaning and Open items. Read it to learn the project's
   fundamental decisions.
 - `docs/direction.md`: goals and ideas. **Direction, not a plan.** Don't treat its order or concepts as requirements.
-- `docs/todo-before-ui.md`: the work to finish before the UI, in order.
-- `docs/todo-later.md`: the work that can wait, and the rules for every item in both lists.
+- `docs/todo-later.md`: the remaining work, and the rules for every item.
 - `docs/glossary.md`: one word per meaning. Use these terms in code, docstrings and docs, and avoid the listed synonyms.
 
 ## Working rules

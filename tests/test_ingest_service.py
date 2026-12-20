@@ -43,6 +43,7 @@ from penniless.services.ingest_service import (
     UnknownAccountError,
     UnknownExportError,
 )
+from penniless.services.invalid_input import InvalidInputError
 
 ACCOUNT = "revolut-a"
 CARD = Account("seb-credit", AccountType.SEB_CREDIT)
@@ -239,7 +240,7 @@ def test_add_account_rejects_a_blank_account(
     service: IngestService, repository: TransactionRepository, account: str
 ) -> None:
     """A blank name is not an account. The service registers nothing."""
-    with pytest.raises(ValueError, match=r"account must not be blank, got"):
+    with pytest.raises(InvalidInputError, match=r"account must not be blank, got"):
         service.add_account(account, AccountType.REVOLUT)
 
     assert len(repository.list_accounts()) == 2

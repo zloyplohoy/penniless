@@ -17,6 +17,9 @@ from typing import Never
 import pytest
 from cli_runner import NOW, run_cli
 
+from penniless.adapters.driven.sqlite_storage.merchant_repository import (
+    SQLiteMerchantRepository,
+)
 from penniless.adapters.driven.sqlite_storage.transaction_repository import (
     SQLiteTransactionRepository,
 )
@@ -329,6 +332,41 @@ def test_add_account_with_a_blank_name_is_a_usage_error(
     assert capsys.readouterr().err == (
         "penniless: account must not be blank, got ' '\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("repository", "method", "command"),
+    [
+        (
+            SQLiteTransactionRepository,
+            "add_account",
+            ["add-account", "seb", "--type", "seb-debit"],
+        ),
+        (SQLiteMerchantRepository, "add_alias", ["alias", "Grocer", "GROCER 12"]),
+        (
+            SQLiteMerchantRepository,
+            "add_category",
+            ["add-category", "Food", "--kind", "expense"],
+        ),
+    ],
+    ids=["add-account", "alias", "add-category"],
+)
+def test_a_value_error_from_a_bug_is_not_caught(
+    connection: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    repository: type,
+    method: str,
+    command: list[str],
+) -> None:
+    """The input is valid, so the CLI must not report a mistake of the owner."""
+
+    def fail(*_: object) -> None:
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(repository, method, fail)
+
+    with pytest.raises(ValueError, match="a bug"):
+        run_cli(command, connection)
 
 
 def test_accounts_prints_each_registered_account_and_its_type(

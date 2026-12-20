@@ -27,6 +27,7 @@ from penniless.services.ingest_service import (
     UnknownAccountError,
     UnknownExportError,
 )
+from penniless.services.invalid_input import InvalidInputError
 from penniless.services.merchant_service import (
     CategoryKindError,
     MerchantService,
@@ -280,7 +281,7 @@ def _add_account(
 ) -> int:
     try:
         added = ingest_service.add_account(account, account_type)
-    except ValueError as err:
+    except InvalidInputError as err:
         _print_error(str(err))
         return 2
     except AccountTypeError as err:
@@ -395,7 +396,7 @@ def _delete_merchant(name: str, merchant_service: MerchantService) -> int:
 def _alias(name: str, alias: str, merchant_service: MerchantService) -> int:
     try:
         moved = merchant_service.add_alias(name, alias)
-    except ValueError as err:
+    except InvalidInputError as err:
         _print_error(str(err))
         return 2
 
@@ -423,7 +424,7 @@ def _deleted(removed: RemovedAlias | None) -> str:
 def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> int:
     try:
         added = merchant_service.add_category(name, kind)
-    except ValueError as err:
+    except InvalidInputError as err:
         _print_error(str(err))
         return 2
     except CategoryKindError as err:

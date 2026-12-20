@@ -21,6 +21,7 @@ from penniless.ports import (
     InvalidExportError,
     TransactionRepository,
 )
+from penniless.services.invalid_input import InvalidInputError
 
 
 class UnknownAccountError(Exception):
@@ -231,13 +232,17 @@ class IngestService:
             True if the account is new, False if it was registered already.
 
         Raises:
-            ValueError: If the name is blank.
+            InvalidInputError: If the name is blank.
             AccountTypeError: If the account is registered with a different
                 type. Then it keeps that type.
             StorageError: If the repository cannot register the account. The
                 service does not change the error of the repository.
         """
-        added = self._repository.add_account(Account(name, account_type))
+        try:
+            account = Account(name, account_type)
+        except ValueError as err:
+            raise InvalidInputError(str(err)) from err
+        added = self._repository.add_account(account)
         registered = self._registered_account(name)
         if registered.type is not account_type:
             raise AccountTypeError(registered, account_type)

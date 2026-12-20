@@ -9,6 +9,7 @@ from penniless.ports import (
     RemovedAlias,
     TransactionRepository,
 )
+from penniless.services.invalid_input import InvalidInputError
 
 
 class CategoryKindError(Exception):
@@ -111,12 +112,15 @@ class MerchantService:
             merchant had the alias.
 
         Raises:
-            ValueError: If the name or the alias is not valid for a
+            InvalidInputError: If the name or the alias is not valid for a
                 ``Merchant``.
             StorageError: If the repository cannot store the alias. The
                 service does not change the error of the repository.
         """
-        Merchant(name, frozenset({alias}))
+        try:
+            Merchant(name, frozenset({alias}))
+        except ValueError as err:
+            raise InvalidInputError(str(err)) from err
         return self._repository.add_alias(alias, name)
 
     def remove_alias(self, alias: str) -> RemovedAlias | None:
@@ -146,13 +150,17 @@ class MerchantService:
             already.
 
         Raises:
-            ValueError: If the name is not valid for a ``Category``.
+            InvalidInputError: If the name is not valid for a ``Category``.
             CategoryKindError: If the category exists with a different kind.
                 Then it keeps that kind.
             StorageError: If the repository cannot add the category. The
                 service does not change the error of the repository.
         """
-        added = self._repository.add_category(Category(name, kind))
+        try:
+            new = Category(name, kind)
+        except ValueError as err:
+            raise InvalidInputError(str(err)) from err
+        added = self._repository.add_category(new)
         (stored,) = (
             category
             for category in self._repository.merchant_list().categories
