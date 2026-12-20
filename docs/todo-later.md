@@ -16,7 +16,7 @@ independent of each other, unless an item says so. Delete an item when it is don
   shows a new case, write the smallest synthetic row with that case in `tests/`.
 - **Check against the real exports** when an item touches readers, storage or the ledger. Copy them to a temporary
   folder, use a temporary database, and print only counts. On 2026-12-19, the 8 exports gave 1,256 transactions,
-  31 transfer pairs and 25 rows in `report monthly`. Measure again before you start, because the owner can add
+  31 transfer pairs and 25 rows in `report by-account`. Measure again before you start, because the owner can add
   exports.
 - **Before a migration that deletes data,** count the rows in `data/penniless.sqlite`, read-only. If it has data, stop
   and ask. On 2026-12-20 the file did not exist.
@@ -37,7 +37,7 @@ and the merchant.
 
 **Why.** A category applies to every transaction of a merchant. The owner cannot change only one of them, undo a wrong
 transfer pair or mark a missed one. In the web app, a click on a row of the transaction list can name the transaction.
-`list` prints no identifier that a command could use.
+`transaction list` prints no identifier that a command could use.
 
 **Needs a decision.** This adds an exception to D22, D23 and D24. The order of the kind becomes: the category of
 the correction, the transfer pair, the category of the merchant, the sign.
@@ -54,7 +54,7 @@ the correction, the transfer pair, the category of the merchant, the sign.
 - Corrections are owner data. A rebuild does not change them. The backup file includes them, in a new version.
 - If the key rules of a reader change, a correction can lose its transaction. Keep it and show it to the owner. Never
   delete it silently.
-- When `move-export` moves a transaction to a different account, its correction moves too.
+- When `export move` moves a transaction to a different account, its correction moves too.
 
 **Done when.** Tests cover the order of the kind, a rebuild, a moved export, a correction without its transaction, and
 export and import of the backup.
@@ -154,7 +154,7 @@ of amounts and `_identity_number`. A fix in one can be missed in the others.
 **What.** Add `IngestService.preview`, which reports what an ingest would do and stores nothing.
 
 **Why.** Banks change their exports, and CI sees only synthetic fixtures. A preview lets the owner check a new export
-first. It can wait, because a bad export already stores nothing, and `remove-export` undoes a wrong one.
+first. It can wait, because a bad export already stores nothing, and `export remove` undoes a wrong one.
 
 **Details.**
 
@@ -166,7 +166,7 @@ first. It can wait, because a bad export already stores nothing, and `remove-exp
 
 **Questions for the owner.**
 
-- In the CLI, is it a separate command or `ingest --dry-run`?
+- In the CLI, is it a separate command or `export add --dry-run`?
 - In the UI, where is the upload kept until the owner confirms?
 
 **Done when.** A test shows that preview and `ingest` give the same report, and that preview stores nothing.
@@ -187,7 +187,7 @@ order is the model. Prefer one test at the service over the same test in three l
 ## 9. Close two gaps in the tests
 
 **What.** Test a wrong total on only the second card of an SEB credit export, and an `OSError` in the middle of
-`import-merchants`.
+`merchant import`.
 
 **Why.** A change that checks only the total of the first card passes all tests of the reader today. The CLI must not
 catch an `OSError` after the file is open, and only `ingest` has a test for that.

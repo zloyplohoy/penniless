@@ -32,7 +32,7 @@ SEB_DEBIT_FIXTURE = Path(__file__).parent / "fixtures" / "seb-debit-export.csv"
 def add_accounts(database_path: Path, *account_types: str) -> None:
     """Register one account for each type. The type is also its name."""
     for name in account_types:
-        command = ["add-account", name, "--type", name]
+        command = ["account", "add", name, "--type", name]
         assert main(command, database_path=database_path) == 0
 
 
@@ -48,14 +48,14 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     add_accounts(database_path, "revolut")
     for export in (FIXTURE, OVERLAP_FIXTURE, FIXTURE):
         main(
-            ["ingest", str(export), "--account", "revolut"],
+            ["export", "add", str(export), "--account", "revolut"],
             database_path=database_path,
         )
-    main(["list"], database_path=database_path)
+    main(["transaction", "list"], database_path=database_path)
     *_, listed_after_ingest = capsys.readouterr().out.splitlines()
 
-    exit_code = main(["rebuild"], database_path=database_path)
-    main(["list"], database_path=database_path)
+    exit_code = main(["transaction", "rebuild"], database_path=database_path)
+    main(["transaction", "list"], database_path=database_path)
 
     rebuild_output, *_, listed_after_rebuild = capsys.readouterr().out.splitlines()
     assert exit_code == 0
@@ -80,8 +80,8 @@ def run_commands(
         assert main(list(argv), database_path=database_path) == 0
         return capsys.readouterr().out
 
-    run_command("add-account", "revolut-main", "--type", "revolut")
-    run_command("ingest", str(FIXTURE), "--account", "revolut-main")
+    run_command("account", "add", "revolut-main", "--type", "revolut")
+    run_command("export", "add", str(FIXTURE), "--account", "revolut-main")
     return run_command
 
 
@@ -96,22 +96,22 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     Export, delete all merchants and categories, import gives the same list
     and the same file, also for a category that no merchant has.
     """
-    automatic = run_commands("merchants")
-    assert run_commands("alias", "Errands", "TRANSIT") == (
+    automatic = run_commands("merchant", "list")
+    assert run_commands("merchant", "add-alias", "Errands", "TRANSIT") == (
         "gave the alias 'TRANSIT' to 'Errands'\n"
     )
-    run_commands("alias", "Errands", "Pizza Place")
-    run_commands("add-category", "Daily", "--kind", "expense")
-    run_commands("add-category", "Rent", "--kind", "expense")
-    run_commands("categorize", "Errands", "Daily")
-    merchants = run_commands("merchants")
+    run_commands("merchant", "add-alias", "Errands", "Pizza Place")
+    run_commands("category", "add", "Daily", "--kind", "expense")
+    run_commands("category", "add", "Rent", "--kind", "expense")
+    run_commands("merchant", "set-category", "Errands", "Daily")
+    merchants = run_commands("merchant", "list")
     assert merchants == (
         "merchant         category  aliases  transactions\n"
         "Errands          Daily           2             3\n"
         "Software Co                      0             1\n"
         "Top-up by *1111                  0             1\n"
     )
-    categories = run_commands("categories")
+    categories = run_commands("category", "list")
     assert categories == (
         "category  kind     merchants  transactions\n"
         "Daily     expense          1             3\n"
@@ -119,26 +119,28 @@ def test_merchants_and_categories_and_a_backup_round_trip(
     )
 
     backup = tmp_path / "merchants.json"
-    assert run_commands("export-merchants", str(backup)) == (
+    assert run_commands("merchant", "export", str(backup)) == (
         f"exported 2 categories and 1 merchant with 2 aliases to {backup}\n"
     )
-    run_commands("delete-merchant", "Errands")
-    run_commands("delete-category", "Daily")
-    run_commands("delete-category", "Rent")
-    assert run_commands("merchants") == automatic
-    assert run_commands("categories") == ("category  kind  merchants  transactions\n")
+    run_commands("merchant", "remove", "Errands")
+    run_commands("category", "remove", "Daily")
+    run_commands("category", "remove", "Rent")
+    assert run_commands("merchant", "list") == automatic
+    assert run_commands("category", "list") == (
+        "category  kind  merchants  transactions\n"
+    )
 
-    assert run_commands("import-merchants", str(backup)) == (
+    assert run_commands("merchant", "import", str(backup)) == (
         f"imported {backup}: now 2 categories and 1 merchant with 2 aliases\n"
     )
-    assert run_commands("merchants") == merchants
-    assert run_commands("categories") == categories
+    assert run_commands("merchant", "list") == merchants
+    assert run_commands("category", "list") == categories
     second_backup = tmp_path / "merchants-again.json"
-    run_commands("export-merchants", str(second_backup))
+    run_commands("merchant", "export", str(second_backup))
     assert second_backup.read_bytes() == backup.read_bytes()
 
 
-def test_report_monthly_shows_the_account_of_each_type(
+def test_report_by_account_shows_the_account_of_each_type(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A Revolut, an SEB debit and an SEB credit export give three accounts.
@@ -155,7 +157,7 @@ def test_report_monthly_shows_the_account_of_each_type(
     seb_credit_export.write_bytes(xlsx(FIXTURE_ROWS))
     ingest_exit_codes = [
         main(
-            ["ingest", str(export), "--account", account],
+            ["export", "add", str(export), "--account", account],
             database_path=database_path,
         )
         for export, account in (
@@ -166,11 +168,11 @@ def test_report_monthly_shows_the_account_of_each_type(
     ]
     capsys.readouterr()
 
-    exit_code = main(["report", "monthly"], database_path=database_path)
+    exit_code = main(["report", "by-account"], database_path=database_path)
     report = capsys.readouterr().out
-    main(["rebuild"], database_path=database_path)
+    main(["transaction", "rebuild"], database_path=database_path)
     capsys.readouterr()
-    main(["report", "monthly"], database_path=database_path)
+    main(["report", "by-account"], database_path=database_path)
 
     assert ingest_exit_codes == [0, 0, 0]
     assert exit_code == 0
@@ -214,12 +216,14 @@ def test_a_top_up_from_the_card_account_to_revolut_is_a_transfer(
         main(list(argv), database_path=database_path)
         return capsys.readouterr().out
 
-    revolut_ingest = run("ingest", str(FIXTURE), "--account", "revolut")
-    report_before = run("report", "monthly")
-    card_ingest = run("ingest", str(seb_credit_export), "--account", "seb-credit")
-    report_after = run("report", "monthly")
-    rebuild = run("rebuild")
-    report_after_rebuild = run("report", "monthly")
+    revolut_ingest = run("export", "add", str(FIXTURE), "--account", "revolut")
+    report_before = run("report", "by-account")
+    card_ingest = run(
+        "export", "add", str(seb_credit_export), "--account", "seb-credit"
+    )
+    report_after = run("report", "by-account")
+    rebuild = run("transaction", "rebuild")
+    report_after_rebuild = run("report", "by-account")
 
     assert revolut_ingest.endswith(", transfers 0\n")
     assert report_before == (
@@ -244,7 +248,7 @@ def test_main_makes_the_database_in_the_data_folder(
     """Without a database path, main uses data/penniless.sqlite in this folder."""
     monkeypatch.chdir(tmp_path)
 
-    exit_code = main(["list"])
+    exit_code = main(["transaction", "list"])
 
     assert exit_code == 0
     assert (tmp_path / "data" / "penniless.sqlite").is_file()
@@ -274,7 +278,9 @@ def test_main_without_argv_reads_the_arguments_of_the_process(
     the arguments from sys.argv reached the CLI.
     """
     monkeypatch.setattr(
-        sys, "argv", ["penniless", "ingest", "no-such-export.csv", "--account", "x"]
+        sys,
+        "argv",
+        ["penniless", "export", "add", "no-such-export.csv", "--account", "x"],
     )
 
     exit_code = main(database_path=tmp_path / "penniless.sqlite")
