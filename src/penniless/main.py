@@ -21,7 +21,6 @@ from penniless.adapters.driven.sqlite_storage.transaction_repository import (
 )
 from penniless.adapters.driving import cli
 from penniless.services.ingest_service import IngestService
-from penniless.services.list_service import ListService
 from penniless.services.merchant_service import MerchantService
 from penniless.services.report_service import ReportService
 
@@ -61,7 +60,6 @@ def main(
             SebCreditExportReader(),
         )
         ingest_service = IngestService(export_readers, transaction_repository, _now)
-        list_service = ListService(transaction_repository)
         merchant_repository = SQLiteMerchantRepository(connection)
         report_service = ReportService(transaction_repository, merchant_repository)
         merchant_service = MerchantService(
@@ -71,7 +69,7 @@ def main(
         return cli.run(
             argv,
             ingest_service=ingest_service,
-            list_service=list_service,
+            transaction_repository=transaction_repository,
             report_service=report_service,
             merchant_service=merchant_service,
         )
