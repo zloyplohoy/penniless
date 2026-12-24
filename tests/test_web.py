@@ -26,6 +26,7 @@ from seb_credit_workbook import (
 )
 
 import penniless.main
+from penniless.adapters.driving import web
 from penniless.domain import MAX_CATEGORIES
 from penniless.main import main, web_app
 
@@ -823,6 +824,28 @@ def test_home_page_loads_its_files_from_the_app(client: TestClient) -> None:
     assert {file: client.get(file).status_code for file in files} == {
         file: 200 for file in files if file.startswith("/")
     }
+
+
+def test_a_new_stylesheet_has_a_new_address(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A browser can keep the old one, so the same address could give the old one."""
+
+    def address() -> str:
+        (found,) = re.findall(
+            r'<link rel="stylesheet"\s+href="([^"]+)"', client.get("/").text
+        )
+        return found
+
+    monkeypatch.setattr(web, "_FOLDER", tmp_path)
+    (tmp_path / "static").mkdir()
+    stylesheet = tmp_path / "static" / "app.css"
+
+    stylesheet.write_text("a{color:red}")
+    first = address()
+    assert address() == first
+    stylesheet.write_text("a{color:blue}")
+    assert address() != first
 
 
 def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None:
