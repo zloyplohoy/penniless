@@ -20,12 +20,13 @@ from penniless.adapters.driving.web.expense_graph import (
     WIDTH,
     expense_graph,
 )
-from penniless.domain import Kind
+from penniless.domain import MAX_CATEGORIES, Kind
 from penniless.ports import (
     InvalidExportError,
     MerchantExistsError,
     RemovedAlias,
     StorageError,
+    TooManyCategoriesError,
     TransactionRepository,
     UnknownCategoryError,
 )
@@ -244,6 +245,9 @@ def _pages(
                     " a kind in the table and save it."
                 )
                 status_code = 409
+            except TooManyCategoriesError as err:
+                error = f"Failed to add the category: {err}. Delete one first."
+                status_code = 409
             else:
                 return _see_other(request.url_for("categories"))
             return _categories_page(
@@ -460,6 +464,7 @@ def _categories_page(
         {
             "categories": services.report_service.category_counts(),
             "kinds": tuple(Kind),
+            "max_categories": MAX_CATEGORIES,
             "error": error,
             "entered": entered or {},
         },

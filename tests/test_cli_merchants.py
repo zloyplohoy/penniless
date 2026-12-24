@@ -53,6 +53,25 @@ def test_add_category_adds_the_name_one_time(
     )
 
 
+def test_add_category_when_there_is_no_space_tells_how_to_delete_one(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A category that exists already needs no space."""
+    for number in range(15):
+        command = ["category", "add", f"Category {number}", "--kind", "income"]
+        succeed(command, connection, capsys)
+
+    assert succeed(command, connection, capsys) == (
+        "the category 'Category 14' exists already\n"
+    )
+    new = ["category", "add", "Food", "--kind", "expense"]
+    assert fail(new, connection, capsys, 1) == (
+        "penniless: there can be only 15 categories. To delete one, use:"
+        " penniless category remove CATEGORY\n"
+    )
+    assert "Food" not in succeed(["category", "list"], connection, capsys)
+
+
 @pytest.mark.parametrize(
     ("command", "field"),
     [

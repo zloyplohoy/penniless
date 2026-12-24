@@ -10,13 +10,11 @@ from datetime import date
 from decimal import Decimal
 from itertools import accumulate, pairwise
 
+from penniless.domain import MAX_CATEGORIES
 from penniless.ledger import MonthReport
 
 WIDTH, HEIGHT = 1000, 300
 """The size of the drawing. The page stretches it, so it has no unit."""
-
-_COLOURS = 16
-"""The number of colours for categories. After the last one, the first is next."""
 
 _LABELLED_DAYS = frozenset({1, 5, 10, 15, 20, 25, 30})
 """The days with a number below the graph. All of them fit on a phone."""
@@ -132,12 +130,13 @@ def expense_graph(report: MonthReport) -> ExpenseGraph:
         and the last value go on to the sides of their columns.
     """
     # The place in the report gives the colour, and not the place in the graph. So
-    # a category has the same colour in each month.
+    # a category has the same colour in each month. An older database can have more
+    # categories than colours. Then the first colour comes again.
     drawn = sorted(
         (
             _Series(
                 trend.category,
-                None if trend.category is None else position % _COLOURS,
+                None if trend.category is None else position % MAX_CATEGORIES,
                 tuple(accumulate(trend.expenses)),
             )
             for position, trend in enumerate(report.trends)

@@ -26,6 +26,7 @@ from seb_credit_workbook import (
 )
 
 import penniless.main
+from penniless.domain import MAX_CATEGORIES
 from penniless.main import main, web_app
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -832,7 +833,7 @@ def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None
     stylesheet = client.get("/static/app.css").text
 
     assert ".max-w-5xl" in stylesheet
-    for colour in (*range(1, 17), "none"):
+    for colour in (*range(1, MAX_CATEGORIES + 1), "none"):
         assert f".text-category-{colour}{{" in stylesheet
 
 
@@ -958,6 +959,32 @@ def test_add_category_that_is_not_valid_changes_nothing(
     assert page.alerts == [alert]
     assert page.rows == before
     assert _form(page, "Add category").fields == {"name": name, "kind": kind}
+
+
+def test_add_category_when_there_is_no_space_tells_to_delete_one(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The form keeps what the owner entered. After a delete, there is space."""
+    for number in range(15):
+        run_command("category", "add", f"Category {number:02}", "--kind", "expense")
+    page = _get(client, "/categories")
+    assert "There can be only 15 categories." in page.text
+
+    response = _submit(client, page, "Add category", name="Food", kind="expense")
+
+    failed = _Page(response.text)
+    assert response.status_code == 409
+    assert failed.alerts == [
+        "Failed to add the category: there can be only 15 categories. Delete one first."
+    ]
+    assert failed.rows == page.rows
+    assert _form(failed, "Add category").fields == {"name": "Food", "kind": "expense"}
+
+    _submit(client, failed, "Delete the category Category 03")
+    _submit(client, failed, "Add category", name="Food", kind="expense")
+    names = {row[0] for row in _get(client, "/categories").rows}
+    assert len(names) == 15
+    assert "Food" in names
 
 
 def test_set_kind_changes_the_kind_of_each_transaction_of_the_category(

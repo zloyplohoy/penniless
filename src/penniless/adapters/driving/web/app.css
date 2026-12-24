@@ -3,23 +3,25 @@
 @source "./templates";
 
 /* The colours of the categories in the graph. The order of the names of the
-   categories gives each one its colour, so it stays the same in each month. */
-@theme {
-    --color-category-1: #257de0;
-    --color-category-2: #f47230;
-    --color-category-3: #00b894;
-    --color-category-4: #f2a600;
-    --color-category-5: #ee7fac;
-    --color-category-6: #008a17;
-    --color-category-7: #6a4ce2;
-    --color-category-8: #ec4647;
-    --color-category-9: #dd01f4;
-    --color-category-10: #85460b;
-    --color-category-11: #b182fe;
-    --color-category-12: #0bd702;
-    --color-category-13: #fc0ea1;
-    --color-category-14: #1218fc;
-    --color-category-15: #aa1a81;
-    --color-category-16: #9f8513;
-    --color-category-none: #94a3b8;
+   categories gives each one its colour, so it stays the same in each month. Any two
+   can be next to each other, so each one is clearly different from all others. No
+   larger set of Tailwind colours is. The first 8 are also different with red-green
+   color blindness. */
+@theme inline {
+    --color-category-1: var(--color-amber-800);
+    --color-category-2: var(--color-sky-400);
+    --color-category-3: var(--color-sky-800);
+    --color-category-4: var(--color-emerald-400);
+    --color-category-5: var(--color-sky-600);
+    --color-category-6: var(--color-orange-600);
+    --color-category-7: var(--color-amber-500);
+    --color-category-8: var(--color-emerald-600);
+    --color-category-9: var(--color-blue-700);
+    --color-category-10: var(--color-purple-800);
+    --color-category-11: var(--color-fuchsia-500);
+    --color-category-12: var(--color-green-800);
+    --color-category-13: var(--color-pink-700);
+    --color-category-14: var(--color-pink-400);
+    --color-category-15: var(--color-violet-400);
+    --color-category-none: var(--color-slate-400);
 }

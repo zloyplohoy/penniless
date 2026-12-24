@@ -95,15 +95,15 @@ def test_the_largest_category_is_first_in_the_legend_and_lowest_in_the_graph() -
 
 
 def test_a_category_keeps_its_colour_if_others_have_no_expenses() -> None:
-    """The place of a category gives its colour. After the last colour, 0 is next."""
+    """The place of a category gives its colour. After the 15th colour, 0 is next."""
     graph = make_graph(
-        {f"Category {n:02}": ("-1" if n in (0, 2, 17) else "0",) for n in range(18)}
+        {f"Category {n:02}": ("-1" if n in (0, 2, 16) else "0",) for n in range(17)}
     )
 
     assert [(item.category, item.colour) for item in graph.legend] == [
         ("Category 00", 0),
         ("Category 02", 2),
-        ("Category 17", 1),
+        ("Category 16", 1),
     ]
     assert [band.colour for band in graph.bands] == [0, 2, 1]
 

@@ -72,6 +72,7 @@
         <p class="mt-2 text-slate-600">There are no categories yet.</p>
     {% endif %}
     <h2 class="mt-8 text-lg font-semibold">Add a category</h2>
+    <p class="mt-1 text-slate-600">There can be only {{ max_categories }} categories.</p>
     <form method="post"
           action="{{ url_for('add_category').path }}"
           class="mt-2 flex flex-col gap-4 rounded-lg border border-slate-200 bg-white px-4 py-4 sm:max-w-md">

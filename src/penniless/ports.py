@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from penniless.domain import (
+    MAX_CATEGORIES,
     Account,
     AccountType,
     Category,
@@ -390,6 +391,8 @@ class MerchantRepository(Protocol):
             already.
 
         Raises:
+            TooManyCategoriesError: If the category is new, and there are
+                ``MAX_CATEGORIES`` already. Nothing changes.
             StorageError: If the storage fails for a reason outside the app,
                 for example a database file that a different process uses.
         """
@@ -653,6 +656,14 @@ class MerchantListFormat(Protocol):
                 ``MerchantList``.
         """
         ...
+
+
+class TooManyCategoriesError(Exception):
+    """Tell that there is no space for a new category."""
+
+    def __init__(self) -> None:
+        """Make the error with the largest number of categories."""
+        super().__init__(f"there can be only {MAX_CATEGORIES} categories")
 
 
 class InvalidMerchantListError(Exception):
