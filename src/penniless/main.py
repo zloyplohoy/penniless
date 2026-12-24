@@ -6,7 +6,7 @@ This is the only module that builds concrete adapters.
 import argparse
 import os
 import sys
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -156,7 +156,9 @@ def _run_backup(args: argparse.Namespace, database_path: Path) -> int:
     )
 
 
-def web_app(*, database_path: Path | None = None) -> FastAPI:
+def web_app(
+    *, database_path: Path | None = None, today: Callable[[], date] | None = None
+) -> FastAPI:
     """Build the web app, once for each start of the web server.
 
     The server command calls this. `just dev` gives its name to uvicorn, which can
@@ -167,6 +169,8 @@ def web_app(*, database_path: Path | None = None) -> FastAPI:
     Args:
         database_path: The database file, as for main. Tests give a temporary
             file. The web server gives none.
+        today: Gives the date of today. The sample database has fixed dates, so
+            its app gets a fixed date. If it is None, the clock gives the date.
 
     Returns:
         The web app.
@@ -176,4 +180,4 @@ def web_app(*, database_path: Path | None = None) -> FastAPI:
     from penniless.adapters.driving import web
 
     path = database_path or _database_path()
-    return web.create_app(lambda: _open_services(path), _today)
+    return web.create_app(lambda: _open_services(path), today or _today)

@@ -172,19 +172,6 @@ first. It can wait, because a bad export already stores nothing, and `export rem
 
 **Done when.** A test shows that preview and `ingest` give the same report, and that preview stores nothing.
 
-## 8. Test the promises that cover all transactions
-
-**What.** Add tests that the two sides of each transfer pair add up to zero, and that the monthly report adds up to the
-sum of all transactions.
-
-**Why.** Branch coverage is 100%, but it does not prove that a result is correct. Coverage was also 100% when overlapping
-ingests lost transactions.
-
-**Details.** Test through the services, over several orders of events. The test that ingests three exports in every
-order is the model. Prefer one test at the service over the same test in three layers.
-
-**Done when.** Both tests pass, and each one fails when you break its rule on purpose.
-
 ## 9. Close two gaps in the tests
 
 **What.** Test a wrong total on only the second card of an SEB credit export, and an `OSError` in the middle of
