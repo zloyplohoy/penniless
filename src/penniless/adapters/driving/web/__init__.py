@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import date
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Protocol
 
@@ -85,12 +86,24 @@ def _tick(amount: Decimal) -> str:
     return f"{amount:,.1f}".removesuffix(".0")
 
 
+def _versioned(url: URL) -> str:
+    """Give the path of a static file, with a text that its content makes.
+
+    A browser can use its copy of a file for a long time without a question to the
+    server. After an update, a page would then have the old stylesheet. With this
+    text, a new stylesheet has a new address.
+    """
+    content = (_FOLDER / "static" / Path(url.path).name).read_bytes()
+    return f"{url.path}?v={sha256(content).hexdigest()[:12]}"
+
+
 _templates.env.filters |= {
     "relative": _relative,
     "month_name": _month_name,
     "expense": _expense,
     "kronor": _kronor,
     "tick": _tick,
+    "versioned": _versioned,
 }
 
 
