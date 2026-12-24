@@ -25,7 +25,12 @@ from penniless.domain import (
     Transaction,
     TransferPair,
 )
-from penniless.ledger import CategoryCount, MerchantCount, MonthlyTotals
+from penniless.ledger import (
+    CategoryCount,
+    CategoryTrend,
+    MerchantCount,
+    MonthlyTotals,
+)
 from penniless.services.report_service import ReportService
 
 EXPORT = IngestedExport(
@@ -109,3 +114,7 @@ def test_the_stored_pairs_make_the_transfers(connection: sqlite3.Connection) -> 
             ("card", Decimal("10.00")),
         )
     )
+    october = date(2026, 10, 1)
+    report = service.month_report(october, october)
+    assert (report.expense, len(report.entries)) == (Decimal(0), 2)
+    assert report.trends == (CategoryTrend(None, (Decimal(0),)),)

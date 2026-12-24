@@ -237,6 +237,11 @@ class Kind(StrEnum):
     TRANSFER = "transfer"
 
 
+MAX_CATEGORIES = 15
+"""The largest number of categories. A graph has no more colours that are clearly
+different from each other."""
+
+
 @dataclass(frozen=True, slots=True)
 class Category:
     """A label that the owner gives to merchants.

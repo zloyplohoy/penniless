@@ -5,6 +5,7 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from html.parser import HTMLParser
@@ -24,6 +25,8 @@ from seb_credit_workbook import (
     xlsx,
 )
 
+import penniless.main
+from penniless.domain import MAX_CATEGORIES
 from penniless.main import main, web_app
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -61,7 +64,11 @@ class _Page(HTMLParser):
         column_names: The text of each column header of the table.
         rows: The values of the data attributes of each table row, then the
             text of each cell.
-        links: The address and the text of each link.
+        title: The text on the tab of the browser.
+        headings: The text of each heading.
+        links: The address and the name of each link. The name is the label
+            for a screen reader, or else the text.
+        list_items: The text of each list item, and the class of its colour.
         alerts: The text of each element that a screen reader announces.
         fields: The label of each form field by its name, and whether the
             field is required.
@@ -74,7 +81,11 @@ class _Page(HTMLParser):
         super().__init__()
         self.column_names: list[str] = []
         self.rows: list[tuple[str | None, ...]] = []
+        self.title = ""
+        self.headings: list[str] = []
         self.links: list[tuple[str | None, str]] = []
+        self.list_items: list[tuple[str, str]] = []
+        self._colour = ""
         self.alerts: list[str] = []
         self.fields: dict[str | None, tuple[str, bool]] = {}
         self.options: list[tuple[str, str | None, bool]] = []
@@ -97,10 +108,14 @@ class _Page(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
         if (
-            tag in ("a", "label", "option", "select", "button")
+            tag
+            in ("a", "label", "option", "select", "button", "title", "h1", "h2", "li")
             or attributes.get("role") == "alert"
         ):
             self._open.append((tag, attributes, len(self._texts)))
+        for name in (attributes.get("class") or "").split():
+            if name.startswith("text-category-"):
+                self._colour = name
         if tag in ("input", "select") and "id" in attributes:
             self._field_ids[attributes["id"]] = (
                 attributes["name"],
@@ -130,7 +145,14 @@ class _Page(HTMLParser):
             if attributes.get("role") == "alert":
                 self.alerts.append(text)
             elif tag == "a":
-                self.links.append((attributes["href"], text))
+                name = attributes.get("aria-label") or text
+                self.links.append((attributes["href"], name))
+            elif tag == "title":
+                self.title = text
+            elif tag in ("h1", "h2"):
+                self.headings.append(text)
+            elif tag == "li":
+                self.list_items.append((text, self._colour))
             elif tag == "label":
                 self._labels[attributes["for"]] = text
             elif tag == "button":
@@ -196,8 +218,22 @@ def run_command(
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> TestClient:
-    """Give a client of the app that the web server runs, with an empty database."""
+def set_clock(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
+    """Set the clock of the app to a day in October, and give a function to set it."""
+
+    def set_to(now: datetime) -> None:
+        monkeypatch.setattr(penniless.main, "_now", lambda: now)
+
+    set_to(datetime(2026, 10, 15, 12, 0, tzinfo=UTC))
+    return set_to
+
+
+@pytest.fixture
+def client(tmp_path: Path, set_clock: Callable[[datetime], None]) -> TestClient:
+    """Give a client of the app that the web server runs, with an empty database.
+
+    The current month is October 2026.
+    """
     return TestClient(web_app(database_path=tmp_path / "penniless.sqlite"))
 
 
@@ -245,13 +281,18 @@ def ledger_client(
 def test_home_page_shows_each_transaction_from_new_to_old(
     ledger_client: TestClient,
 ) -> None:
-    """Each row has the facts of one transaction, and names that transaction."""
+    """Each row has the facts of one transaction, and names that transaction.
+
+    A page has only the transactions of its month.
+    """
     response = ledger_client.get("/")
 
     page = _Page(response.text)
+    september = _get(ledger_client, "/?month=2026-09")
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/html; charset=utf-8"
-    assert "9 transactions" in page.text
+    assert "8 transactions" in page.text
+    assert "1 transaction" in september.text
     assert page.column_names == [
         "Date",
         "Account",
@@ -306,6 +347,8 @@ def test_home_page_shows_each_transaction_from_new_to_old(
             *("2026-10-01", "revolut", "Pizza Place", "Pizza Place"),
             *("", "expense", "-237.00"),
         ),
+    ]
+    assert september.rows == [
         (
             "seb-credit",
             f"{card}|2026-09-30|2026-10-01|GROCERY STORE 12|GOTEBORG|SEK|0|330|1",
@@ -315,12 +358,17 @@ def test_home_page_shows_each_transaction_from_new_to_old(
     ]
 
 
+def _rows_of_all_months(client: TestClient) -> list[tuple[str | None, ...]]:
+    """Give the rows of the two months that have transactions, from new to old."""
+    return [row for path in ("/", "/?month=2026-09") for row in _get(client, path).rows]
+
+
 def test_home_page_shows_the_same_kinds_that_report_by_account_sums(
     ledger_client: TestClient, run_command: Callable[..., str]
 ) -> None:
-    """The amounts of the page add up to the cells of the report."""
+    """The amounts of the pages add up to the cells of the report."""
     sums: defaultdict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
-    for row in _Page(ledger_client.get("/").text).rows:
+    for row in _rows_of_all_months(ledger_client):
         _, _, day, account, _, _, _, kind, amount = row
         sums[str(day)[:7], str(account), str(kind)] += Decimal(str(amount))
 
@@ -378,6 +426,164 @@ def test_home_page_without_transactions_tells_how_to_add_them(
         ("/exports/add", "Add an export"),
         ("/exports/add", "Add an export"),
     ]
+
+
+@pytest.mark.parametrize("path", ["/", "/?month=2026-09"])
+def test_home_page_without_transactions_shows_no_month(
+    client: TestClient, path: str
+) -> None:
+    """There is no month to compare, so there is no graph and no total."""
+    page = _get(client, path)
+
+    assert (page.title, page.headings) == ("Transactions · Penniless", ["Transactions"])
+    assert "2026" not in page.text
+    assert "SEK" not in page.text
+
+
+def test_home_page_shows_the_expense_of_the_month(ledger_client: TestClient) -> None:
+    """Income and transfers do not count. The refund of the grocer is in the total."""
+    october = _get(ledger_client, "/")
+    september = _get(ledger_client, "/?month=2026-09")
+
+    assert october.title == "October 2026 · Penniless"
+    assert october.headings == ["October 2026", "Transactions"]
+    assert "442.94 SEK Total expense" in october.text
+    assert september.title == "September 2026 · Penniless"
+    assert september.headings == ["September 2026", "Transactions"]
+    assert "330.00 SEK Total expense" in september.text
+
+
+def test_a_link_to_the_current_month_shows_the_same_page_as_no_month(
+    ledger_client: TestClient,
+) -> None:
+    """The page of a shared address is the same for each person that opens it."""
+    address = "/?month=2026-10"
+
+    assert ledger_client.get(address).text == ledger_client.get("/").text
+
+
+def _links_named(page: _Page, *starts: str) -> list[tuple[str | None, str]]:
+    """Give the links whose name starts with one of the texts."""
+    return [link for link in page.links if link[1].startswith(starts)]
+
+
+def test_home_page_links_to_the_months_next_to_it(ledger_client: TestClient) -> None:
+    """There is no link past the first transaction or the current month."""
+    names = ("Previous month", "Next month", "Current month")
+
+    october = _links_named(_get(ledger_client, "/"), *names)
+    september = _links_named(_get(ledger_client, "/?month=2026-09"), *names)
+
+    assert october == [("/?month=2026-09", "Previous month, September 2026")]
+    assert september == [("/", "Next month, October 2026"), ("/", "Current month")]
+
+
+def test_graph_adds_up_the_expenses_of_each_day_up_to_today(
+    ledger_client: TestClient,
+) -> None:
+    """The graph has only the selected month. The days after today have no total."""
+    october = _get(ledger_client, "/").text
+    september = _get(ledger_client, "/?month=2026-09").text
+
+    assert "Up to 1 October 2026 237.00 Other 237.00" in october
+    assert "Up to 2 October 2026 212.20 Food -24.80 Other 237.00" in october
+    assert "Up to 15 October 2026 442.94 Food -24.80 Other 467.74" in october
+    assert october.count("Up to") == 15
+    assert "Up to 29 September 2026 0.00" in september
+    assert "Up to 30 September 2026 330.00 Food 330.00" in september
+    assert september.count("Up to") == 30
+
+
+def test_legend_is_sorted_and_in_whole_kronor(
+    ledger_client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The largest category is first, and Other is last.
+
+    A category has the same colour in each month, also if its place changes. A
+    category without expenses in the month is not in the legend.
+    """
+    run_command("category", "add", "Travel", "--kind", "expense")
+    run_command("category", "add", "Books", "--kind", "expense")
+    run_command("merchant", "set-category", "Transit", "Travel")
+
+    october = _get(ledger_client, "/").list_items
+    september = _get(ledger_client, "/?month=2026-09").list_items
+
+    assert october == [
+        ("Travel 76", "text-category-3"),
+        ("Food -25", "text-category-2"),
+        ("Other 392", "text-category-none"),
+    ]
+    assert september == [("Food 330", "text-category-2")]
+
+
+def test_legend_shows_a_very_small_refund_as_zero(
+    client: TestClient,
+    ingest_card_rows: Callable[..., None],
+    run_command: Callable[..., str],
+) -> None:
+    """Zero has no minus sign, and a large amount has a separator."""
+    ingest_card_rows(
+        data("2026-10-01", "2026-10-02", "TAILOR", -0.3),
+        data("2026-10-01", "2026-10-02", "RENT", 12345.6),
+    )
+    run_command("category", "add", "Clothes", "--kind", "expense")
+    run_command("merchant", "set-category", "TAILOR", "Clothes")
+
+    items = _get(client, "/").list_items
+
+    assert [text for text, _ in items] == ["Clothes 0", "Other 12,346"]
+
+
+@pytest.mark.parametrize(
+    "month", ["2026-13", "0000-01", "abc", "2026-1", "2026-10-01", "202610", ""]
+)
+def test_a_month_that_is_not_valid_gives_status_422(
+    ledger_client: TestClient, month: str
+) -> None:
+    """A month is YYYY-MM, and nothing else."""
+    assert ledger_client.get("/", params={"month": month}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("month", "name"),
+    [
+        ("0001-01", "January 1"),
+        ("2026-08", "August 2026"),
+        ("2026-11", "November 2026"),
+        ("9999-12", "December 9999"),
+    ],
+)
+def test_a_month_without_neighbours_has_no_transactions(
+    ledger_client: TestClient, month: str, name: str
+) -> None:
+    """A link goes back to the current month."""
+    response = ledger_client.get("/", params={"month": month})
+
+    page = _Page(response.text)
+    assert response.status_code == 200
+    assert page.headings == [name, "Transactions"]
+    assert f"There are no transactions in {name}." in page.text
+    assert "0.00 SEK Total expense" in page.text
+    assert page.rows == []
+    assert page.list_items == []
+    names = ("Previous", "Next", "Current")
+    assert _links_named(page, *names) == [("/", "Current month")]
+
+
+@pytest.mark.parametrize(
+    ("hour", "heading"), [(22, "October 2026"), (23, "November 2026")]
+)
+def test_the_current_month_starts_at_midnight_in_sweden(
+    ledger_client: TestClient,
+    set_clock: Callable[[datetime], None],
+    hour: int,
+    heading: str,
+) -> None:
+    """The dates in the exports are Swedish. The clock of the server is in UTC."""
+    set_clock(datetime(2026, 10, 31, hour, 30, tzinfo=UTC))
+
+    assert _get(ledger_client, "/").headings[0] == heading
 
 
 def _upload(
@@ -620,8 +826,15 @@ def test_home_page_loads_its_files_from_the_app(client: TestClient) -> None:
 
 
 def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None:
-    """Tailwind reads the templates when it makes the stylesheet."""
-    assert ".max-w-5xl" in client.get("/static/app.css").text
+    """Tailwind reads the templates when it makes the stylesheet.
+
+    It keeps the colour of each category, also of one that no page shows now.
+    """
+    stylesheet = client.get("/static/app.css").text
+
+    assert ".max-w-5xl" in stylesheet
+    for colour in (*range(1, MAX_CATEGORIES + 1), "none"):
+        assert f".text-category-{colour}{{" in stylesheet
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
@@ -630,6 +843,7 @@ def test_app_has_no_api_documentation(client: TestClient, path: str) -> None:
     assert client.get(path).status_code == 404
 
 
+@pytest.mark.usefixtures("set_clock")
 def test_server_command_serves_the_database_only_on_this_computer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
 ) -> None:
@@ -747,6 +961,32 @@ def test_add_category_that_is_not_valid_changes_nothing(
     assert _form(page, "Add category").fields == {"name": name, "kind": kind}
 
 
+def test_add_category_when_there_is_no_space_tells_to_delete_one(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The form keeps what the owner entered. After a delete, there is space."""
+    for number in range(15):
+        run_command("category", "add", f"Category {number:02}", "--kind", "expense")
+    page = _get(client, "/categories")
+    assert "There can be only 15 categories." in page.text
+
+    response = _submit(client, page, "Add category", name="Food", kind="expense")
+
+    failed = _Page(response.text)
+    assert response.status_code == 409
+    assert failed.alerts == [
+        "Failed to add the category: there can be only 15 categories. Delete one first."
+    ]
+    assert failed.rows == page.rows
+    assert _form(failed, "Add category").fields == {"name": "Food", "kind": "expense"}
+
+    _submit(client, failed, "Delete the category Category 03")
+    _submit(client, failed, "Add category", name="Food", kind="expense")
+    names = {row[0] for row in _get(client, "/categories").rows}
+    assert len(names) == 15
+    assert "Food" in names
+
+
 def test_set_kind_changes_the_kind_of_each_transaction_of_the_category(
     ledger_client: TestClient,
 ) -> None:
@@ -760,8 +1000,8 @@ def test_set_kind_changes_the_kind_of_each_transaction_of_the_category(
 
     assert _redirected_to(response) == "/categories"
     assert _Page(response.text).rows == [("Food", "income Save", "1", "2", "Delete")]
-    home = _get(ledger_client, "/")
-    assert [row[7] for row in home.rows if row[5] == "Grocer"] == ["income"] * 2
+    rows = _rows_of_all_months(ledger_client)
+    assert [row[7] for row in rows if row[5] == "Grocer"] == ["income"] * 2
 
 
 def test_delete_category_keeps_its_merchants_without_a_category(
@@ -777,8 +1017,8 @@ def test_delete_category_keeps_its_merchants_without_a_category(
     )
     assert _redirected_to(response) == "/categories"
     assert "There are no categories yet." in _Page(response.text).text
-    home = _get(ledger_client, "/")
-    assert [row[6] for row in home.rows if row[5] == "Grocer"] == ["", ""]
+    rows = _rows_of_all_months(ledger_client)
+    assert [row[6] for row in rows if row[5] == "Grocer"] == ["", ""]
 
 
 @pytest.mark.parametrize(
@@ -1032,8 +1272,8 @@ def test_add_alias_of_a_different_merchant_moves_it(
     page = _Page(response.text)
     assert notice in page.text
     assert "Remove the alias grocery store 12" in _buttons(page)
-    home = _get(ledger_client, "/")
-    assert [row[5] for row in home.rows if row[4] == "GROCERY STORE 12"] == [
+    rows = _rows_of_all_months(ledger_client)
+    assert [row[5] for row in rows if row[4] == "GROCERY STORE 12"] == [
         "MUSEUM SHOP"
     ] * 2
     assert ledger_client.get("/merchant?name=Grocer").status_code == grocer_status

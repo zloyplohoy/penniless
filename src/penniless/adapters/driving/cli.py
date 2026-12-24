@@ -22,6 +22,7 @@ from penniless.ports import (
     MerchantExistsError,
     RemovedAlias,
     StorageError,
+    TooManyCategoriesError,
     TransactionRepository,
     UnknownCategoryError,
 )
@@ -686,6 +687,9 @@ def _add_category(name: str, kind: Kind, merchant_service: MerchantService) -> i
         _print_error(
             f"{err}. To change it, use: penniless category set-kind CATEGORY KIND"
         )
+        return 1
+    except TooManyCategoriesError as err:
+        _print_error(f"{err}. To delete one, use: penniless category remove CATEGORY")
         return 1
 
     print(

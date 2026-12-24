@@ -2,8 +2,16 @@
 
 from typing import BinaryIO
 
-from penniless.domain import Category, Kind, Merchant, MerchantList, comparison_text
+from penniless.domain import (
+    MAX_CATEGORIES,
+    Category,
+    Kind,
+    Merchant,
+    MerchantList,
+    comparison_text,
+)
 from penniless.ports import (
+    InvalidMerchantListError,
     MerchantListFormat,
     MerchantRepository,
     RemovedAlias,
@@ -209,6 +217,8 @@ class MerchantService:
             InvalidInputError: If the name is not valid for a ``Category``.
             CategoryKindError: If the category exists with a different kind.
                 Then it keeps that kind.
+            TooManyCategoriesError: If the category is new, and there are
+                ``MAX_CATEGORIES`` already.
             StorageError: If the repository cannot add the category. The
                 service does not change the error of the repository.
         """
@@ -316,12 +326,19 @@ class MerchantService:
             The merchant list that is stored now.
 
         Raises:
-            InvalidMerchantListError: If the file is not a valid merchant list.
-                Then nothing changes.
+            InvalidMerchantListError: If the file is not a valid merchant list,
+                or has more than ``MAX_CATEGORIES`` categories. Then nothing
+                changes.
             StorageError: If the repository cannot replace the merchant list.
                 Then nothing changes.
         """
         merchant_list = self._list_format.read(stream)
+        count = len(merchant_list.categories)
+        if count > MAX_CATEGORIES:
+            raise InvalidMerchantListError(
+                f"merchant list must have {MAX_CATEGORIES} categories or fewer,"
+                f" got {count}"
+            )
         self._repository.replace_merchant_list(merchant_list)
         return merchant_list
 

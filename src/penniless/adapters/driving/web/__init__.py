@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Protocol
 
@@ -10,14 +12,21 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from pydantic import BeforeValidator
 from starlette.datastructures import URL
 
-from penniless.domain import Kind
+from penniless.adapters.driving.web.expense_graph import (
+    HEIGHT,
+    WIDTH,
+    expense_graph,
+)
+from penniless.domain import MAX_CATEGORIES, Kind
 from penniless.ports import (
     InvalidExportError,
     MerchantExistsError,
     RemovedAlias,
     StorageError,
+    TooManyCategoriesError,
     TransactionRepository,
     UnknownCategoryError,
 )
@@ -56,7 +65,41 @@ def _relative(url: URL) -> str:
     return str(url.replace(scheme="", netloc=""))
 
 
-_templates.env.filters["relative"] = _relative
+def _month_name(month: date) -> str:
+    return f"{month:%B} {month.year}"
+
+
+def _expense(amount: Decimal) -> str:
+    """Give an expense as the owner reads it: money out has no minus sign."""
+    return f"{-amount:,.2f}"
+
+
+def _kronor(amount: Decimal) -> str:
+    """Give an expense in whole kronor."""
+    # An integer has no -0
+    return f"{round(-amount):,}"
+
+
+def _tick(amount: Decimal) -> str:
+    """Give an amount of the axis. Its steps have one decimal place or none."""
+    return f"{amount:,.1f}".removesuffix(".0")
+
+
+_templates.env.filters |= {
+    "relative": _relative,
+    "month_name": _month_name,
+    "expense": _expense,
+    "kronor": _kronor,
+    "tick": _tick,
+}
+
+
+def _first_day(month: str) -> date:
+    return date.fromisoformat(f"{month}-01")
+
+
+# In an address, a month is YYYY-MM. In the core, it is its first day.
+_Month = Annotated[date, BeforeValidator(_first_day)]
 
 
 class Services(Protocol):
@@ -85,12 +128,14 @@ class Services(Protocol):
 
 def create_app(
     open_services: Callable[[], AbstractContextManager[Services]],
+    today: Callable[[], date],
 ) -> FastAPI:
     """Make the web app.
 
     Args:
         open_services: Gives services that work inside the context, in the
             thread that entered it.
+        today: Gives the date that decides which month is the current one.
 
     Returns:
         The app with all pages and their static files. It has no pages for API
@@ -99,22 +144,39 @@ def create_app(
     """
     app = FastAPI(openapi_url=None)
     app.mount("/static", StaticFiles(directory=_FOLDER / "static"), name="static")
-    app.include_router(_pages(open_services))
+    app.include_router(_pages(open_services, today))
     return app
 
 
-def _pages(open_services: Callable[[], AbstractContextManager[Services]]) -> APIRouter:
+def _pages(
+    open_services: Callable[[], AbstractContextManager[Services]],
+    today: Callable[[], date],
+) -> APIRouter:
     pages = APIRouter(default_response_class=HTMLResponse)
 
     @pages.get("/")
-    def transactions(request: Request) -> HTMLResponse:
+    def transactions(request: Request, month: _Month | None = None) -> HTMLResponse:
+        date_of_today = today()
+        current_month = date_of_today.replace(day=1)
         # Open the services here and not in a dependency with yield. FastAPI can
         # run a sync dependency and its route in different threads, and a SQLite
         # connection works only in the thread that opened it.
         with open_services() as services:
-            entries = services.report_service.entries_newest_first()
+            report = services.report_service.month_report(
+                month or current_month, date_of_today
+            )
+        previous_month, next_month = _neighbours(report.months, report.month)
         return _templates.TemplateResponse(
-            request, "transactions.html", {"entries": entries}
+            request,
+            "transactions.html",
+            {
+                "report": report,
+                "graph": expense_graph(report) if report.months else None,
+                "graph_size": (WIDTH, HEIGHT),
+                "current_month": current_month,
+                "previous_month": previous_month,
+                "next_month": next_month,
+            },
         )
 
     @pages.get("/exports/add")
@@ -182,6 +244,9 @@ def _pages(open_services: Callable[[], AbstractContextManager[Services]]) -> API
                     f"Failed to add the category: {err}. To change its kind, choose"
                     " a kind in the table and save it."
                 )
+                status_code = 409
+            except TooManyCategoriesError as err:
+                error = f"Failed to add the category: {err}. Delete one first."
                 status_code = 409
             else:
                 return _see_other(request.url_for("categories"))
@@ -399,6 +464,7 @@ def _categories_page(
         {
             "categories": services.report_service.category_counts(),
             "kinds": tuple(Kind),
+            "max_categories": MAX_CATEGORIES,
             "error": error,
             "entered": entered or {},
         },
@@ -461,3 +527,13 @@ def _merchant_page(
         },
         status_code=status_code,
     )
+
+
+def _neighbours(
+    months: tuple[date, ...], month: date
+) -> tuple[date | None, date | None]:
+    """Give the month before and the month after, or None where the months end."""
+    if month not in months:
+        return None, None
+    position = months.index(month)
+    return (None, *months)[position], (*months, None)[position + 1]

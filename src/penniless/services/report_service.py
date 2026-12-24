@@ -1,5 +1,7 @@
 """The service that gives reports about the stored transactions."""
 
+from datetime import date
+
 from penniless import ledger
 from penniless.ports import MerchantRepository, TransactionRepository
 
@@ -24,9 +26,9 @@ class ReportService:
         self._transactions = transactions
         self._merchants = merchants
 
-    def entries_newest_first(self) -> tuple[ledger.LedgerEntry, ...]:
-        """Return each transaction with its kind, merchant and category."""
-        return ledger.entries_newest_first(self._ledger())
+    def month_report(self, month: date, today: date) -> ledger.MonthReport:
+        """Return one month, and the expense of each category on each day."""
+        return ledger.month_report(self._ledger(), month, today)
 
     def monthly_totals(self) -> tuple[ledger.MonthlyTotals, ...]:
         """Return the income, expense and transfers of each account and month."""

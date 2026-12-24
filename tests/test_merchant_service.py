@@ -37,6 +37,7 @@ from penniless.ports import (
     InvalidMerchantListError,
     MerchantExistsError,
     RemovedAlias,
+    TooManyCategoriesError,
 )
 from penniless.services.invalid_input import InvalidInputError
 from penniless.services.merchant_service import (
@@ -426,3 +427,42 @@ def test_a_bad_file_changes_nothing(
 
     assert excinfo.value is error
     assert merchants(repository) == (Merchant("Shop", frozenset({"shop"})),)
+
+
+def test_import_accepts_a_list_only_if_there_is_space_for_its_categories(
+    service: MerchantService,
+    repository: SQLiteMerchantRepository,
+    list_format: StubMerchantListFormat,
+) -> None:
+    """A list with 15 categories replaces the stored one. One with 16 does not."""
+    full, too_long = (
+        MerchantList(
+            tuple(Category(f"Category {n:02}", Kind.EXPENSE) for n in range(count))
+        )
+        for count in (15, 16)
+    )
+    list_format.to_read = full
+    service.import_merchants(io.BytesIO(b"x"))
+
+    list_format.to_read = too_long
+    with pytest.raises(InvalidMerchantListError) as excinfo:
+        service.import_merchants(io.BytesIO(b"x"))
+
+    assert str(excinfo.value) == (
+        "merchant list must have 15 categories or fewer, got 16"
+    )
+    assert repository.merchant_list() == full
+
+
+def test_a_stored_list_with_too_many_categories_can_still_be_read_and_made_smaller(
+    service: MerchantService, repository: SQLiteMerchantRepository
+) -> None:
+    """The owner can have such a list from before the limit."""
+    repository.replace_merchant_list(
+        MerchantList(tuple(Category(f"Category {n}", Kind.EXPENSE) for n in range(17)))
+    )
+
+    assert len(repository.merchant_list().categories) == 17
+    assert service.delete_category("Category 0") is True
+    with pytest.raises(TooManyCategoriesError):
+        service.add_category("Food", Kind.EXPENSE)

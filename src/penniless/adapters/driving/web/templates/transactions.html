@@ -1,46 +1,176 @@
 {% extends "base.html" %}
-{% block title %}Transactions · Penniless{% endblock %}
-{% block content %}
-    <h1 id="transactions" class="text-2xl font-semibold">Transactions</h1>
-    {% if entries %}
-        <p class="mt-1 text-slate-600">{{ entries|length }} transaction{{ "" if entries|length == 1 else "s" }}</p>
-        <div class="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white"
-             role="region"
-             aria-labelledby="transactions"
-             tabindex="0">
-            <table class="w-full text-left text-sm" aria-labelledby="transactions">
-                <thead class="border-b border-slate-200 bg-slate-100 text-slate-600">
-                    <tr>
-                        <th scope="col" class="px-3 py-2 font-medium">Date</th>
-                        <th scope="col" class="px-3 py-2 font-medium">Account</th>
-                        <th scope="col" class="px-3 py-2 font-medium">Description</th>
-                        <th scope="col" class="px-3 py-2 font-medium">Merchant</th>
-                        <th scope="col" class="px-3 py-2 font-medium">Category</th>
-                        <th scope="col" class="px-3 py-2 font-medium">Kind</th>
-                        <th scope="col" class="px-3 py-2 text-right font-medium">Amount</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                    {% for entry in entries %}
-                        <tr class="align-top"
-                            data-account="{{ entry.transaction.account }}"
-                            data-identity-key="{{ entry.transaction.identity_key }}">
-                            <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ entry.transaction.started_on }}</td>
-                            <td class="px-3 py-2 whitespace-nowrap">{{ entry.transaction.account }}</td>
-                            <td class="min-w-48 px-3 py-2 wrap-anywhere">{{ entry.transaction.description }}</td>
-                            <td class="min-w-40 px-3 py-2 wrap-anywhere">
-                                <a href="{{ url_for('merchant').include_query_params(name=entry.merchant.name)|relative }}"
-                                   class="text-blue-700 hover:underline">{{ entry.merchant.name }}</a>
-                            </td>
-                            <td class="px-3 py-2">{{ entry.category or "" }}</td>
-                            <td class="px-3 py-2">{{ entry.kind }}</td>
-                            <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">{{ entry.transaction.amount }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+{# Tailwind finds a class only if the template has its full name. #}
+{% set colours = [
+    "text-category-1",
+    "text-category-2",
+    "text-category-3",
+    "text-category-4",
+    "text-category-5",
+    "text-category-6",
+    "text-category-7",
+    "text-category-8",
+    "text-category-9",
+    "text-category-10",
+    "text-category-11",
+    "text-category-12",
+    "text-category-13",
+    "text-category-14",
+    "text-category-15"
+] %}
+{% macro month_url(month) -%}
+    {%- if month == current_month -%}
+        {{ url_for("transactions")|relative }}
+    {%- else -%}
+        {{ url_for("transactions").include_query_params(month=month.isoformat()[:7])|relative }}
+    {%- endif -%}
+{%- endmacro %}
+{% macro colour_class(item) -%}
+    {{ "text-category-none" if item.colour is none else colours[item.colour] }}
+{%- endmacro %}
+{% macro colour_square(item) -%}
+    <span class="size-2.5 shrink-0 rounded-xs bg-current {{ colour_class(item) }}"></span>
+{%- endmacro %}
+{% macro arrow(month, name, sign) -%}
+    {% if month %}
+        <a href="{{ month_url(month) }}"
+           aria-label="{{ name }}, {{ month|month_name }}"
+           class="flex size-9 items-center justify-center rounded pb-1 text-2xl text-slate-600 hover:bg-slate-100 hover:text-slate-900">{{ sign }}</a>
     {% else %}
+        <span class="size-9"></span>
+    {% endif %}
+{%- endmacro %}
+{% block title %}{{ report.month|month_name if graph else "Transactions" }} · Penniless{% endblock %}
+{% block content %}
+    {% if graph %}
+        <section aria-labelledby="month"
+                 class="rounded-lg border border-slate-200 bg-white px-3 py-4 sm:px-6 sm:py-5">
+            <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+                <div>
+                    <p class="text-5xl font-semibold">
+                        {{ report.expense|expense }} <span class="text-xl font-medium text-slate-600">SEK</span>
+                    </p>
+                    <p class="mt-1 text-slate-600">Total expense</p>
+                </div>
+                <div class="flex flex-col items-start gap-1 sm:flex-row-reverse sm:items-center sm:gap-4">
+                    <div class="flex items-center">
+                        {{ arrow(previous_month, "Previous month", "‹") }}
+                        <h1 id="month"
+                            class="min-w-44 text-center text-lg font-semibold">{{ report.month|month_name }}</h1>
+                        {{ arrow(next_month, "Next month", "›") }}
+                    </div>
+                    {% if report.month != current_month %}
+                        <a href="{{ month_url(current_month) }}"
+                           class="text-sm text-blue-700 hover:underline">Current month</a>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="mt-6 flex gap-2">
+                <div aria-hidden="true"
+                     class="flex h-72 w-12 shrink-0 flex-col justify-between text-xs text-slate-500 tabular-nums">
+                    {% for tick in graph.ticks %}
+                        <span class="flex h-0 items-center justify-end">{{ tick.value|tick }}</span>
+                    {% endfor %}
+                </div>
+                <div role="img"
+                     aria-label="Expense of each category in {{ report.month|month_name }}, added up from the first day"
+                     class="@container relative min-w-0 flex-1">
+                    <svg viewBox="0 0 {{ graph_size[0] }} {{ graph_size[1] }}"
+                         preserveAspectRatio="none"
+                         class="block h-72 w-full overflow-visible">
+                        <g stroke="currentColor" class="text-slate-200">
+                        {% for tick in graph.ticks %}
+                            <line x1="0" x2="{{ graph_size[0] }}" y1="{{ tick.y }}" y2="{{ tick.y }}" vector-effect="non-scaling-stroke" />
+                        {% endfor %}
+                        </g>
+                        {% for band in graph.bands %}
+                            <polygon points="{% for x, y in band.points %}{{ x }},{{ y }} {% endfor %}" fill="currentColor" stroke="white" stroke-width="1" vector-effect="non-scaling-stroke" class="{{ colour_class(band) }}" />
+                        {% endfor %}
+                    </svg>
+                    <div class="absolute inset-x-0 top-0 flex">
+                        {% for column in graph.columns %}
+                            {# A tap gives focus only to an element with a tabindex. #}
+                            <div {% if column.details %}tabindex="-1"{% endif %}
+                                 class="group flex min-w-0 flex-1 flex-col items-center text-xs text-slate-500 outline-none sm:relative">
+                                <span class="mb-2 h-72 w-full {{ "group-hover:bg-slate-900/10 group-focus:bg-slate-900/10" if column.details }}"></span>
+                                <span class="h-4 whitespace-nowrap">{{ column.day.day if column.has_label }}</span>
+                                {% if column.details %}
+                                    <div class="pointer-events-none absolute top-2 z-10 hidden w-max max-w-full sm:max-w-[calc(50cqw-0.5rem)] flex-col gap-1 rounded border border-slate-200 bg-white px-2 py-1.5 text-slate-700 shadow-md group-hover:flex group-focus:flex {{ "left-0 sm:right-1/2 sm:left-auto sm:mr-2" if column.opens_left else "right-0 sm:right-auto sm:left-1/2 sm:ml-2" }}">
+                                        <span class="flex flex-wrap justify-between gap-x-4 font-semibold text-slate-900">
+                                            <span>Up to {{ column.day.day }} {{ column.day|month_name }}</span>
+                                            <span class="tabular-nums">{{ column.details.expense|expense }}</span>
+                                        </span>
+                                        {% for item in column.details.categories %}
+                                            <span class="flex items-center gap-1.5">
+                                                {{ colour_square(item) }}
+                                                <span class="min-w-0 flex-1 truncate">{{ item.category or "Other" }}</span>
+                                                <span class="pl-2 tabular-nums">{{ item.expense|expense }}</span>
+                                            </span>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                    </div>
+                    <div class="h-6"></div>
+                </div>
+            </div>
+            <ul aria-label="Expense by category"
+                class="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-700">
+                {% for item in graph.legend %}
+                    <li class="flex items-center gap-1.5">
+                        {{ colour_square(item) }}
+                        <span class="wrap-anywhere">{{ item.category or "Other" }}</span>
+                        <span class="text-slate-900 tabular-nums">{{ item.expense|kronor }}</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+        <h2 id="transactions" class="mt-8 text-lg font-semibold">Transactions</h2>
+        {% if report.entries %}
+            <p class="mt-1 text-slate-600">
+                {{ report.entries|length }} transaction{{ "" if report.entries|length == 1 else "s" }}
+            </p>
+            <div class="mt-4 overflow-x-auto rounded-lg border border-slate-200 bg-white"
+                 role="region"
+                 aria-labelledby="transactions"
+                 tabindex="0">
+                <table class="w-full text-left text-sm" aria-labelledby="transactions">
+                    <thead class="border-b border-slate-200 bg-slate-100 text-slate-600">
+                        <tr>
+                            <th scope="col" class="px-3 py-2 font-medium">Date</th>
+                            <th scope="col" class="px-3 py-2 font-medium">Account</th>
+                            <th scope="col" class="px-3 py-2 font-medium">Description</th>
+                            <th scope="col" class="px-3 py-2 font-medium">Merchant</th>
+                            <th scope="col" class="px-3 py-2 font-medium">Category</th>
+                            <th scope="col" class="px-3 py-2 font-medium">Kind</th>
+                            <th scope="col" class="px-3 py-2 text-right font-medium">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for entry in report.entries %}
+                            <tr class="align-top"
+                                data-account="{{ entry.transaction.account }}"
+                                data-identity-key="{{ entry.transaction.identity_key }}">
+                                <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ entry.transaction.started_on }}</td>
+                                <td class="px-3 py-2 whitespace-nowrap">{{ entry.transaction.account }}</td>
+                                <td class="min-w-48 px-3 py-2 wrap-anywhere">{{ entry.transaction.description }}</td>
+                                <td class="min-w-40 px-3 py-2 wrap-anywhere">
+                                    <a href="{{ url_for('merchant').include_query_params(name=entry.merchant.name)|relative }}"
+                                       class="text-blue-700 hover:underline">{{ entry.merchant.name }}</a>
+                                </td>
+                                <td class="px-3 py-2">{{ entry.category or "" }}</td>
+                                <td class="px-3 py-2">{{ entry.kind }}</td>
+                                <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums">{{ entry.transaction.amount }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="mt-1 text-slate-600">There are no transactions in {{ report.month|month_name }}.</p>
+        {% endif %}
+    {% else %}
+        <h1 id="transactions" class="text-2xl font-semibold">Transactions</h1>
         <p class="mt-2 text-slate-600">
             There are no transactions yet. <a href="{{ url_for('add_export_form').path }}"
                                               class="text-blue-700 underline">Add an export</a>, or use <code>penniless export add</code>.

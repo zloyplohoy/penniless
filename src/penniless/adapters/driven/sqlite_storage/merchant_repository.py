@@ -6,8 +6,19 @@ from penniless.adapters.driven.sqlite_storage.database import (
     database_transaction,
     storage_failures,
 )
-from penniless.domain import Category, Kind, Merchant, MerchantList
-from penniless.ports import MerchantExistsError, RemovedAlias, UnknownCategoryError
+from penniless.domain import (
+    MAX_CATEGORIES,
+    Category,
+    Kind,
+    Merchant,
+    MerchantList,
+)
+from penniless.ports import (
+    MerchantExistsError,
+    RemovedAlias,
+    TooManyCategoriesError,
+    UnknownCategoryError,
+)
 
 
 class SQLiteMerchantRepository:
@@ -170,6 +181,9 @@ class SQLiteMerchantRepository:
     def add_category(self, category: Category) -> bool:
         """Insert the category into categories, if no category has the name.
 
+        One statement counts the categories and inserts the new one, so a
+        different process cannot add one between the two.
+
         Args:
             category: The category.
 
@@ -177,18 +191,26 @@ class SQLiteMerchantRepository:
             True if the category is new, False if it was stored already.
 
         Raises:
+            TooManyCategoriesError: The category is not stored, and there is no
+                space for it. Nothing changes.
             StorageError: The connection is closed, or the database is locked.
         """
         with storage_failures("add the category"):
             inserted = self._connection.execute(
                 """
                 INSERT INTO categories (name, kind)
-                VALUES (?, ?)
+                SELECT ?, ?
+                WHERE (SELECT count(*) FROM categories) < ?
                 ON CONFLICT (name) DO NOTHING
                 RETURNING id
                 """,
-                (category.name, category.kind),
+                (category.name, category.kind, MAX_CATEGORIES),
             ).fetchall()
+            stored = self._connection.execute(
+                "SELECT id FROM categories WHERE name = ?", (category.name,)
+            ).fetchall()
+        if not stored:
+            raise TooManyCategoriesError
         return bool(inserted)
 
     def set_category_kind(self, name: str, kind: Kind) -> None:
