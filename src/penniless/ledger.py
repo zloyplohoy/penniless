@@ -202,6 +202,46 @@ class UncategorizedTotal:
     total: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class CategoryTrend:
+    """The expense of one category in each month of a report.
+
+    Attributes:
+        category: The name of the category, or None for the transactions
+            without a category.
+        expenses: The sum of the amounts of the expense transactions of each
+            month, in the order of the months of the report. A sum is more
+            than 0 if the refunds of the month are larger than the purchases.
+    """
+
+    category: str | None
+    expenses: tuple[Decimal, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MonthReport:
+    """One month in detail, and the expense of each month to compare it with.
+
+    Attributes:
+        month: The first day of the month that the owner selected.
+        expense: The sum of the amounts of the expense transactions of the
+            month, in all accounts.
+        entries: The entries of the month of each kind, from new to old.
+        months: The first day of each month that the trends have, without
+            gaps. The selected month can be outside them.
+        trends: One item for each category of the kind expense, also for one
+            without transactions, in the order of their names. The item
+            without a category is always there, and is the last one. Thus the
+            place of a category does not depend on the selected month.
+    """
+
+    month: date
+    expense: Decimal
+    entries: tuple[LedgerEntry, ...]
+    months: tuple[date, ...]
+    trends: tuple[CategoryTrend, ...]
+
+
 def entries_newest_first(ledger: Ledger) -> tuple[LedgerEntry, ...]:
     """Order the entries for a list that the owner reads.
 
@@ -217,6 +257,49 @@ def entries_newest_first(ledger: Ledger) -> tuple[LedgerEntry, ...]:
         sorted(
             ledger.entries, key=lambda entry: entry.transaction.started_on, reverse=True
         )
+    )
+
+
+def month_report(ledger: Ledger, month: date, current_month: date) -> MonthReport:
+    """Report one month, and the trend of each expense category.
+
+    Args:
+        ledger: The ledger.
+        month: The first day of the month to report. It can be any month.
+        current_month: The first day of the month of today.
+
+    Returns:
+        The report. Its months go from the first transaction to the current
+        month, or to the last transaction if that is later. Without
+        transactions, it has no months.
+    """
+    entries = [
+        entry for entry in entries_newest_first(ledger) if _month(entry) == month
+    ]
+    months = _months(ledger, current_month)
+    expenses = {
+        (item.category, item.month): item.expense for item in category_totals(ledger)
+    }
+    categories = sorted(
+        (
+            category.name
+            for category in ledger.merchant_list.categories
+            if category.kind is Kind.EXPENSE
+        ),
+        key=str.casefold,
+    )
+    return MonthReport(
+        month=month,
+        expense=_total(entries, Kind.EXPENSE),
+        entries=tuple(entries),
+        months=months,
+        trends=tuple(
+            CategoryTrend(
+                category,
+                tuple(expenses.get((category, each), _ZERO) for each in months),
+            )
+            for category in (*categories, None)
+        ),
     )
 
 
@@ -365,6 +448,22 @@ def category_counts(ledger: Ledger) -> tuple[CategoryCount, ...]:
 
 def _month(entry: LedgerEntry) -> date:
     return entry.transaction.started_on.replace(day=1)
+
+
+def _months(ledger: Ledger, current_month: date) -> tuple[date, ...]:
+    with_transactions = {_month(entry) for entry in ledger.entries}
+    if not with_transactions:
+        return ()
+    first, last = min(with_transactions), max(*with_transactions, current_month)
+    # Count in months, because no date is after the last month of the calendar.
+    return tuple(
+        date(number // 12, number % 12 + 1, 1)
+        for number in range(_month_number(first), _month_number(last) + 1)
+    )
+
+
+def _month_number(month: date) -> int:
+    return month.year * 12 + month.month - 1
 
 
 def _total(entries: list[LedgerEntry], kind: Kind) -> Decimal:
