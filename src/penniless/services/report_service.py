@@ -26,10 +26,6 @@ class ReportService:
         self._transactions = transactions
         self._merchants = merchants
 
-    def entries_newest_first(self) -> tuple[ledger.LedgerEntry, ...]:
-        """Return each transaction with its kind, merchant and category."""
-        return ledger.entries_newest_first(self._ledger())
-
     def month_report(self, month: date, current_month: date) -> ledger.MonthReport:
         """Return one month, and the expense of each category in all months."""
         return ledger.month_report(self._ledger(), month, current_month)

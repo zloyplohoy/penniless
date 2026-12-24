@@ -1,3 +1,25 @@
 /* Tailwind makes static/app.css from this file. Run: just css */
 @import "tailwindcss" source(none);
 @source "./templates";
+
+/* The colours of the categories in the graph. Two that are next to each other are
+   easy to tell apart, also with color blindness, so keep their order. */
+@theme {
+    --color-category-1: #257de0;
+    --color-category-2: #f47230;
+    --color-category-3: #00b894;
+    --color-category-4: #f2a600;
+    --color-category-5: #ee7fac;
+    --color-category-6: #008a17;
+    --color-category-7: #6a4ce2;
+    --color-category-8: #ec4647;
+    --color-category-9: #dd01f4;
+    --color-category-10: #85460b;
+    --color-category-11: #b182fe;
+    --color-category-12: #0bd702;
+    --color-category-13: #fc0ea1;
+    --color-category-14: #1218fc;
+    --color-category-15: #aa1a81;
+    --color-category-16: #9f8513;
+    --color-category-none: #94a3b8;
+}

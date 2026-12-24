@@ -9,9 +9,10 @@ import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
@@ -56,6 +57,11 @@ class _Services:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _today() -> date:
+    # The dates in the exports are Swedish dates, so the current month is too
+    return _now().astimezone(ZoneInfo("Europe/Stockholm")).date()
 
 
 @contextmanager
@@ -170,4 +176,4 @@ def web_app(*, database_path: Path | None = None) -> FastAPI:
     from penniless.adapters.driving import web
 
     path = database_path or _database_path()
-    return web.create_app(lambda: _open_services(path))
+    return web.create_app(lambda: _open_services(path), _today)

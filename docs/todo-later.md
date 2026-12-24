@@ -1,7 +1,7 @@
 # To do later
 
-The web app shows the transactions, adds an export to a registered account, and manages the categories, the merchants
-and their aliases. The next item of the UI is item 2.
+The web app shows the expense and the transactions of one month with a graph of all months, adds an export to a
+registered account, and manages the categories, the merchants and their aliases. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner
 a replacement entry and get a yes before you write code. Items 2, 3 and 13 belong to the UI. The others are
