@@ -4,6 +4,7 @@ The reports are pure functions of the ledger. They use no storage, so each
 type of storage gives the same reports.
 """
 
+from calendar import monthrange
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -204,14 +205,14 @@ class UncategorizedTotal:
 
 @dataclass(frozen=True, slots=True)
 class CategoryTrend:
-    """The expense of one category in each month of a report.
+    """The expense of one category on each day of a report.
 
     Attributes:
         category: The name of the category, or None for the transactions
             without a category.
         expenses: The sum of the amounts of the expense transactions of each
-            month, in the order of the months of the report. A sum is more
-            than 0 if the refunds of the month are larger than the purchases.
+            day, in the order of the days of the report. A sum is more than 0
+            if the refunds of the day are larger than the purchases.
     """
 
     category: str | None
@@ -220,15 +221,17 @@ class CategoryTrend:
 
 @dataclass(frozen=True, slots=True)
 class MonthReport:
-    """One month in detail, and the expense of each month to compare it with.
+    """One month in detail, with the expense of each category on each day.
 
     Attributes:
         month: The first day of the month that the owner selected.
         expense: The sum of the amounts of the expense transactions of the
             month, in all accounts.
         entries: The entries of the month of each kind, from new to old.
-        months: The first day of each month that the trends have, without
+        months: The first day of each month that the owner can select, without
             gaps. The selected month can be outside them.
+        days: The days of the month that the trends have, from the first day
+            on, without gaps. Days that did not come yet are not there.
         trends: One item for each category of the kind expense, also for one
             without transactions, in the order of their names. The item
             without a category is always there, and is the last one. Thus the
@@ -239,6 +242,7 @@ class MonthReport:
     expense: Decimal
     entries: tuple[LedgerEntry, ...]
     months: tuple[date, ...]
+    days: tuple[date, ...]
     trends: tuple[CategoryTrend, ...]
 
 
@@ -260,26 +264,30 @@ def entries_newest_first(ledger: Ledger) -> tuple[LedgerEntry, ...]:
     )
 
 
-def month_report(ledger: Ledger, month: date, current_month: date) -> MonthReport:
-    """Report one month, and the trend of each expense category.
+def month_report(ledger: Ledger, month: date, today: date) -> MonthReport:
+    """Report one month, and the trend of each expense category in it.
 
     Args:
         ledger: The ledger.
         month: The first day of the month to report. It can be any month.
-        current_month: The first day of the month of today.
+        today: The date of today.
 
     Returns:
         The report. Its months go from the first transaction to the current
         month, or to the last transaction if that is later. Without
-        transactions, it has no months.
+        transactions, it has no months. Its days go to the end of the month,
+        but in the current month only to today, or to the last transaction if
+        that is later.
     """
     entries = [
         entry for entry in entries_newest_first(ledger) if _month(entry) == month
     ]
-    months = _months(ledger, current_month)
-    expenses = {
-        (item.category, item.month): item.expense for item in category_totals(ledger)
-    }
+    days = _days(entries, month, today)
+    expenses: defaultdict[tuple[str | None, date], Decimal] = defaultdict(lambda: _ZERO)
+    for entry in entries:
+        if entry.kind is Kind.EXPENSE:
+            transaction = entry.transaction
+            expenses[entry.category, transaction.started_on] += transaction.amount
     categories = sorted(
         (
             category.name
@@ -292,12 +300,10 @@ def month_report(ledger: Ledger, month: date, current_month: date) -> MonthRepor
         month=month,
         expense=_total(entries, Kind.EXPENSE),
         entries=tuple(entries),
-        months=months,
+        months=_months(ledger, today.replace(day=1)),
+        days=days,
         trends=tuple(
-            CategoryTrend(
-                category,
-                tuple(expenses.get((category, each), _ZERO) for each in months),
-            )
+            CategoryTrend(category, tuple(expenses[category, day] for day in days))
             for category in (*categories, None)
         ),
     )
@@ -460,6 +466,20 @@ def _months(ledger: Ledger, current_month: date) -> tuple[date, ...]:
         date(number // 12, number % 12 + 1, 1)
         for number in range(_month_number(first), _month_number(last) + 1)
     )
+
+
+def _days(entries: list[LedgerEntry], month: date, today: date) -> tuple[date, ...]:
+    length = monthrange(month.year, month.month)[1]
+    current_month = today.replace(day=1)
+    if month < current_month:
+        last = length
+    else:
+        last = max(
+            0,
+            today.day if month == current_month else 0,
+            *(entry.transaction.started_on.day for entry in entries),
+        )
+    return tuple(month.replace(day=day) for day in range(1, last + 1))
 
 
 def _month_number(month: date) -> int:

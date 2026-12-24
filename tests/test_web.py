@@ -67,8 +67,6 @@ class _Page(HTMLParser):
         headings: The text of each heading.
         links: The address and the name of each link. The name is the label
             for a screen reader, or else the text.
-        link_texts: The text of each link by its name.
-        current: The name of each link that a screen reader calls current.
         list_items: The text of each list item, and the class of its colour.
         alerts: The text of each element that a screen reader announces.
         fields: The label of each form field by its name, and whether the
@@ -85,8 +83,6 @@ class _Page(HTMLParser):
         self.title = ""
         self.headings: list[str] = []
         self.links: list[tuple[str | None, str]] = []
-        self.link_texts: dict[str, str] = {}
-        self.current: list[str] = []
         self.list_items: list[tuple[str, str]] = []
         self._colour = ""
         self.alerts: list[str] = []
@@ -150,9 +146,6 @@ class _Page(HTMLParser):
             elif tag == "a":
                 name = attributes.get("aria-label") or text
                 self.links.append((attributes["href"], name))
-                self.link_texts[name] = text
-                if "aria-current" in attributes:
-                    self.current.append(name)
             elif tag == "title":
                 self.title = text
             elif tag in ("h1", "h2"):
@@ -474,7 +467,7 @@ def _links_named(page: _Page, *starts: str) -> list[tuple[str | None, str]]:
 
 
 def test_home_page_links_to_the_months_next_to_it(ledger_client: TestClient) -> None:
-    """There is no link past the first or the last month of the graph."""
+    """There is no link past the first transaction or the current month."""
     names = ("Previous month", "Next month", "Current month")
 
     october = _links_named(_get(ledger_client, "/"), *names)
@@ -484,52 +477,61 @@ def test_home_page_links_to_the_months_next_to_it(ledger_client: TestClient) -> 
     assert september == [("/", "Next month, October 2026"), ("/", "Current month")]
 
 
-def test_graph_links_to_each_month_with_its_expense(
-    ledger_client: TestClient, set_clock: Callable[[datetime], None]
+def test_graph_adds_up_the_expenses_of_each_day_up_to_today(
+    ledger_client: TestClient,
 ) -> None:
-    """The graph goes to the current month, also without transactions in it.
+    """The graph has only the selected month. The days after today have no total."""
+    october = _get(ledger_client, "/").text
+    september = _get(ledger_client, "/?month=2026-09").text
 
-    The details of a month have only the categories of that month. The graph
-    is the same for each selected month, but the selected one is marked.
-    """
-    set_clock(datetime(2026, 11, 15, 12, 0, tzinfo=UTC))
-
-    pages = [
-        _get(ledger_client, path)
-        for path in ("/?month=2026-09", "/?month=2026-10", "/")
-    ]
-
-    months = [
-        ("/?month=2026-09", "September 2026, 330.00 SEK"),
-        ("/?month=2026-10", "October 2026, 442.94 SEK"),
-        ("/", "November 2026, 0.00 SEK"),
-    ]
-    for page, (_, name) in zip(pages, months, strict=True):
-        assert _links_named(page, "September", "October", "November") == months
-        assert page.current == [name]
-        details = [page.link_texts[name] for _, name in months]
-        assert details[0].endswith("September 2026 330.00 Food 330.00")
-        assert details[1].endswith("October 2026 442.94 Food -24.80 Other 467.74")
-        assert details[2].endswith("November 2026 0.00")
+    assert "Up to 1 October 2026 237.00 Other 237.00" in october
+    assert "Up to 2 October 2026 212.20 Food -24.80 Other 237.00" in october
+    assert "Up to 15 October 2026 442.94 Food -24.80 Other 467.74" in october
+    assert october.count("Up to") == 15
+    assert "Up to 29 September 2026 0.00" in september
+    assert "Up to 30 September 2026 330.00 Food 330.00" in september
+    assert september.count("Up to") == 30
 
 
-def test_legend_shows_the_expense_of_each_category_in_the_month(
+def test_legend_is_sorted_and_in_whole_kronor(
     ledger_client: TestClient, run_command: Callable[..., str]
 ) -> None:
-    """A category has the same colour in each month, and Other has its own.
+    """The largest category is first, and Other is last.
 
-    A category without expenses is not in the legend.
+    A category has the same colour in each month, also if its place changes. A
+    category without expenses in the month is not in the legend.
     """
+    run_command("category", "add", "Travel", "--kind", "expense")
     run_command("category", "add", "Books", "--kind", "expense")
+    run_command("merchant", "set-category", "Transit", "Travel")
 
     october = _get(ledger_client, "/").list_items
     september = _get(ledger_client, "/?month=2026-09").list_items
 
-    assert [text for text, _ in october] == ["Food -24.80", "Other 467.74"]
-    assert [text for text, _ in september] == ["Food 330.00", "Other 0.00"]
-    colours = [colour for _, colour in october]
-    assert colours == [colour for _, colour in september]
-    assert colours == ["text-category-2", "text-category-none"]
+    assert october == [
+        ("Travel 76", "text-category-3"),
+        ("Food -25", "text-category-2"),
+        ("Other 392", "text-category-none"),
+    ]
+    assert september == [("Food 330", "text-category-2")]
+
+
+def test_legend_shows_a_very_small_refund_as_zero(
+    client: TestClient,
+    ingest_card_rows: Callable[..., None],
+    run_command: Callable[..., str],
+) -> None:
+    """Zero has no minus sign, and a large amount has a separator."""
+    ingest_card_rows(
+        data("2026-10-01", "2026-10-02", "TAILOR", -0.3),
+        data("2026-10-01", "2026-10-02", "RENT", 12345.6),
+    )
+    run_command("category", "add", "Clothes", "--kind", "expense")
+    run_command("merchant", "set-category", "TAILOR", "Clothes")
+
+    items = _get(client, "/").list_items
+
+    assert [text for text, _ in items] == ["Clothes 0", "Other 12,346"]
 
 
 @pytest.mark.parametrize(
@@ -551,10 +553,10 @@ def test_a_month_that_is_not_valid_gives_status_422(
         ("9999-12", "December 9999"),
     ],
 )
-def test_a_month_outside_the_graph_has_no_transactions(
+def test_a_month_without_neighbours_has_no_transactions(
     ledger_client: TestClient, month: str, name: str
 ) -> None:
-    """The graph stays the same, and a link goes back to the current month."""
+    """A link goes back to the current month."""
     response = ledger_client.get("/", params={"month": month})
 
     page = _Page(response.text)
@@ -563,13 +565,9 @@ def test_a_month_outside_the_graph_has_no_transactions(
     assert f"There are no transactions in {name}." in page.text
     assert "0.00 SEK Total expense" in page.text
     assert page.rows == []
-    assert page.current == []
-    names = ("September", "October", "Previous", "Next", "Current")
-    assert _links_named(page, *names) == [
-        ("/", "Current month"),
-        ("/?month=2026-09", "September 2026, 330.00 SEK"),
-        ("/", "October 2026, 442.94 SEK"),
-    ]
+    assert page.list_items == []
+    names = ("Previous", "Next", "Current")
+    assert _links_named(page, *names) == [("/", "Current month")]
 
 
 @pytest.mark.parametrize(

@@ -491,19 +491,23 @@ MONTH_LIST = MerchantList(
 )
 
 
-def test_month_report_has_the_month_and_the_trends_of_all_months() -> None:
+def test_month_report_has_the_month_and_the_trends_of_its_days() -> None:
     """Income and transfers are in the entries, but not in the expense.
 
-    The refund of the tailor makes the expense smaller. September has no
-    transaction, and the current month is after the last one. Travel has no
+    The refund of the tailor makes the expense smaller. Travel has no
     transaction, but it keeps its place. The categories are in the order of
     their names without regard to case.
     """
     ledger = make_ledger(MONTH_VALUES, MONTH_LIST, first_two_are_a_transfer=True)
 
-    report = month_report(ledger, OCTOBER, NOVEMBER)
+    report = month_report(ledger, OCTOBER, date(2026, 11, 15))
 
-    zero = Decimal(0)
+    def trend(category: str | None, **expenses: str) -> CategoryTrend:
+        by_day = {int(day[1:]): Decimal(amount) for day, amount in expenses.items()}
+        return CategoryTrend(
+            category, tuple(by_day.get(day, Decimal(0)) for day in range(1, 32))
+        )
+
     entries = {entry.transaction.description: entry for entry in ledger.entries}
     assert report == MonthReport(
         month=OCTOBER,
@@ -518,69 +522,94 @@ def test_month_report_has_the_month_and_the_trends_of_all_months() -> None:
             )
         ),
         months=(AUGUST, SEPTEMBER, OCTOBER, NOVEMBER),
+        days=tuple(date(2026, 10, day) for day in range(1, 32)),
         trends=(
-            CategoryTrend("Clothes", (zero, zero, Decimal("30.50"), zero)),
-            CategoryTrend("food", (Decimal("-80.00"), zero, Decimal("-120.00"), zero)),
-            CategoryTrend("Travel", (zero, zero, zero, zero)),
-            CategoryTrend(None, (zero, zero, Decimal("-9.75"), zero)),
+            trend("Clothes", d31="30.50"),
+            trend("food", d1="-120.00"),
+            trend("Travel"),
+            trend(None, d12="-9.75"),
         ),
     )
 
 
-@pytest.mark.parametrize(
-    "month", [AUGUST, SEPTEMBER, NOVEMBER, date(1, 1, 1), date(9999, 12, 1)]
-)
-def test_the_selected_month_changes_only_the_expense_and_the_entries(
-    month: date,
-) -> None:
-    """A month before the first transaction or after the last one adds no month.
-
-    The trends of a month add up to the expense of that month.
-    """
-    ledger = make_ledger(MONTH_VALUES, MONTH_LIST, first_two_are_a_transfer=True)
-    october = month_report(ledger, OCTOBER, NOVEMBER)
-
-    report = month_report(ledger, month, NOVEMBER)
-
-    assert (report.months, report.trends) == (october.months, october.trends)
-    expenses = {
-        month: sum(trend.expenses[position] for trend in report.trends)
-        for position, month in enumerate(report.months)
-    }
-    assert report.expense == expenses.get(month, 0)
-    assert [entry.transaction.amount for entry in report.entries] == (
-        [Decimal("-80.00")] if month == AUGUST else []
+def test_expenses_of_one_category_and_day_are_added() -> None:
+    """The trends of all days add up to the expense of the month."""
+    ledger = make_ledger(
+        (
+            ("revolut", OCTOBER, "Kiosk", Decimal("-1.25")),
+            ("seb-credit", OCTOBER, "Bakery", Decimal("-2.50")),
+        )
     )
 
+    report = month_report(ledger, OCTOBER, OCTOBER)
+
+    assert report.expense == Decimal("-3.75")
+    assert report.trends == (CategoryTrend(None, (Decimal("-3.75"),)),)
+
 
 @pytest.mark.parametrize(
-    ("days", "current_month", "months"),
+    ("month", "today", "count"),
+    [
+        pytest.param(SEPTEMBER, date(2026, 10, 14), 30, id="earlier-month"),
+        pytest.param(date(1, 1, 1), date(2026, 10, 14), 31, id="first-of-calendar"),
+        pytest.param(OCTOBER, date(2026, 10, 14), 14, id="up-to-today"),
+        pytest.param(OCTOBER, date(2026, 10, 2), 12, id="transaction-after-today"),
+        pytest.param(OCTOBER, date(2026, 9, 30), 12, id="later-month"),
+        pytest.param(date(9999, 12, 1), date(2026, 10, 14), 0, id="empty-later-month"),
+    ],
+)
+def test_the_days_end_where_the_expenses_are_not_known(
+    month: date, today: date, count: int
+) -> None:
+    """The days of an earlier month are all there. A later day is not 0."""
+    kiosk = ("revolut", date(2026, 10, 12), "Kiosk", Decimal("-1.00"))
+
+    report = month_report(make_ledger((kiosk,)), month, today)
+
+    assert [day.day for day in report.days] == list(range(1, count + 1))
+    assert {day.replace(day=1) for day in report.days} <= {month}
+    assert [len(trend.expenses) for trend in report.trends] == [count]
+
+
+@pytest.mark.parametrize(
+    ("days", "months"),
     [
         pytest.param(
-            [date(2025, 11, 30), date(2026, 2, 1)],
-            date(2025, 12, 1),
-            [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1), date(2026, 2, 1)],
+            [date(2026, 8, 30), date(2026, 11, 1)],
+            [AUGUST, SEPTEMBER, OCTOBER, NOVEMBER],
             id="last-transaction-after-the-current-month",
         ),
-        pytest.param([date(2026, 10, 31)], OCTOBER, [OCTOBER], id="one-month"),
         pytest.param(
-            [date(9999, 11, 30), date(9999, 12, 31)],
-            OCTOBER,
-            [date(9999, 11, 1), date(9999, 12, 1)],
-            id="last-month-of-the-calendar",
+            [date(2026, 8, 30)],
+            [AUGUST, SEPTEMBER, OCTOBER],
+            id="current-month-after-the-last-transaction",
         ),
-        pytest.param([], OCTOBER, [], id="no-transactions"),
+        pytest.param([date(2026, 10, 31)], [OCTOBER], id="one-month"),
+        pytest.param([], [], id="no-transactions"),
     ],
 )
 def test_the_months_go_from_the_first_transaction_without_gaps(
-    days: list[date], current_month: date, months: list[date]
+    days: list[date], months: list[date]
 ) -> None:
-    """The last month is the later of the current one and the last transaction."""
+    """They do not depend on the selected month."""
     ledger = make_ledger(
         tuple(("revolut", day, "Kiosk", Decimal("-1.00")) for day in days)
     )
 
-    report = month_report(ledger, current_month, current_month)
+    for month in (OCTOBER, date(1, 1, 1), date(9999, 12, 1)):
+        report = month_report(ledger, month, date(2026, 10, 14))
+        assert list(report.months) == months
 
-    assert list(report.months) == months
-    assert [len(trend.expenses) for trend in report.trends] == [len(months)]
+
+def test_the_months_can_end_with_the_calendar() -> None:
+    """No date is after December 9999."""
+    ledger = make_ledger(
+        tuple(
+            ("revolut", date(9999, month, 30), "Kiosk", Decimal("-1.00"))
+            for month in (11, 12)
+        )
+    )
+
+    report = month_report(ledger, OCTOBER, OCTOBER)
+
+    assert report.months == (date(9999, 11, 1), date(9999, 12, 1))

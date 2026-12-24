@@ -1,6 +1,6 @@
 # To do later
 
-The web app shows the expense and the transactions of one month with a graph of all months, adds an export to a
+The web app shows the expense and the transactions of one month with a graph of its days, adds an export to a
 registered account, and manages the categories, the merchants and their aliases. The next item of the UI is item 2.
 
 Nothing here is decided. If an item changes a decided entry in [architecture.md](architecture.md), show the owner

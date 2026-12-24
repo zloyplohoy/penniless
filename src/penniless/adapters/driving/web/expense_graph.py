@@ -4,12 +4,13 @@ It has no HTML. Amounts keep the sign of the core, so an expense is negative.
 Only the heights in the graph turn the sign around.
 """
 
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from itertools import pairwise
+from itertools import accumulate, pairwise
 
-from penniless.ledger import CategoryTrend, MonthReport
+from penniless.ledger import MonthReport
 
 WIDTH, HEIGHT = 1000, 300
 """The size of the drawing. The page stretches it, so it has no unit."""
@@ -17,15 +18,15 @@ WIDTH, HEIGHT = 1000, 300
 _COLOURS = 16
 """The number of colours for categories. After the last one, the first is next."""
 
-_LABELS_ON_PHONE, _LABELS_ON_WIDE_SCREEN = 8, 13
-"""How many month names fit next to each other below the graph."""
+_LABELLED_DAYS = frozenset({1, 5, 10, 15, 20, 25, 30})
+"""The days with a number below the graph. All of them fit on a phone."""
 
 _SMALLEST_TOP = Decimal(5)
 
 
 @dataclass(frozen=True, slots=True)
 class CategoryExpense:
-    """The expense of one category in one month.
+    """The expense of one category from the start of the month.
 
     Attributes:
         category: The name of the category, or None for no category.
@@ -53,37 +54,35 @@ class Band:
 
 
 @dataclass(frozen=True, slots=True)
-class Shown:
-    """The screens that have space for a label.
+class Details:
+    """The expense from the start of the month up to the end of one day.
 
     Attributes:
-        on_phone: If a phone shows it.
-        on_wide_screen: If each wider screen shows it.
+        expense: The total expense.
+        categories: Each category with an expense or a refund, in the order
+            of the legend.
     """
 
-    on_phone: bool
-    on_wide_screen: bool
+    expense: Decimal
+    categories: tuple[CategoryExpense, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class Column:
-    """One month of the graph. All columns have the same width.
+    """One day of the graph. All columns have the same width.
 
     Attributes:
-        month: The first day of the month.
-        expense: The total expense of the month.
-        categories: Each category with an expense or a refund in the month.
-        month_label: Where the name of the month is shown.
-        year_label: Where the year is shown.
-        opens_left: If the details of the month open to the left, because the
+        day: The day.
+        details: The expense up to this day, or None if the day did not come
+            yet.
+        has_label: If the number of the day is below the graph.
+        opens_left: If the details of the day open to the left, because the
             right side of the graph is too near.
     """
 
-    month: date
-    expense: Decimal
-    categories: tuple[CategoryExpense, ...]
-    month_label: Shown
-    year_label: Shown
+    day: date
+    details: Details | None
+    has_label: bool
     opens_left: bool
 
 
@@ -105,11 +104,10 @@ class ExpenseGraph:
     """What the page draws.
 
     Attributes:
-        bands: The areas, from the lowest one up. A category without an
-            expense in all months has none.
-        legend: The category of each band, with its expense in the selected
-            month.
-        columns: The months, from left to right.
+        bands: The areas, from the lowest one up, in the order of the legend.
+        legend: Each category with an expense or a refund in the month, from
+            the largest expense down. No category is always the last one.
+        columns: All days of the month, from left to right.
         ticks: The lines, from the top one down to 0. The distances between
             them are equal.
     """
@@ -121,49 +119,82 @@ class ExpenseGraph:
 
 
 def expense_graph(report: MonthReport) -> ExpenseGraph:
-    """Make the graph of all months of a report.
+    """Make the graph of the month of a report.
+
+    The graph adds up the expenses day by day, so it ends at the height of the
+    total expense of the month.
 
     Args:
-        report: The report. It has one month or more.
+        report: The report.
 
     Returns:
-        The graph. The value of a month is at the centre of its column, and
-        the first and the last value go on to the sides.
+        The graph. The value of a day is at the centre of its column. The first
+        and the last value go on to the sides of their columns.
     """
-    drawn = [
-        (None if trend.category is None else position % _COLOURS, trend)
-        for position, trend in enumerate(report.trends)
-        if any(trend.expenses)
-    ]
-    edges = [[Decimal(0)] * len(report.months)]
-    for _, trend in drawn:
+    # The place in the report gives the colour, and not the place in the graph. So
+    # a category has the same colour in each month.
+    drawn = sorted(
+        (
+            _Series(
+                trend.category,
+                None if trend.category is None else position % _COLOURS,
+                tuple(accumulate(trend.expenses)),
+            )
+            for position, trend in enumerate(report.trends)
+            if any(trend.expenses)
+        ),
+        key=lambda series: (series.category is None, series.totals[-1]),
+    )
+    edges = [[Decimal(0)] * len(report.days)]
+    for series in drawn:
         # A net refund has no height. An area below 0 would cover the other areas.
         edges.append(
             [
-                edge + max(-expense, Decimal(0))
-                for edge, expense in zip(edges[-1], trend.expenses, strict=True)
+                edge + max(-total, Decimal(0))
+                for edge, total in zip(edges[-1], series.totals, strict=True)
             ]
         )
-    ticks = _ticks(max(edges[-1]))
-    lines = [_line(edge, ticks[0].value) for edge in edges]
-    selected = (
-        report.months.index(report.month) if report.month in report.months else None
-    )
+    ticks = _ticks(max(edges[-1], default=Decimal(0)))
+    length = monthrange(report.month.year, report.month.month)[1]
+    # Without expenses there is nothing to draw, and maybe no day
+    lines = [_line(edge, ticks[0].value, length) for edge in edges] if drawn else []
     return ExpenseGraph(
         bands=tuple(
-            Band(colour, (*upper, *reversed(lower)))
-            for (colour, _), (lower, upper) in zip(drawn, pairwise(lines), strict=True)
+            Band(series.colour, (*upper, *reversed(lower)))
+            for series, (lower, upper) in zip(drawn, pairwise(lines), strict=True)
         ),
-        legend=tuple(
-            CategoryExpense(
-                trend.category,
-                colour,
-                Decimal(0) if selected is None else trend.expenses[selected],
+        legend=tuple(series.up_to(-1) for series in drawn),
+        columns=tuple(
+            Column(
+                day=report.month.replace(day=number),
+                details=(
+                    _details(drawn, number - 1) if number <= len(report.days) else None
+                ),
+                has_label=number in _LABELLED_DAYS,
+                opens_left=2 * number > length,
             )
-            for colour, trend in drawn
+            for number in range(1, length + 1)
         ),
-        columns=_columns(report.months, drawn, selected),
         ticks=ticks,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Series:
+    category: str | None
+    colour: int | None
+    totals: tuple[Decimal, ...]
+
+    def up_to(self, position: int) -> CategoryExpense:
+        return CategoryExpense(self.category, self.colour, self.totals[position])
+
+
+def _details(drawn: list[_Series], position: int) -> Details:
+    categories = tuple(
+        series.up_to(position) for series in drawn if series.totals[position]
+    )
+    return Details(
+        sum((item.expense for item in categories), start=Decimal(0)), categories
     )
 
 
@@ -184,60 +215,13 @@ def _ticks(highest: Decimal) -> tuple[Tick, ...]:
     )
 
 
-def _line(values: list[Decimal], top: Decimal) -> list[tuple[float, float]]:
+def _line(
+    values: list[Decimal], top: Decimal, length: int
+) -> list[tuple[float, float]]:
     ys = [round(float(HEIGHT * (1 - value / top)), 2) for value in values]
     centres = [
-        round(WIDTH * (2 * position + 1) / (2 * len(ys)), 2)
+        round(WIDTH * (2 * position + 1) / (2 * length), 2)
         for position in range(len(ys))
     ]
-    return list(zip((0, *centres, WIDTH), (ys[0], *ys, ys[-1]), strict=True))
-
-
-def _columns(
-    months: tuple[date, ...],
-    drawn: list[tuple[int | None, CategoryTrend]],
-    selected: int | None,
-) -> tuple[Column, ...]:
-    count = len(months)
-    limits = (_LABELS_ON_PHONE, _LABELS_ON_WIDE_SCREEN)
-    named = [_months_with_name(count, selected, limit) for limit in limits]
-    dated = [_months_with_year(months, limit) for limit in limits]
-    columns = []
-    for position, month in enumerate(months):
-        categories = tuple(
-            CategoryExpense(trend.category, colour, trend.expenses[position])
-            for colour, trend in drawn
-            if trend.expenses[position]
-        )
-        columns.append(
-            Column(
-                month=month,
-                expense=sum((c.expense for c in categories), start=Decimal(0)),
-                categories=categories,
-                month_label=Shown(*(position in shown for shown in named)),
-                year_label=Shown(*(position in shown for shown in dated)),
-                opens_left=2 * position + 1 >= count,
-            )
-        )
-    return tuple(columns)
-
-
-def _months_with_name(count: int, selected: int | None, limit: int) -> set[int]:
-    # Count from the selected month, so that it always has its name and no other
-    # name is too near to it.
-    step = -(-count // limit)
-    start = count - 1 if selected is None else selected
-    return set(range(start % step, count, step))
-
-
-def _months_with_year(months: tuple[date, ...], limit: int) -> set[int]:
-    # Go from right to left, so that the first month gives way to a January that
-    # is too near to it.
-    shown: list[int] = []
-    for position in reversed(range(len(months))):
-        starts_a_year = position == 0 or months[position].month == 1
-        if starts_a_year and (
-            not shown or (shown[-1] - position) * limit >= len(months)
-        ):
-            shown.append(position)
-    return set(shown)
+    end = round(WIDTH * len(ys) / length, 2)
+    return list(zip((0, *centres, end), (ys[0], *ys, ys[-1]), strict=True))

@@ -31,9 +31,6 @@
 {% macro colour_square(item) -%}
     <span class="size-2.5 shrink-0 rounded-xs bg-current {{ colour_class(item) }}"></span>
 {%- endmacro %}
-{% macro axis_label(text, shown) -%}
-    <span class="h-4 whitespace-nowrap {{ "visible" if shown.on_phone else "invisible" }} {{ "sm:visible" if shown.on_wide_screen else "sm:invisible" }}">{{ text }}</span>
-{%- endmacro %}
 {% macro arrow(month, name, sign) -%}
     {% if month %}
         <a href="{{ month_url(month) }}"
@@ -75,10 +72,11 @@
                         <span class="flex h-0 items-center justify-end">{{ tick.value|tick }}</span>
                     {% endfor %}
                 </div>
-                <div class="@container relative min-w-0 flex-1">
+                <div role="img"
+                     aria-label="Expense of each category in {{ report.month|month_name }}, added up from the first day"
+                     class="@container relative min-w-0 flex-1">
                     <svg viewBox="0 0 {{ graph_size[0] }} {{ graph_size[1] }}"
                          preserveAspectRatio="none"
-                         aria-hidden="true"
                          class="block h-72 w-full overflow-visible">
                         <g stroke="currentColor" class="text-slate-200">
                         {% for tick in graph.ticks %}
@@ -89,34 +87,32 @@
                             <polygon points="{% for x, y in band.points %}{{ x }},{{ y }} {% endfor %}" fill="currentColor" stroke="white" stroke-width="1" vector-effect="non-scaling-stroke" class="{{ colour_class(band) }}" />
                         {% endfor %}
                     </svg>
-                    <nav aria-label="Months" class="absolute inset-x-0 top-0 flex">
+                    <div class="absolute inset-x-0 top-0 flex">
                         {% for column in graph.columns %}
-                            {% set is_selected = column.month == report.month %}
-                            <a href="{{ month_url(column.month) }}"
-                               aria-label="{{ column.month|month_name }}, {{ column.expense|expense }} SEK"
-                               {% if is_selected %}aria-current="true"{% endif %}
-                               class="group flex min-w-0 flex-1 flex-col items-center text-xs outline-none sm:relative {{ "font-bold text-slate-900" if is_selected else "text-slate-500" }}">
-                                <span class="mb-2 h-72 w-full group-hover:bg-slate-900/10 group-focus-visible:ring-2 group-focus-visible:ring-blue-600 {{ "bg-slate-900/5" if is_selected }}"></span>
-                                {{ axis_label(column.month.strftime("%b"), column.month_label) }}
-                                {{ axis_label(column.month.year, column.year_label) }}
-                                <span aria-hidden="true"
-                                      class="pointer-events-none absolute top-2 z-10 hidden w-max max-w-full sm:max-w-[calc(50cqw-0.5rem)] flex-col gap-1 rounded border border-slate-200 bg-white px-2 py-1.5 font-normal text-slate-700 shadow-md group-hover:flex group-focus-visible:flex {{ "left-0 sm:right-1/2 sm:left-auto sm:mr-2" if column.opens_left else "right-0 sm:right-auto sm:left-1/2 sm:ml-2" }}">
-                                    <span class="flex flex-wrap justify-between gap-x-4 font-semibold text-slate-900">
-                                        <span>{{ column.month|month_name }}</span>
-                                        <span class="tabular-nums">{{ column.expense|expense }}</span>
-                                    </span>
-                                    {% for item in column.categories %}
-                                        <span class="flex items-center gap-1.5">
-                                            {{ colour_square(item) }}
-                                            <span class="min-w-0 flex-1 truncate">{{ item.category or "Other" }}</span>
-                                            <span class="pl-2 tabular-nums">{{ item.expense|expense }}</span>
+                            {# A tap gives focus only to an element with a tabindex. #}
+                            <div {% if column.details %}tabindex="-1"{% endif %}
+                                 class="group flex min-w-0 flex-1 flex-col items-center text-xs text-slate-500 outline-none sm:relative">
+                                <span class="mb-2 h-72 w-full {{ "group-hover:bg-slate-900/10 group-focus:bg-slate-900/10" if column.details }}"></span>
+                                <span class="h-4 whitespace-nowrap">{{ column.day.day if column.has_label }}</span>
+                                {% if column.details %}
+                                    <div class="pointer-events-none absolute top-2 z-10 hidden w-max max-w-full sm:max-w-[calc(50cqw-0.5rem)] flex-col gap-1 rounded border border-slate-200 bg-white px-2 py-1.5 text-slate-700 shadow-md group-hover:flex group-focus:flex {{ "left-0 sm:right-1/2 sm:left-auto sm:mr-2" if column.opens_left else "right-0 sm:right-auto sm:left-1/2 sm:ml-2" }}">
+                                        <span class="flex flex-wrap justify-between gap-x-4 font-semibold text-slate-900">
+                                            <span>Up to {{ column.day.day }} {{ column.day|month_name }}</span>
+                                            <span class="tabular-nums">{{ column.details.expense|expense }}</span>
                                         </span>
-                                    {% endfor %}
-                                </span>
-                            </a>
+                                        {% for item in column.details.categories %}
+                                            <span class="flex items-center gap-1.5">
+                                                {{ colour_square(item) }}
+                                                <span class="min-w-0 flex-1 truncate">{{ item.category or "Other" }}</span>
+                                                <span class="pl-2 tabular-nums">{{ item.expense|expense }}</span>
+                                            </span>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
                         {% endfor %}
-                    </nav>
-                    <div class="h-10"></div>
+                    </div>
+                    <div class="h-6"></div>
                 </div>
             </div>
             <ul aria-label="Expense by category"
@@ -125,7 +121,7 @@
                     <li class="flex items-center gap-1.5">
                         {{ colour_square(item) }}
                         <span class="wrap-anywhere">{{ item.category or "Other" }}</span>
-                        <span class="text-slate-900 tabular-nums">{{ item.expense|expense }}</span>
+                        <span class="text-slate-900 tabular-nums">{{ item.expense|kronor }}</span>
                     </li>
                 {% endfor %}
             </ul>

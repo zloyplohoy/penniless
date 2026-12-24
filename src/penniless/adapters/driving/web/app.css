@@ -2,8 +2,8 @@
 @import "tailwindcss" source(none);
 @source "./templates";
 
-/* The colours of the categories in the graph. Two that are next to each other are
-   easy to tell apart, also with color blindness, so keep their order. */
+/* The colours of the categories in the graph. The order of the names of the
+   categories gives each one its colour, so it stays the same in each month. */
 @theme {
     --color-category-1: #257de0;
     --color-category-2: #f47230;

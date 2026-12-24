@@ -73,6 +73,12 @@ def _expense(amount: Decimal) -> str:
     return f"{-amount:,.2f}"
 
 
+def _kronor(amount: Decimal) -> str:
+    """Give an expense in whole kronor."""
+    # An integer has no -0
+    return f"{round(-amount):,}"
+
+
 def _tick(amount: Decimal) -> str:
     """Give an amount of the axis. Its steps have one decimal place or none."""
     return f"{amount:,.1f}".removesuffix(".0")
@@ -82,6 +88,7 @@ _templates.env.filters |= {
     "relative": _relative,
     "month_name": _month_name,
     "expense": _expense,
+    "kronor": _kronor,
     "tick": _tick,
 }
 
@@ -148,13 +155,14 @@ def _pages(
 
     @pages.get("/")
     def transactions(request: Request, month: _Month | None = None) -> HTMLResponse:
-        current_month = today().replace(day=1)
+        date_of_today = today()
+        current_month = date_of_today.replace(day=1)
         # Open the services here and not in a dependency with yield. FastAPI can
         # run a sync dependency and its route in different threads, and a SQLite
         # connection works only in the thread that opened it.
         with open_services() as services:
             report = services.report_service.month_report(
-                month or current_month, current_month
+                month or current_month, date_of_today
             )
         previous_month, next_month = _neighbours(report.months, report.month)
         return _templates.TemplateResponse(
