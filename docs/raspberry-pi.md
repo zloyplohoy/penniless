@@ -262,7 +262,8 @@ Paste the key from your password manager.
 
 | I want to | Command |
 |---|---|
-| Update Penniless | `git switch main && git pull`, then the command from step 3.1 |
+| Update Penniless | `git switch main && git pull`, then `just remote deploy` |
+| Update everything on the Pi, also Caddy and the backup jobs | `git switch main && git pull`, then `just remote install` |
 | Check the connection to the Pi | `just remote check` |
 | Back up now | `just remote backup` |
 | List the backups | `just remote backups` |
@@ -271,6 +272,9 @@ Paste the key from your password manager.
 
 An update makes a backup first. If that backup fails, the update stops and nothing changes. An update does not change
 the data on the Pi.
+
+`just remote deploy` updates only the app. Use `just remote install` when a file in `deploy/` changed, other than
+`deploy/deploy.yml` and `deploy/units/penniless-web.service`. It deploys the app too, so it is always a safe choice.
 
 **New files from your bank:** open your address and choose **Add an export**. It adds an export only to a registered
 account, and the Pi has no command yet that registers one.
@@ -350,6 +354,7 @@ just remote logs caddy
 | `No user` or `No host` | Do step 2.6 |
 | `No SSH connection` | Find the rest of that line in this table |
 | `First use: just remote set-secret` | Do step 2.7 |
+| `First use: just remote install` | Do step 3.1 |
 | `there is no Google login` | Do step 4.10 |
 | `cannot read the public key` | Do step 4.1 |
 | `No matching keys found` | It is the wrong private key for this backup. Nothing changed. Try the one on paper |

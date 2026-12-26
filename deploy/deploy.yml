@@ -1,0 +1,84 @@
+- name: Deploy the app
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Find uv, which the installation adds
+      ansible.builtin.stat:
+        path: /usr/local/bin/uv
+      register: uv
+
+    - name: Stop if the Pi is not installed
+      ansible.builtin.assert:
+        that: uv.stat.exists
+        fail_msg: "First use: just remote install"
+
+    - name: Find what the backup needs
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ data }}/backup-key.pub"
+        - "{{ secrets }}/google"
+        - "{{ secrets }}/alert"
+      register: backup_needs
+
+    - name: Find the backup service of an earlier installation
+      ansible.builtin.stat:
+        path: /etc/systemd/system/penniless-backup.service
+      register: backup_service
+
+    - name: Back up before the update
+      ansible.builtin.systemd_service:
+        name: penniless-backup.service
+        state: started
+      when: backup_service.stat.exists and backup_can_run
+
+    - name: Create the environment of the app, with its own Python
+      ansible.builtin.command:
+        cmd: /usr/local/bin/uv venv --managed-python --python 3.14 /opt/penniless
+        creates: /opt/penniless/bin/python
+      environment:
+        UV_PYTHON_INSTALL_DIR: /opt/uv-python
+
+    - name: Copy the app
+      ansible.builtin.copy:
+        src: build/app/
+        dest: /opt/penniless-package/
+        mode: "0644"
+
+    - name: Copy the service of the web app
+      ansible.builtin.copy:
+        src: units/penniless-web.service
+        dest: /etc/systemd/system/
+        mode: "0644"
+
+    - name: Stop the web app
+      ansible.builtin.systemd_service:
+        name: penniless-web.service
+        daemon_reload: true
+        state: stopped
+
+    - name: Install the app with the locked versions of its packages
+      ansible.builtin.command: >-
+        /usr/local/bin/uv pip install --python /opt/penniless/bin/python --compile-bytecode
+        {{ item }}
+      loop:
+        - --require-hashes --requirements /opt/penniless-package/requirements.txt
+        - --no-deps --reinstall {{ lookup('fileglob', 'build/app/*.whl') | basename }}
+      args:
+        chdir: /opt/penniless-package
+      changed_when: true
+
+    - name: Start the web app
+      ansible.builtin.systemd_service:
+        name: penniless-web.service
+        enabled: true
+        state: started
+
+    - name: Wait until the web app answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/
+      register: answer
+      until: answer is success
+      retries: 15
+      delay: 2
