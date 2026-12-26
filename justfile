@@ -1,6 +1,9 @@
 # Give the arguments of a recipe as "$@", so that an argument can have spaces
 set positional-arguments
 
+# Load .env for all recipes, also for those in modules
+set dotenv-load
+
 web := 'src/penniless/adapters/driving/web'
 
 lint_suppression := 'noqa'
