@@ -127,7 +127,7 @@ def google(monkeypatch: pytest.MonkeyPatch) -> Iterator[Google]:
             "UPLOAD_URL": "upload",
         }.items():
             monkeypatch.setattr(google_drive, name, f"{google.address}/{path}")
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         yield google
         server.shutdown()
 
