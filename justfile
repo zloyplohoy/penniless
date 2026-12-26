@@ -50,7 +50,17 @@ format:
 build: css
     uv build
 
-# Run one step of a check. Steps run at the same time, so show the output in one piece, and only after a failure
+# Run one step of a check, and show its output only after a failure. Steps run at the same time, and cat writes the
+# output in one piece, but printf writes each line separately
 [no-exit-message]
+[script('sh')]
 _step name +command:
-    @shift; if output=$("$@" 2>&1); then just _ok {{ quote(name) }}; else [ -t 1 ] && fail={{ quote(RED + 'FAIL' + NORMAL) }} || fail=FAIL; printf '%s %s\n%s\n' "$fail" {{ quote(name) }} "$output"; exit 1; fi
+    name=$1
+    shift
+    if output=$("$@" 2>&1); then exec just _ok "$name"; fi
+    if [ -t 1 ]; then fail='{{ RED }}FAIL{{ NORMAL }}'; else fail=FAIL; fi
+    cat <<END
+    $fail $name
+    $output
+    END
+    exit 1

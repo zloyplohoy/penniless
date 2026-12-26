@@ -1,3 +1,7 @@
+set default-list
+
+# A failed step already prints its name and its output
+set no-exit-message
 set working-directory := '..'
 
 import 'check-ansible.just'
@@ -5,9 +9,6 @@ import 'check-git.just'
 import 'check-html.just'
 import 'check-just.just'
 import 'check-python.just'
-
-_default:
-    @just --list check
 
 # Run all checks
 [parallel]

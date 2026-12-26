@@ -8,10 +8,10 @@ unsafe_template := '\|\s*safe\b|autoescape|<script(?![^>]*\ssrc=)|<style|\s(on[a
 html: _html-djlint-lint _html-djlint-format _html-no-unsafe
 
 _html-djlint-lint: _sync
-    @just _step html-djlint-lint uv run --no-sync djlint --lint {{ web_dir }}/templates
+    @just _step {{ recipe_name() }} uv run --no-sync djlint --lint {{ web_dir }}/templates
 
 _html-djlint-format: _sync
-    @just _step html-djlint-format uv run --no-sync djlint --check {{ web_dir }}/templates
+    @just _step {{ recipe_name() }} uv run --no-sync djlint --check {{ web_dir }}/templates
 
 _html-no-unsafe:
-    @just _step html-no-unsafe sh -c {{ quote("git grep --untracked -n -i -P '" + unsafe_template + "' -- '*.html'; [ $? -eq 1 ]") }}
+    @just _step {{ recipe_name() }} sh -c {{ quote("git grep --untracked -n -i -P '" + unsafe_template + "' -- '*.html'; [ $? -eq 1 ]") }}
