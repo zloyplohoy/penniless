@@ -1,0 +1,12 @@
+extends: default
+
+ignore-from-file: .gitignore
+
+rules:
+  # ansible-lint needs these four
+  braces: {max-spaces-inside: 1}
+  comments: {min-spaces-from-content: 1}
+  comments-indentation: disable
+  octal-values: {forbid-implicit-octal: true, forbid-explicit-octal: true}
+  document-start: disable
+  line-length: {max: 120}
