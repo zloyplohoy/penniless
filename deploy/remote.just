@@ -15,7 +15,7 @@ secrets := '/etc/credstore.encrypted'
 _default:
     @just --list remote --unsorted
 
-# Save the user and the host of the Pi, such as pi money.example.com. The host is also the domain of the app
+# Save the user and the host of the Pi. The host is also the domain of the app
 [arg('user', pattern='[\w.-]+')]
 [arg('host', pattern='[\w.-]+')]
 configure user host:
@@ -28,8 +28,8 @@ check:
     #!/bin/sh
     if [ -t 1 ]; then red={{quote(RED)}} green={{quote(GREEN)}} normal={{quote(NORMAL)}}; fi
     fail() { echo "${red}FAIL${normal} $1"; exit 1; }
-    [ -n {{quote(remote_user)}} ] || fail 'No user: just remote configure pi money.example.com'
-    [ -n {{quote(remote_host)}} ] || fail 'No host: just remote configure pi money.example.com'
+    [ -n {{quote(remote_user)}} ] || fail 'No user: just remote configure USER HOST'
+    [ -n {{quote(remote_host)}} ] || fail 'No host: just remote configure USER HOST'
     address={{quote(ssh_address)}}
     error=$(ssh -o ConnectTimeout=10 "$address" true 2>&1) ||
         fail "No SSH connection to $address: $(printf %s "$error" | tr -d '\r' | tail -n 1)"
@@ -64,7 +64,7 @@ logs service='web': (_ssh 'sudo journalctl --no-pager --lines 50 --unit penniles
 
 [no-exit-message]
 _configured:
-    @[ -n {{quote(remote_user)}} ] && [ -n {{quote(remote_host)}} ] || { echo 'First use: just remote configure pi money.example.com' >&2; exit 1; }
+    @[ -n {{quote(remote_user)}} ] && [ -n {{quote(remote_host)}} ] || { echo 'First use: just remote configure USER HOST' >&2; exit 1; }
 
 _ssh command: _configured
     @ssh -t {{quote(ssh_address)}} {{quote(command)}}
