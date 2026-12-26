@@ -12,7 +12,7 @@ alias p := penniless
 # Install the app on a Raspberry Pi and use it there
 mod remote 'just/remote.just'
 
-# Run everything that must pass before a change is complete, or one part: just check python
+# Check the project: just check all, or one part, such as just check python
 [group('quality')]
 mod check 'just/check.just'
 

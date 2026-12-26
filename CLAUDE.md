@@ -16,7 +16,7 @@ categorize, show trends and simple planning), built solo to learn architecture b
 
 - If a change would contradict a decided entry in `docs/architecture.md`, raise it instead of proceeding.
 - Explain the architectural reasoning when you introduce a new layer or concept. The user is learning.
-- After each code change, run `just check`. It must pass before you say that the work is complete.
+- After each code change, run `just check all`. It must pass before you say that the work is complete.
 
 ## Recording decisions
 

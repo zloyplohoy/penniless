@@ -7,7 +7,10 @@ import 'check-ansible.just'
 import 'check-just.just'
 import 'check-git.just'
 
-# Run all parts
+_default:
+    @just --list check --unsorted
+
+# Run everything that must pass before a change is complete
 [parallel]
 all: python templates ansible just git
 
