@@ -1,4 +1,3 @@
-# Commands for the Raspberry Pi. They read its user and host from .env, which configure writes
 set working-directory := '../deploy'
 
 import '_module.just'
