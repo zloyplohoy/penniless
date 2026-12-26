@@ -27,15 +27,13 @@ configure user host:
 check:
     #!/bin/sh
     if [ -t 1 ]; then red={{quote(RED)}} green={{quote(GREEN)}} normal={{quote(NORMAL)}}; fi
-    ok() { echo "${green}OK${normal} $1"; }
-    fail() { echo "${red}FAILED${normal} $1"; exit 1; }
-    user={{quote(remote_user)}} host={{quote(remote_host)}}
-    [ -n "$user" ] || fail 'No user: just remote configure pi money.example.com'
-    ok "User $user"
-    [ -n "$host" ] || fail 'No host: just remote configure pi money.example.com'
-    ok "Host $host"
-    ssh -o ConnectTimeout=10 {{quote(ssh_address)}} true || fail "No SSH connection to $user@$host"
-    ok 'SSH connection'
+    fail() { echo "${red}FAIL${normal} $1"; exit 1; }
+    [ -n {{quote(remote_user)}} ] || fail 'No user: just remote configure pi money.example.com'
+    [ -n {{quote(remote_host)}} ] || fail 'No host: just remote configure pi money.example.com'
+    address={{quote(ssh_address)}}
+    error=$(ssh -o ConnectTimeout=10 "$address" true 2>&1) ||
+        fail "No SSH connection to $address: $(printf %s "$error" | tr -d '\r' | tail -n 1)"
+    echo "${green}OK${normal} Connected to $address"
 
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
 install: _configured _build

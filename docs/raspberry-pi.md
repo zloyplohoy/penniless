@@ -116,7 +116,7 @@ just remote check
 
 Type `yes` if it asks about the fingerprint. The Pi has a new name now, so it can ask again.
 
-✅ The last line is `OK SSH connection`.
+✅ It prints `OK Connected to pi@money.example.com`.
 
 **2.7** Give the key to the Pi:
 
@@ -348,7 +348,7 @@ just remote logs caddy
 | `invalid_grant` | Google ended the access. Check that step 4.7 is done, then do step 4.10 |
 | `invalid_client` | The client ID or secret is wrong, or the type is not **TVs and Limited Input devices**. Do steps 4.8 to 4.10 |
 | `First use: just remote configure`, `No user` or `No host` | Do step 2.6 |
-| `No SSH connection` | Read the line above it, and find that line in this table |
+| `No SSH connection` | Find the rest of that line in this table |
 | `First use: just remote set-secret` | Do step 2.7 |
 | `there is no Google login` | Do step 4.10 |
 | `cannot read the public key` | Do step 4.1 |
