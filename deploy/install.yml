@@ -16,7 +16,7 @@
     - name: Stop if the GoDaddy key is missing
       ansible.builtin.assert:
         that: godaddy.stat.exists
-        fail_msg: "First use: just remote set-secret {{ inventory_hostname }} godaddy"
+        fail_msg: "First use: just remote set-secret godaddy"
 
     - name: Create the user of the services
       ansible.builtin.user:

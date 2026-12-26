@@ -1,6 +1,9 @@
 # Give the arguments of a recipe as "$@", so that an argument can have spaces
 set positional-arguments
 
+# Load .env for all recipes, also for those in modules
+set dotenv-load
+
 web := 'src/penniless/adapters/driving/web'
 
 lint_suppression := 'noqa'
@@ -19,7 +22,7 @@ _default:
 alias p := penniless
 
 # Install the app on a Raspberry Pi and use it there
-mod remote 'deploy/remote.just'
+mod remote 'just/remote.just'
 
 # Run the command line. A relative path starts at the project root
 [group('app')]
@@ -42,15 +45,16 @@ sample *args: css
 [group('quality')]
 check: lint coverage
 
-# Check the types, the style, the templates and the import rules
+# Check the types, the style, the templates, the import rules and the just files
 [group('quality')]
 lint: no-suppressions data-is-ignored safe-templates
     uv check
     uv run ruff check
     uv run ruff format --check
-    uv run djlint --lint {{web}}/templates
-    uv run djlint --check {{web}}/templates
+    uv run djlint --lint {{ web }}/templates
+    uv run djlint --check {{ web }}/templates
     uv run lint-imports
+    for file in justfile just/*.just; do just --fmt --check --justfile "$file" || exit 1; done
     uv run --group deploy ansible-playbook --syntax-check --inventory localhost, deploy/*.yml
 
 # Run the tests without coverage. Arguments go to pytest, such as -k merchant
@@ -64,12 +68,13 @@ coverage: css
     uv run coverage run -m pytest
     uv run coverage report
 
-# Format the code and the templates
+# Format the code, the templates and the just files
 [group('quality')]
 format:
     uv run ruff format
     @# djlint exits with 1 when it changes a file, so check the result
-    uv run djlint --reformat --quiet {{web}}/templates || uv run djlint --check --quiet {{web}}/templates
+    uv run djlint --reformat --quiet {{ web }}/templates || uv run djlint --check --quiet {{ web }}/templates
+    for file in justfile just/*.just; do just --fmt --quiet --justfile "$file" || exit 1; done
 
 # Find known vulnerabilities in the dependencies. Needs the network
 [group('release')]
@@ -84,15 +89,15 @@ build: css
 # Make the stylesheet of the web pages from the classes in the templates
 [private]
 css:
-    uv run tailwindcss --input {{web}}/app.css --output {{web}}/static/app.css --minify
+    uv run tailwindcss --input {{ web }}/app.css --output {{ web }}/static/app.css --minify
 
 [private]
 no-suppressions:
-    @! git grep --untracked -n -E '{{suppression_comment}}' -- '*.py'
+    @! git grep --untracked -n -E '{{ suppression_comment }}' -- '*.py'
 
 [private]
 safe-templates:
-    @! git grep --untracked -n -i -P '{{unsafe_template}}' -- '*.html'
+    @! git grep --untracked -n -i -P '{{ unsafe_template }}' -- '*.html'
 
 [private]
 data-is-ignored:

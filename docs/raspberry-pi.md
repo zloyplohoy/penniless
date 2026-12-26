@@ -7,8 +7,8 @@ At the end you have:
 - Penniless on your Pi, always on, at your own address, such as `https://money.example.com`
 - an encrypted backup on Google Drive every night
 
-**In every command, replace `pi@raspberrypi.local` with the user and the name of your Pi, and `money.example.com` with
-your own address.**
+**In every command, replace `pi` with the user of your Pi, `raspberrypi.local` with its name, and `money.example.com`
+with your own address.**
 
 | Part | When you need it |
 |---|---|
@@ -99,10 +99,29 @@ git switch main && git pull
 
 Run all the commands below in this folder.
 
-**2.6** Give the key to the Pi:
+**2.6** Save the user of your Pi and your address. The commands below use the address to find the Pi, and Penniless
+opens at it:
 
 ```sh
-just remote set-secret pi@raspberrypi.local godaddy
+just remote configure pi money.example.com
+```
+
+✅ It prints `Stored pi@money.example.com`. You do this once on each Mac. Run it again if the user or the address changes.
+
+Then check the connection:
+
+```sh
+just remote check
+```
+
+Type `yes` if it asks about the fingerprint. The Pi has a new name now, so it can ask again.
+
+✅ It prints `OK Connected to pi@money.example.com`.
+
+**2.7** Give the key to the Pi:
+
+```sh
+just remote set-secret godaddy
 ```
 
 1. If it asks for the password of `pi`, type the password from step 1.4. You do not see what you type.
@@ -117,7 +136,7 @@ just remote set-secret pi@raspberrypi.local godaddy
 **3.1** Install:
 
 ```sh
-just remote install pi@raspberrypi.local money.example.com
+just remote install
 ```
 
 At `BECOME password:`, type the password of the Pi from step 1.4. The first time can take 15 minutes.
@@ -141,7 +160,7 @@ Only this key opens your backups. **If you lose it, nobody can open them, not ev
 **4.1** Run:
 
 ```sh
-just remote create-key pi@raspberrypi.local
+just remote create-key
 ```
 
 1. If it asks for a password, type the password of the Pi.
@@ -186,7 +205,7 @@ With it, Penniless sees only its own files, not the rest of your Drive.
 **4.10** Run:
 
 ```sh
-just remote google-login pi@raspberrypi.local
+just remote google-login
 ```
 
 1. Paste the client ID and press Enter.
@@ -203,7 +222,7 @@ just remote google-login pi@raspberrypi.local
 **4.12** Run the command, paste the address and press Enter:
 
 ```sh
-just remote set-secret pi@raspberrypi.local alert
+just remote set-secret alert
 ```
 
 ✅ It prints `Stored alert`.
@@ -213,7 +232,7 @@ just remote set-secret pi@raspberrypi.local alert
 **4.13** Install again. It now finds the key and the secrets:
 
 ```sh
-just remote install pi@raspberrypi.local money.example.com
+just remote install
 ```
 
 ✅ It prints `The nightly backup is on.` It has also made your first backup, so the check on healthchecks.io is now green.
@@ -221,8 +240,8 @@ just remote install pi@raspberrypi.local money.example.com
 **4.14** Make one more backup yourself, and list them:
 
 ```sh
-just remote backup pi@raspberrypi.local
-just remote backups pi@raspberrypi.local
+just remote backup
+just remote backups
 ```
 
 ✅ You see two times, such as `2026-12-20T185456Z`. The times are in UTC, not in your time zone.
@@ -230,7 +249,7 @@ just remote backups pi@raspberrypi.local
 **4.15** Check that you can restore. Do this now, while nothing is broken:
 
 ```sh
-just remote restore pi@raspberrypi.local
+just remote restore
 ```
 
 Paste the key from your password manager.
@@ -244,9 +263,10 @@ Paste the key from your password manager.
 | I want to | Command |
 |---|---|
 | Update Penniless | `git switch main && git pull`, then the command from step 3.1 |
-| Back up now | `just remote backup pi@raspberrypi.local` |
-| List the backups | `just remote backups pi@raspberrypi.local` |
-| Read the log | `just remote logs pi@raspberrypi.local` |
+| Check the connection to the Pi | `just remote check` |
+| Back up now | `just remote backup` |
+| List the backups | `just remote backups` |
+| Read the log | `just remote logs` |
 | See all commands | `just remote` |
 
 An update makes a backup first. If that backup fails, the update stops and nothing changes. An update does not change
@@ -266,13 +286,13 @@ account, and the Pi has no command yet that registers one.
 **6.1** List the backups, and choose one:
 
 ```sh
-just remote backups pi@raspberrypi.local
+just remote backups
 ```
 
 **6.2** Restore it, and paste your key when it asks:
 
 ```sh
-just remote restore pi@raspberrypi.local 2026-12-20T185456Z
+just remote restore 2026-12-20T185456Z
 ```
 
 Without a time at the end, it takes the newest backup.
@@ -281,9 +301,10 @@ Without a time at the end, it takes the newest backup.
 
 ### The Pi or its SD card is broken
 
-**6.3** Prepare a new SD card with part 1. If SSH says `REMOTE HOST IDENTIFICATION HAS CHANGED`, run `ssh-keygen -R raspberrypi.local` and try again.
+**6.3** Prepare a new SD card with part 1. If SSH says `REMOTE HOST IDENTIFICATION HAS CHANGED`, run `ssh-keygen -R raspberrypi.local` and
+`ssh-keygen -R money.example.com`, and try again.
 
-**6.4** Do steps 2.5 and 2.6, and then step 3.1.
+**6.4** Do steps 2.5 and 2.7, and then step 3.1.
 
 **6.5** Do step 4.1, but **paste your old key** instead of pressing Enter.
 
@@ -293,7 +314,7 @@ backups.
 **6.7** Restore the newest backup:
 
 ```sh
-just remote restore pi@raspberrypi.local
+just remote restore
 ```
 
 **6.8** Do steps 4.12 and 4.13.
@@ -314,19 +335,21 @@ They cannot open your backups, because your private key is not on the Pi.
 Read the log first. The reason is usually in the last lines:
 
 ```sh
-just remote logs pi@raspberrypi.local web
-just remote logs pi@raspberrypi.local backup
-just remote logs pi@raspberrypi.local caddy
+just remote logs web
+just remote logs backup
+just remote logs caddy
 ```
 
 | You see | Do this |
 |---|---|
-| `Could not resolve hostname` or `No route to host` | Check that the Pi has power and is on the same network. Or use its number in place of the name, such as `pi@192.168.1.50` |
+| `Could not resolve hostname` or `No route to host` | Check that the Pi has power and is on the same network. If `ssh pi@raspberrypi.local` works, the problem is your address: see the last row |
 | `Permission denied (publickey)` | The SSH key is wrong. Do part 1 again |
 | `Incorrect sudo password` or `Missing sudo password` | Type the password of the Pi from step 1.4, not the one of your Mac |
 | `invalid_grant` | Google ended the access. Check that step 4.7 is done, then do step 4.10 |
 | `invalid_client` | The client ID or secret is wrong, or the type is not **TVs and Limited Input devices**. Do steps 4.8 to 4.10 |
-| `First use: just remote set-secret` | Do step 2.6 |
+| `No user` or `No host` | Do step 2.6 |
+| `No SSH connection` | Find the rest of that line in this table |
+| `First use: just remote set-secret` | Do step 2.7 |
 | `there is no Google login` | Do step 4.10 |
 | `cannot read the public key` | Do step 4.1 |
 | `No matching keys found` | It is the wrong private key for this backup. Nothing changed. Try the one on paper |
@@ -334,4 +357,4 @@ just remote logs pi@raspberrypi.local caddy
 | `the schema version of the backup must be` | The backup is from a newer Penniless. Update first, then restore |
 | An email from healthchecks.io | There was no backup for 36 hours. Read the `backup` log |
 | The wait in step 3.1 ends with `failed=1` | Read the `caddy` log. An error `403` or `401` from GoDaddy means that the key is wrong or not allowed |
-| The phone or the installation cannot find `money.example.com` | Check step 2.3 and wait an hour. Some routers block names that point to a home address. The setting is called **DNS rebind protection**: add your domain as an exception |
+| The phone, the installation or a `just remote` command cannot find `money.example.com` | Check step 2.3 and wait an hour. Some routers block names that point to a home address. The setting is called **DNS rebind protection**: add your domain as an exception |
