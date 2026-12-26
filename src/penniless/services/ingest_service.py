@@ -11,6 +11,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     Transaction,
     TransferPair,
     deduplicate,
@@ -134,6 +135,21 @@ class StoredExportError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class SuggestedPeriod:
+    """A period for an export that the owner did not confirm yet.
+
+    Attributes:
+        period: The period.
+        is_guess: True if the period comes from the first and the last
+            transaction, because the name of the file has none. The export can
+            cover more days, on which the account had no transactions.
+    """
+
+    period: Period
+    is_guess: bool
+
+
+@dataclass(frozen=True, slots=True)
 class IngestReport:
     """Tell what one ingest did.
 
@@ -248,7 +264,53 @@ class IngestService:
             raise AccountTypeError(registered, account_type)
         return added
 
-    def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
+    def suggest_period(
+        self, export: BinaryIO, name: str, account: str
+    ) -> SuggestedPeriod | None:
+        """Suggest a period to the owner, who can give a different one.
+
+        The name of the file gives the period. If it has none, the service
+        guesses the period from the transactions. It stores nothing.
+
+        Args:
+            export: The export as a binary stream, as for ingest. The service
+                reads it only if the name has no period.
+            name: The name of the export file, without its folder.
+            account: The name of the account of the export. Its type tells how
+                the source names its files.
+
+        Returns:
+            The suggestion, or None if the name has no period and the export
+            has no transactions.
+
+        Raises:
+            UnknownAccountError: If the account is not registered.
+            InvalidExportError: If the name has no period and the export is
+                bad.
+            StorageError: If the repository cannot read the accounts.
+        """
+        reader = self._readers[self._registered_account(account).type]
+        period = reader.period_from_name(name)
+        if period is not None:
+            return SuggestedPeriod(period, is_guess=False)
+
+        content = export.read()
+        # A reader needs a register entry. This one is never stored.
+        entry = IngestedExport(
+            sha256=hashlib.sha256(content).hexdigest(),
+            name=name,
+            ingested_at=self._clock(),
+            account=account,
+            period=None,
+        )
+        days = [t.started_on for t in reader.read(content, entry)]
+        if not days:
+            return None
+        return SuggestedPeriod(Period(min(days), max(days)), is_guess=True)
+
+    def ingest(
+        self, export: BinaryIO, name: str, account: str, period: Period
+    ) -> IngestReport:
         """Read one export, and store the export and its transactions.
 
         The type of the account tells which export reader reads the export.
@@ -256,8 +318,12 @@ class IngestService:
 
         The service reads all exports before it stores anything. Thus a bad
         export changes nothing. The register identifies the export by the
-        SHA-256 hash of its bytes. An ingest of a stored export changes
-        nothing.
+        SHA-256 hash of its bytes. An ingest of a stored export replaces its
+        period and changes nothing else. Thus the owner can correct a period.
+
+        The transactions can be outside the period, and this is not an error.
+        For example, a Revolut export can have a transaction that started on
+        the day before the first day.
 
         If two exports give the same transaction with different values, the
         export that is later in the register gives the stored values.
@@ -269,6 +335,7 @@ class IngestService:
             name: The name of the export file, without its folder.
             account: The name of the account that all transactions of the
                 export belong to. It must be registered.
+            period: The period of the export, as the owner gives it.
 
         Returns:
             The report of this ingest. It counts only the transactions of this
@@ -297,10 +364,16 @@ class IngestService:
                 if stored.sha256 == sha256:
                     if stored.account != account:
                         raise ExportAccountError(stored, account)
-                    return self._report_stored(reader.read(content, stored))
+                    report = self._report_stored(reader.read(content, stored))
+                    change.set_period(sha256, period)
+                    return report
 
             ingested_export = IngestedExport(
-                sha256=sha256, name=name, ingested_at=self._clock(), account=account
+                sha256=sha256,
+                name=name,
+                ingested_at=self._clock(),
+                account=account,
+                period=period,
             )
             from_export = reader.read(content, ingested_export)
             transactions = deduplicate(

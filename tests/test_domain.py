@@ -15,6 +15,7 @@ from penniless.domain import (
     Kind,
     Merchant,
     MerchantList,
+    Period,
     SourceRow,
     Transaction,
     TransferPair,
@@ -136,7 +137,20 @@ def make_export() -> IngestedExport:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="revolut-a",
+        period=None,
     )
+
+
+def test_a_period_can_be_one_day_and_cannot_end_before_it_starts() -> None:
+    """Both days are in the period. The error is for the owner, so it has both."""
+    day = date(2026, 10, 1)
+
+    assert Period(day, day).last_day == day
+    with pytest.raises(
+        ValueError,
+        match=r"^period must not end before it starts, got 2026-10-02 to 2026-10-01$",
+    ):
+        Period(first_day=date(2026, 10, 2), last_day=day)
 
 
 def test_deduplicate_keeps_the_last_values_in_the_first_place() -> None:

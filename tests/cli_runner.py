@@ -22,6 +22,9 @@ from penniless.services.report_service import ReportService
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 """The time of each ingest that run_cli makes."""
 
+OCTOBER = ("--from", "2026-10-01", "--to", "2026-10-31")
+"""The period of an export, as arguments of the export add command."""
+
 
 def run_cli(
     argv: list[str],

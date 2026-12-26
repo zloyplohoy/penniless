@@ -12,6 +12,7 @@ from penniless.domain import (
     AMOUNT_QUANTUM,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
 )
@@ -62,6 +63,19 @@ class SebDebitExportReader:
     """
 
     account_type = _ACCOUNT_TYPE
+
+    @staticmethod
+    def period_from_name(name: str) -> Period | None:
+        """Give no period, because SEB does not write it in the name.
+
+        Args:
+            name: The name of the export file, ``kontoutdrag <time>.csv``. It
+                has only the time of the export.
+
+        Returns:
+            None.
+        """
+        return None
 
     @staticmethod
     def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:

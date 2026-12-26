@@ -1,0 +1,26 @@
+<legend class="text-sm font-medium">Period</legend>
+<div class="mt-1 flex flex-wrap gap-4">
+    <div class="flex flex-col gap-1">
+        <label for="first_day" class="text-sm text-slate-600">From</label>
+        <input id="first_day"
+               name="first_day"
+               type="date"
+               required
+               value="{{ first_day or '' }}"
+               class="rounded border border-slate-300 bg-white px-2 py-1">
+    </div>
+    <div class="flex flex-col gap-1">
+        <label for="last_day" class="text-sm text-slate-600">To</label>
+        <input id="last_day"
+               name="last_day"
+               type="date"
+               required
+               value="{{ last_day or '' }}"
+               class="rounded border border-slate-300 bg-white px-2 py-1">
+    </div>
+</div>
+{% if is_guess %}
+    <p class="mt-2 text-sm text-slate-600">
+        This is a guess from the first and the last transaction. Check both dates.
+    </p>
+{% endif %}

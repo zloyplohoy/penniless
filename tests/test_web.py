@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from cli_runner import OCTOBER
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
@@ -26,9 +27,13 @@ from seb_credit_workbook import (
 )
 
 import penniless.main
+from penniless.adapters.driven.sqlite_storage.transaction_repository import (
+    SQLiteTransactionRepository,
+)
 from penniless.adapters.driving import web
 from penniless.domain import MAX_CATEGORIES
 from penniless.main import main, web_app
+from penniless.ports import StorageError
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REVOLUT_EXPORT = FIXTURES / "revolut-export.csv"
@@ -248,7 +253,7 @@ def ingest_card_rows(
         export = tmp_path / "card.xlsx"
         export.write_bytes(xlsx(export_rows(cards=[(CARD_1, CARDHOLDER_1, card_rows)])))
         run_command("account", "add", "seb-credit", "--type", "seb-credit")
-        run_command("export", "add", str(export), "--account", "seb-credit")
+        run_command("export", "add", str(export), "--account", "seb-credit", *OCTOBER)
 
     return ingest
 
@@ -266,7 +271,7 @@ def ledger_client(
     of the museum shop has no category, so it is income.
     """
     run_command("account", "add", "revolut", "--type", "revolut")
-    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
     ingest_card_rows(
         data("2026-09-30", "2026-10-01", "GROCERY STORE 12", 330, city="GOTEBORG"),
         data("2026-10-02", "2026-10-03", "GROCERY STORE 12", -24.8, city="GOTEBORG"),
@@ -587,15 +592,32 @@ def test_the_current_month_starts_at_midnight_in_sweden(
     assert _get(ledger_client, "/").headings[0] == heading
 
 
+DAYS = {"first_day": "2026-10-01", "last_day": "2026-10-31"}
+NO_DAYS = {"first_day": "", "last_day": ""}
+JANUARY = {"first_day": "2026-01-01", "last_day": "2026-01-31"}
+REVOLUT_NAME = "account-statement_2026-01-01_2026-01-31_en-us_a1.csv"
+SEB_CREDIT_NAME = "transactions-2026-01-31-to-2026-01-01.xlsx"
+
+
 def _upload(
-    client: TestClient, account: str, export: Path, name: str | None = None
+    client: TestClient,
+    account: str,
+    export: Path,
+    name: str | None = None,
+    days: dict[str, str] = DAYS,
 ) -> Response:
     """Send the form of the page that adds an export, as a browser sends it."""
     return client.post(
         "/exports/add",
-        data={"account": account},
+        data={"account": account} | days,
         files={"export": (name or export.name, export.read_bytes(), "text/csv")},
     )
+
+
+def _days(page: _Page) -> dict[str, str]:
+    """Give the two dates that the form of the page shows."""
+    (form,) = page.forms
+    return {name: form.fields[name] for name in DAYS}
 
 
 def _stored(run_command: Callable[..., str]) -> tuple[str, ...]:
@@ -624,7 +646,10 @@ def test_add_export_page_lists_exactly_the_registered_accounts(
     assert page.fields == {
         "account": ("Account", True),
         "export": ("Export file", True),
+        "first_day": ("From", True),
+        "last_day": ("To", True),
     }
+    assert _days(page) == NO_DAYS
     assert page.alerts == []
 
 
@@ -647,7 +672,8 @@ def test_add_export_stores_the_transactions_and_shows_what_it_did(
     """The counts are of the export. The transfer pairs are of all accounts.
 
     The card pays the top-up of the Revolut export, so these two are a pair.
-    The same export again inserts nothing.
+    The same export again inserts nothing. After each export, the form is empty
+    for the next one.
     """
     ingest_card_rows(data("2026-10-07", "2026-10-08", "REVOLUT**1111*", 5000))
     run_command("account", "add", "revolut", "--type", "revolut")
@@ -660,12 +686,178 @@ def test_add_export_stores_the_transactions_and_shows_what_it_did(
     assert pages[1].text.count("Inserted 0 Updated 0 Skipped 5") == 1
     for page in pages:
         assert "Ingested revolut-export.csv for the account revolut." in page.text
+        assert "Period 2026-10-01 to 2026-10-31" in page.text
         assert "Total of the export 4532.26" in page.text
         assert "Transfer pairs in all accounts 1" in page.text
         assert ("/", "See the transactions") in page.links
         assert page.options[0] == PLACEHOLDER
+        assert _days(page) == NO_DAYS
         assert page.alerts == []
     assert len(_Page(client.get("/").text).rows) == 6
+
+
+def test_add_export_stores_the_period_of_the_form_and_not_of_the_name(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The owner can change the dates that the page suggested."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+
+    _upload(client, "revolut", REVOLUT_EXPORT, REVOLUT_NAME)
+
+    _, line = run_command("export", "list").splitlines()
+    assert line.endswith(f"  revolut  2026-10-01  2026-10-31  {REVOLUT_NAME}")
+
+
+def test_add_export_with_a_reversed_period_stores_nothing_and_keeps_the_form(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The page shows the dates again, so that the owner can correct them."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    before = _stored(run_command)
+    reversed_days = {"first_day": "2026-10-31", "last_day": "2026-10-01"}
+
+    response = _upload(client, "revolut", REVOLUT_EXPORT, days=reversed_days)
+
+    page = _Page(response.text)
+    assert response.status_code == 422
+    assert page.alerts == [
+        (
+            "Failed to ingest revolut-export.csv: period must not end before it"
+            " starts, got 2026-10-31 to 2026-10-01"
+        )
+    ]
+    assert page.options[1] == ("revolut (revolut)", "revolut", True)
+    assert _days(page) == reversed_days
+    assert _stored(run_command) == before
+
+
+def _suggest_address(client: TestClient) -> str:
+    """Give the address that the page sends the form to when the file changes."""
+    (address,) = re.findall(r'hx-post="([^"]+)"', client.get("/exports/add").text)
+    return address
+
+
+def _suggested(
+    client: TestClient, address: str, account: str, name: str, content: str = ""
+) -> tuple[dict[str, str], bool]:
+    """Give the dates that the form gets when the owner chooses a file.
+
+    The second value tells whether the form says that the dates are a guess.
+
+    htmx sends the whole form, also the dates that are there already. An empty
+    name is a form without a file.
+    """
+    parts = {"account": account, "first_day": "2025-05-05", "last_day": ""}
+    body = "".join(
+        f'--b\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'
+        for field, value in parts.items()
+    )
+    # A browser sends an empty filename, which the test client leaves out
+    body += (
+        f'--b\r\nContent-Disposition: form-data; name="export"; filename="{name}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n{content}\r\n--b--\r\n"
+    )
+    response = client.post(
+        address,
+        content=body,
+        headers={"content-type": "multipart/form-data; boundary=b"},
+    )
+    assert response.status_code == 200
+    page = _Page(f'<form action="">{response.text}</form>')
+    return _days(page), "This is a guess" in page.text
+
+
+@pytest.mark.parametrize(
+    ("account", "name", "days"),
+    [
+        ("revolut", REVOLUT_NAME, JANUARY),
+        ("seb-credit", SEB_CREDIT_NAME, JANUARY),
+        ("revolut", SEB_CREDIT_NAME, NO_DAYS),
+        ("seb-debit", "kontoutdrag 20260131-0900.csv", NO_DAYS),
+        ("revolut", "", NO_DAYS),
+        ("savings", REVOLUT_NAME, NO_DAYS),
+    ],
+    ids=[
+        "revolut",
+        "seb-credit",
+        "name-of-another-source",
+        "no-period-in-the-name",
+        "no-file",
+        "unregistered-account",
+    ],
+)
+def test_the_form_gets_the_period_of_the_file_name(
+    client: TestClient,
+    run_command: Callable[..., str],
+    account: str,
+    name: str,
+    days: dict[str, str],
+) -> None:
+    """The type of the account decides how the page reads the name.
+
+    Without a period and transactions, the fields are empty, so that no dates of
+    a different file stay in the form.
+    """
+    for account_type in ("revolut", "seb-credit", "seb-debit"):
+        run_command("account", "add", account_type, "--type", account_type)
+
+    suggested = _suggested(client, _suggest_address(client), account, name)
+
+    assert suggested == (days, False)
+
+
+@pytest.mark.parametrize(
+    ("account", "name", "export", "days"),
+    [
+        (
+            "revolut",
+            "5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv",
+            REVOLUT_EXPORT,
+            {"first_day": "2026-10-01", "last_day": "2026-10-12"},
+        ),
+        (
+            "seb-debit",
+            "kontoutdrag 20261101-0900.csv",
+            FIXTURES / "seb-debit-export.csv",
+            {"first_day": "2026-10-22", "last_day": "2026-10-30"},
+        ),
+    ],
+    ids=["revolut", "seb-debit"],
+)
+def test_the_form_gets_a_guess_when_the_file_name_has_no_period(
+    client: TestClient,
+    run_command: Callable[..., str],
+    account: str,
+    name: str,
+    export: Path,
+    days: dict[str, str],
+) -> None:
+    """The form tells that it is a guess, because the export can cover more days."""
+    run_command("account", "add", account, "--type", account)
+    content = export.read_text(encoding="utf-8")
+
+    suggested = _suggested(client, _suggest_address(client), account, name, content)
+
+    assert suggested == (days, True)
+
+
+def test_the_form_gets_no_period_when_the_storage_fails(
+    client: TestClient,
+    run_command: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner can still type the dates, so the page shows no error."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    address = _suggest_address(client)
+
+    def fail(_: object) -> None:
+        raise StorageError("cannot read the accounts: database is locked")
+
+    monkeypatch.setattr(SQLiteTransactionRepository, "list_accounts", fail)
+
+    suggested = _suggested(client, address, "revolut", REVOLUT_NAME)
+
+    assert suggested == (NO_DAYS, False)
 
 
 def test_add_export_shows_html_in_a_file_name_as_text(
@@ -726,7 +918,7 @@ def test_add_export_with_a_wrong_account_stores_nothing_and_keeps_the_choice(
         ("seb-debit", "seb-debit"),
     ):
         run_command("account", "add", name, "--type", account_type)
-    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
     before = _stored(run_command)
 
     response = _upload(client, account, export)
@@ -737,6 +929,7 @@ def test_add_export_with_a_wrong_account_stores_nothing_and_keeps_the_choice(
     assert page.alerts[0].startswith(f"Failed to ingest {export.name}: {alert}")
     assert [value for _, value, chosen in page.options if chosen] == [selected]
     assert len(page.options) == 4
+    assert _days(page) == DAYS
     assert "account add" not in page.text
     assert _stored(run_command) == before
 
@@ -750,8 +943,24 @@ def test_add_export_without_a_file_stores_nothing(
 
     response = client.post(
         "/exports/add",
-        data={"account": "revolut"},
+        data={"account": "revolut"} | DAYS,
         files={"export": ("", b"", "application/octet-stream")},
+    )
+
+    assert response.status_code == 422
+    assert _stored(run_command) == before
+
+
+@pytest.mark.parametrize("missing", DAYS)
+def test_add_export_without_a_date_stores_nothing(
+    client: TestClient, run_command: Callable[..., str], missing: str
+) -> None:
+    """The app does not guess a date, also if the name of the file has it."""
+    run_command("account", "add", "revolut", "--type", "revolut")
+    before = _stored(run_command)
+
+    response = _upload(
+        client, "revolut", REVOLUT_EXPORT, REVOLUT_NAME, DAYS | {missing: ""}
     )
 
     assert response.status_code == 422
@@ -763,7 +972,7 @@ def test_add_export_with_a_stored_export_that_cannot_be_read_stores_nothing(
 ) -> None:
     """A fault of the app gives status 500, and the page names the stored export."""
     run_command("account", "add", "revolut", "--type", "revolut")
-    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
     with sqlite3.connect(tmp_path / "penniless.sqlite") as connection:
         connection.execute("UPDATE exports SET content = x'00'")
     connection.close()
@@ -872,7 +1081,7 @@ def test_server_command_serves_the_database_only_on_this_computer(
 ) -> None:
     """The server gets the app on the same database, on the port of the owner."""
     run_command("account", "add", "revolut", "--type", "revolut")
-    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
     served: list[tuple[int, str, int]] = []
 
     def serve(app: FastAPI, *, host: str, port: int) -> None:

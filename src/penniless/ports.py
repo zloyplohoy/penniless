@@ -14,6 +14,7 @@ from penniless.domain import (
     IngestedExport,
     Kind,
     MerchantList,
+    Period,
     Transaction,
     TransferPair,
 )
@@ -101,6 +102,21 @@ class ExportChange(Protocol):
             account: The name of the new account.
             transactions: All transactions of all exports after the move.
             pairs: All transfer pairs in these transactions.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app.
+        """
+        ...
+
+    def set_period(self, sha256: str, period: Period) -> None:
+        """Give a stored export a period, in place of the one it has.
+
+        All else stays as it is, also the place of the export in the order of
+        ``list_exports``.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            period: The new period.
 
         Raises:
             StorageError: If the storage fails for a reason outside the app.
@@ -540,6 +556,22 @@ class ExportReader(Protocol):
     @property
     def account_type(self) -> AccountType:
         """The type of the accounts whose exports this export reader reads."""
+        ...
+
+    def period_from_name(self, name: str) -> Period | None:
+        """Read the period of an export from its file name.
+
+        How a source names its files is a rule of the source. The period is
+        only a suggestion for the owner, so a name without one is not an error.
+
+        Args:
+            name: The name of the export file, without its folder.
+
+        Returns:
+            The period, or ``None`` if the name does not have a period that is
+            valid. The owner or a browser can change a name, and a source can
+            leave the period out of it.
+        """
         ...
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:

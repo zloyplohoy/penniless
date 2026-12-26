@@ -17,6 +17,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
 )
@@ -27,6 +28,7 @@ EXPORT = IngestedExport(
     name="revolut-export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account="account-a",
+    period=Period(date(2026, 10, 1), date(2026, 10, 31)),
 )
 ACCOUNT = Account(EXPORT.account, AccountType.REVOLUT)
 CONTENT = "Café;-38.00\r\n".encode("latin-1") + bytes(range(256))

@@ -17,6 +17,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
     TransferPair,
@@ -50,6 +51,7 @@ def make_export(sha256: str = "a" * 64) -> IngestedExport:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
+        period=Period(date(2026, 10, 1), date(2026, 10, 31)),
     )
 
 
@@ -111,6 +113,7 @@ def test_lists_exports_in_the_order_of_first_ingestion(
         make_export("a" * 64),
         name="older-name.csv",
         ingested_at=datetime(2026, 12, 18, 9, 30, tzinfo=UTC),
+        period=None,
     )
 
     with repository.exclusive_change() as change:
@@ -174,6 +177,28 @@ def test_keeps_the_export_name_exactly(repository: TransactionRepository) -> Non
         change.add_export(export, CONTENT, (), ())
 
     assert repository.list_exports() == (export,)
+
+
+@pytest.mark.parametrize(
+    "period", [None, Period(date(2026, 9, 1), date(2026, 9, 30))], ids=["none", "set"]
+)
+def test_set_period_replaces_the_period_of_one_export(
+    repository: TransactionRepository, period: Period | None
+) -> None:
+    """The transactions, the content and the other export stay."""
+    export = replace(make_export("a" * 64), period=period)
+    other = make_export("b" * 64)
+    with repository.exclusive_change() as change:
+        change.add_export(export, CONTENT, (), ())
+        change.add_export(other, CONTENT, (make_transaction(),), ())
+    november = Period(date(2026, 11, 1), date(2026, 11, 30))
+
+    with repository.exclusive_change() as change:
+        change.set_period(export.sha256, november)
+
+    assert repository.list_exports() == (replace(export, period=november), other)
+    assert repository.export_content(export.sha256) == CONTENT
+    assert repository.list_all() == (make_transaction(),)
 
 
 def test_replace_transactions_keeps_the_exports_and_their_content(

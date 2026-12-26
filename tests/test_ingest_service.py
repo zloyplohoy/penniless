@@ -25,6 +25,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
     TransferPair,
@@ -40,6 +41,7 @@ from penniless.services.ingest_service import (
     ExportAccountError,
     IngestService,
     StoredExportError,
+    SuggestedPeriod,
     UnknownAccountError,
     UnknownExportError,
 )
@@ -49,6 +51,8 @@ ACCOUNT = "revolut-a"
 CARD = Account("seb-credit", AccountType.SEB_CREDIT)
 NAME = "revolut-export.csv"
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+OCTOBER = Period(date(2026, 10, 1), date(2026, 10, 31))
+NOVEMBER = Period(date(2026, 11, 1), date(2026, 11, 30))
 SHA256_OF_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 
@@ -67,12 +71,22 @@ def make_transaction(identity_key: str = "key-1") -> Transaction:
     )
 
 
+class PeriodlessReader:
+    """The part of a stub reader that finds no period in a name."""
+
+    @staticmethod
+    def period_from_name(name: str) -> Period | None:
+        """Give no period."""
+        return None
+
+
 class StubExportReader:
     """Give fixed transactions or raise a fixed error, and record each call.
 
     This class implements the `ExportReader` port. A test sets
     `given_transactions` or `error` before it calls the service. The stub
-    records the bytes of the export, but does not parse them. As the port
+    records the bytes of the export, but does not parse them. It finds a
+    period only in the names in `given_periods`. As the port
     tells, the source row of each transaction it gives has the sha256 of the
     export that it gets. The line of the source stays as the test set it.
     """
@@ -85,8 +99,13 @@ class StubExportReader:
         """
         self.account_type = account_type
         self.given_transactions: tuple[Transaction, ...] = ()
+        self.given_periods: dict[str, Period] = {}
         self.error: InvalidExportError | None = None
         self.received: list[tuple[bytes, IngestedExport]] = []
+
+    def period_from_name(self, name: str) -> Period | None:
+        """Give the period that the test set for the name, or None."""
+        return self.given_periods.get(name)
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
         """Record the call. Then raise the error, if set, or give the transactions.
@@ -158,11 +177,11 @@ def service(
     return make_service(reader, repository)
 
 
-def test_registers_the_export_with_its_hash_name_time_and_account(
+def test_registers_the_export_with_the_hash_of_its_bytes(
     service: IngestService, repository: TransactionRepository
 ) -> None:
-    """The register gets the hash of the bytes, the name, the time and the account."""
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+    """The register also gets the name, the time, the account and the period."""
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, OCTOBER)
 
     assert repository.list_exports() == (
         IngestedExport(
@@ -170,6 +189,7 @@ def test_registers_the_export_with_its_hash_name_time_and_account(
             name=NAME,
             ingested_at=NOW,
             account=ACCOUNT,
+            period=OCTOBER,
         ),
     )
 
@@ -184,7 +204,7 @@ def test_reports_the_total_of_the_export(
     )
     reader.given_transactions = (payment, top_up)
 
-    report = service.ingest(io.BytesIO(), NAME, ACCOUNT)
+    report = service.ingest(io.BytesIO(), NAME, ACCOUNT, OCTOBER)
 
     assert report.total == Decimal("4763.00")
 
@@ -201,7 +221,7 @@ def test_ingest_of_an_account_that_is_not_registered_reads_and_stores_nothing(
     reader.given_transactions = (make_transaction(),)
 
     with pytest.raises(UnknownAccountError) as excinfo:
-        service.ingest(io.BytesIO(b"abc"), NAME, "revolut-b")
+        service.ingest(io.BytesIO(b"abc"), NAME, "revolut-b", OCTOBER)
 
     assert excinfo.value.account == "revolut-b"
     assert excinfo.value.registered == (ACCOUNT, "seb-credit")
@@ -259,7 +279,7 @@ def test_bad_export_stores_nothing(
     reader.error = error
 
     with pytest.raises(InvalidExportError) as excinfo:
-        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, OCTOBER)
 
     assert str(excinfo.value) == str(error)
     assert repository.list_all() == ()
@@ -273,7 +293,7 @@ def test_ingest_gives_the_export_to_the_reader_of_the_account_type(
     readers = stub_readers()
     service = IngestService(tuple(readers.values()), repository, lambda: NOW)
 
-    service.ingest(io.BytesIO(b"abc"), NAME, "seb-credit")
+    service.ingest(io.BytesIO(b"abc"), NAME, "seb-credit", OCTOBER)
 
     assert {
         account_type: [content for content, _ in reader.received]
@@ -285,6 +305,45 @@ def test_ingest_gives_the_export_to_the_reader_of_the_account_type(
     }
 
 
+def test_suggest_period_asks_the_reader_of_the_account_type(
+    repository: TransactionRepository,
+) -> None:
+    """The rule for a file name belongs to one source.
+
+    An account that is not registered has no type, so no reader can answer.
+    """
+    readers = stub_readers()
+    readers[AccountType.SEB_CREDIT].given_periods = {NAME: OCTOBER}
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
+
+    export = io.BytesIO(b"abc")
+
+    assert service.suggest_period(export, NAME, CARD.name) == SuggestedPeriod(
+        OCTOBER, is_guess=False
+    )
+    assert service.suggest_period(export, NAME, ACCOUNT) is None
+    with pytest.raises(UnknownAccountError):
+        service.suggest_period(export, NAME, "revolut-b")
+
+
+def test_suggest_period_guesses_from_the_transactions_if_the_name_has_no_period(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The rows can be in any order. A suggestion stores nothing."""
+    reader.given_transactions = tuple(
+        replace(make_transaction(f"key-{day}"), started_on=date(2026, 10, day))
+        for day in (12, 3, 28, 7)
+    )
+
+    suggested = service.suggest_period(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert suggested == SuggestedPeriod(
+        Period(date(2026, 10, 3), date(2026, 10, 28)), is_guess=True
+    )
+    assert repository.list_exports() == ()
+    assert repository.list_all() == ()
+
+
 def test_the_same_export_for_another_account_changes_nothing(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
@@ -294,16 +353,57 @@ def test_the_same_export_for_another_account_changes_nothing(
     """
     reader.given_transactions = (make_transaction(),)
     service.add_account("revolut-b", AccountType.REVOLUT)
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, OCTOBER)
     stored = (repository.list_exports(), repository.list_all())
 
     with pytest.raises(ExportAccountError) as excinfo:
-        service.ingest(io.BytesIO(b"abc"), "renamed.csv", "revolut-b")
+        service.ingest(io.BytesIO(b"abc"), "renamed.csv", "revolut-b", NOVEMBER)
 
     assert excinfo.value.export.account == ACCOUNT
     assert excinfo.value.export.name == NAME
     assert excinfo.value.account == "revolut-b"
     assert (repository.list_exports(), repository.list_all()) == stored
+
+
+@pytest.mark.parametrize("stored_period", [None, OCTOBER], ids=["none", "different"])
+def test_an_ingest_of_a_stored_export_only_replaces_its_period(
+    service: IngestService,
+    reader: StubExportReader,
+    repository: TransactionRepository,
+    stored_period: Period | None,
+) -> None:
+    """Thus the owner can correct a period, or give one to an old export.
+
+    The export keeps its first name and its place in the register.
+    """
+    stored = replace(make_export(SHA256_OF_ABC, ACCOUNT), period=stored_period)
+    other = make_export("b" * 64, ACCOUNT)
+    transaction = replace(
+        make_transaction(), source_row=SourceRow(sha256=other.sha256, line=2)
+    )
+    with repository.exclusive_change() as change:
+        change.add_export(stored, b"abc", (), ())
+        change.add_export(other, b"other", (transaction,), ())
+    reader.given_transactions = (transaction,)
+
+    report = service.ingest(io.BytesIO(b"abc"), "renamed.csv", ACCOUNT, NOVEMBER)
+
+    assert (report.inserted, report.updated, report.skipped) == (0, 0, 1)
+    assert repository.list_exports() == (replace(stored, period=NOVEMBER), other)
+    assert repository.list_all() == (transaction,)
+
+
+def test_a_stored_export_that_cannot_be_read_keeps_its_period(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The ingest fails, so it stores nothing that the owner gave."""
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, OCTOBER)
+    reader.error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty")
+
+    with pytest.raises(InvalidExportError):
+        service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, NOVEMBER)
+
+    assert [export.period for export in repository.list_exports()] == [OCTOBER]
 
 
 @pytest.mark.parametrize(
@@ -325,7 +425,9 @@ def test_each_account_type_must_have_one_export_reader(
 
 def make_export(sha256: str, account: str) -> IngestedExport:
     """Build one ingested export with the given sha256 and account."""
-    return IngestedExport(sha256=sha256, name=NAME, ingested_at=NOW, account=account)
+    return IngestedExport(
+        sha256=sha256, name=NAME, ingested_at=NOW, account=account, period=OCTOBER
+    )
 
 
 def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
@@ -338,17 +440,17 @@ def test_rebuild_replaces_the_stored_transactions_and_reports_counts(
     """
     stale = replace(make_transaction("key-1"), description="Stale")
     fresh = make_transaction("key-2")
+    exports = (make_export("a" * 64, ACCOUNT), make_export("b" * 64, ACCOUNT))
     with repository.exclusive_change() as change:
-        change.add_export(make_export("a" * 64, ACCOUNT), b"first", (stale,), ())
-    with repository.exclusive_change() as change:
-        change.add_export(make_export("b" * 64, ACCOUNT), b"second", (), ())
+        change.add_export(exports[0], b"first", (stale,), ())
+        change.add_export(exports[1], b"second", (), ())
     reader.given_transactions = (fresh,)
 
     report = service.rebuild()
 
     assert repository.list_all() == (fresh,)
     assert (report.exports, report.transactions) == (2, 1)
-    assert len(repository.list_exports()) == 2
+    assert repository.list_exports() == exports
 
 
 def test_rebuild_reads_each_stored_export_with_the_reader_of_its_account_type(
@@ -427,9 +529,9 @@ def test_ingest_pairs_a_new_transaction_with_a_stored_one(
     readers[AccountType.REVOLUT].given_transactions = (top_up.incoming,)
     readers[AccountType.SEB_CREDIT].given_transactions = (top_up.outgoing,)
     service = IngestService(tuple(readers.values()), repository, lambda: NOW)
-    first = service.ingest(io.BytesIO(b"revolut"), NAME, ACCOUNT)
+    first = service.ingest(io.BytesIO(b"revolut"), NAME, ACCOUNT, OCTOBER)
 
-    second = service.ingest(io.BytesIO(b"seb credit"), NAME, "seb-credit")
+    second = service.ingest(io.BytesIO(b"seb credit"), NAME, "seb-credit", OCTOBER)
 
     assert (first.transfers, second.transfers) == (0, 1)
     assert repository.list_transfers() == (top_up,)
@@ -444,7 +546,7 @@ def test_rebuild_stores_the_transfers_again(
     """
     top_up = make_top_up()
     reader.given_transactions = (top_up.outgoing, top_up.incoming)
-    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT)
+    service.ingest(io.BytesIO(b"abc"), NAME, ACCOUNT, OCTOBER)
 
     report = service.rebuild()
 
@@ -452,7 +554,7 @@ def test_rebuild_stores_the_transfers_again(
     assert repository.list_transfers() == (top_up,)
 
 
-class DecodingReader:
+class DecodingReader(PeriodlessReader):
     """Give one transaction whose description is the whole export as text.
 
     This class implements the `ExportReader` port. Two readers with different
@@ -484,7 +586,7 @@ def test_a_rebuild_applies_a_fix_in_the_decoding_to_a_stored_export(
     The first reader decodes the export with the wrong encoding.
     """
     before = make_service(DecodingReader("latin-1"), repository)
-    before.ingest(io.BytesIO("Café".encode()), NAME, ACCOUNT)
+    before.ingest(io.BytesIO("Café".encode()), NAME, ACCOUNT, OCTOBER)
     after = make_service(DecodingReader("utf-8"), repository)
 
     after.rebuild()
@@ -492,7 +594,7 @@ def test_a_rebuild_applies_a_fix_in_the_decoding_to_a_stored_export(
     assert [t.description for t in repository.list_all()] == ["Café"]
 
 
-class LineReader:
+class LineReader(PeriodlessReader):
     """Make one transaction from each line ``key;amount;description``.
 
     This class implements the `ExportReader` port. A test writes each export
@@ -552,9 +654,9 @@ def test_a_rebuild_after_any_sequence_of_ingests_changes_nothing(
     service = IngestService(
         tuple(map(LineReader, AccountType)), repository, lambda: NOW
     )
-    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name)
+    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name, OCTOBER)
     for export in exports:
-        service.ingest(io.BytesIO(export), NAME, ACCOUNT)
+        service.ingest(io.BytesIO(export), NAME, ACCOUNT, OCTOBER)
     after_ingests = stored_state(repository)
 
     service.rebuild()
@@ -569,15 +671,15 @@ def test_ingest_counts_each_transaction_of_the_export(
 
     The newer export changes two transactions and adds one. The overlapping
     one changes the top-up back, adds one and has one that is the same.
-    A stored export changes nothing, also if a later export replaced its
-    values.
+    A stored export changes no transaction, also if a later export replaced
+    its values.
     """
     service = IngestService(
         tuple(map(LineReader, AccountType)), repository, lambda: NOW
     )
 
     reports = [
-        service.ingest(io.BytesIO(export), NAME, ACCOUNT)
+        service.ingest(io.BytesIO(export), NAME, ACCOUNT, OCTOBER)
         for export in (OLD, NEWER, OVERLAPPING, OLD)
     ]
 
@@ -605,7 +707,7 @@ def test_a_stored_export_that_cannot_be_read_is_named_and_changes_nothing(
     the stored export, not the good one, with the error of the export reader.
     """
     before = IngestService(tuple(map(LineReader, AccountType)), repository, lambda: NOW)
-    before.ingest(io.BytesIO(OLD), "old.csv", ACCOUNT)
+    before.ingest(io.BytesIO(OLD), "old.csv", ACCOUNT, OCTOBER)
     state = stored_state(repository)
     error = InvalidExportError(AccountType.REVOLUT, "Amount must not be empty", line=2)
     readers = stub_readers()
@@ -615,7 +717,7 @@ def test_a_stored_export_that_cannot_be_read_is_named_and_changes_nothing(
     with pytest.raises(StoredExportError) as rebuild:
         after.rebuild()
     with pytest.raises(StoredExportError) as ingest:
-        after.ingest(io.BytesIO(b"card"), "card.xlsx", CARD.name)
+        after.ingest(io.BytesIO(b"card"), "card.xlsx", CARD.name, OCTOBER)
 
     for excinfo in (rebuild, ingest):
         assert excinfo.value.export.name == "old.csv"
@@ -631,7 +733,7 @@ def test_an_ingest_that_cannot_store_the_transfers_stores_nothing(
     service = IngestService(
         tuple(map(LineReader, AccountType)), repository, lambda: NOW
     )
-    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name)
+    service.ingest(io.BytesIO(b"card;-5000.00;REVOLUT"), NAME, CARD.name, OCTOBER)
     before = (repository.list_exports(), stored_state(repository))
     connection.execute(
         """
@@ -641,7 +743,7 @@ def test_an_ingest_that_cannot_store_the_transfers_stores_nothing(
     )
 
     with pytest.raises(sqlite3.IntegrityError, match="no transfers"):
-        service.ingest(io.BytesIO(OLD), NAME, ACCOUNT)
+        service.ingest(io.BytesIO(OLD), NAME, ACCOUNT, OCTOBER)
 
     assert (repository.list_exports(), stored_state(repository)) == before
 
@@ -661,7 +763,7 @@ def ingest_all(
         tuple(map(LineReader, AccountType)), repository, lambda: NOW
     )
     for content, account in exports:
-        service.ingest(io.BytesIO(content), NAME, account)
+        service.ingest(io.BytesIO(content), NAME, account, OCTOBER)
     return service, repository
 
 
@@ -729,7 +831,7 @@ def test_a_removed_export_can_be_ingested_for_a_different_account(
     service, repository = ingest_all(connection, (OLD, ACCOUNT))
     service.remove_export(sha256_of(OLD))
 
-    report = service.ingest(io.BytesIO(OLD), NAME, OTHER.name)
+    report = service.ingest(io.BytesIO(OLD), NAME, OTHER.name, OCTOBER)
 
     assert report.inserted == 2
     assert {t.account for t in repository.list_all()} == {OTHER.name}
@@ -741,7 +843,7 @@ def test_remove_export_does_not_read_the_removed_export(
     """The owner can remove an export that the export reader now rejects."""
     readers = stub_readers()
     service = IngestService(tuple(readers.values()), repository, lambda: NOW)
-    service.ingest(io.BytesIO(OLD), NAME, ACCOUNT)
+    service.ingest(io.BytesIO(OLD), NAME, ACCOUNT, OCTOBER)
     readers[AccountType.REVOLUT].error = InvalidExportError(
         AccountType.REVOLUT, "Amount must not be empty", line=2
     )
@@ -845,7 +947,8 @@ class OverlappedRepository(SQLiteTransactionRepository):
     "change",
     [
         pytest.param(
-            lambda s: s.ingest(io.BytesIO(OVERLAPPING), NAME, ACCOUNT), id="ingest"
+            lambda s: s.ingest(io.BytesIO(OVERLAPPING), NAME, ACCOUNT, OCTOBER),
+            id="ingest",
         ),
         pytest.param(lambda s: s.rebuild(), id="rebuild"),
         pytest.param(lambda s: s.move_export(sha256_of(OLD), OTHER.name), id="move"),
@@ -876,7 +979,7 @@ def test_an_ingest_cannot_come_between_the_read_and_the_write_of_a_change(
 
         def ingest_late() -> None:
             try:
-                second_service.ingest(io.BytesIO(late), NAME, ACCOUNT)
+                second_service.ingest(io.BytesIO(late), NAME, ACCOUNT, OCTOBER)
             except StorageError as err:
                 refused.append(err)
 
@@ -888,5 +991,5 @@ def test_an_ingest_cannot_come_between_the_read_and_the_write_of_a_change(
         assert stored_state(repository) == after_change
         assert len(refused) == 1
 
-        second_service.ingest(io.BytesIO(late), NAME, ACCOUNT)
+        second_service.ingest(io.BytesIO(late), NAME, ACCOUNT, OCTOBER)
         assert "late" in {t.identity_key for t in repository.list_all()}

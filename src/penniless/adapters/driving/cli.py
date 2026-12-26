@@ -9,9 +9,10 @@ import getpass
 import io
 import sys
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
-from penniless.domain import AccountType, Kind, MerchantList
+from penniless.domain import AccountType, Kind, MerchantList, Period
 from penniless.ports import (
     BackupStorageError,
     BackupStorageLogin,
@@ -51,6 +52,15 @@ def _port(text: str) -> int:
     if text.isdecimal() and 1 <= int(text) <= 65535:
         return int(text)
     raise argparse.ArgumentTypeError(f"{text!r} is not a port from 1 to 65535")
+
+
+def _day(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a date of the form YYYY-MM-DD"
+        ) from None
 
 
 type _Commands = argparse._SubParsersAction[argparse.ArgumentParser]
@@ -154,8 +164,27 @@ def _build_export_commands(export: _Commands) -> None:
         help="The account of the transactions in the export. It must be"
         " registered with account add.",
     )
+    add.add_argument(
+        "--from",
+        required=True,
+        type=_day,
+        dest="first_day",
+        metavar="YYYY-MM-DD",
+        help="The first day of the period that the export covers.",
+    )
+    add.add_argument(
+        "--to",
+        required=True,
+        type=_day,
+        dest="last_day",
+        metavar="YYYY-MM-DD",
+        help="The last day of that period. To correct the period of an ingested"
+        " export, add the export again.",
+    )
     _add_command(
-        export, "list", "Print the ingested exports and their accounts as a table."
+        export,
+        "list",
+        "Print the ingested exports, their accounts and their periods as a table.",
     )
     move = _add_command(
         export,
@@ -425,7 +454,9 @@ def run(
             return _report_uncategorized_merchants(report_service)
         if args.command == "report by-account":
             return _report_by_account(report_service)
-        return _ingest(args.export, args.account, ingest_service)
+        return _ingest(
+            args.export, args.account, args.first_day, args.last_day, ingest_service
+        )
     except StorageError as err:
         _print_error(str(err))
         return 1
@@ -573,12 +604,15 @@ def _exports(transaction_repository: TransactionRepository) -> int:
             export.ingested_at.isoformat(sep=" ", timespec="seconds"),
             export.sha256[:12],
             export.account,
+            str(export.period.first_day) if export.period else "",
+            str(export.period.last_day) if export.period else "",
             export.name,
         )
         for export in transaction_repository.list_exports()
     ]
 
-    print(_table(("ingested at", "sha256", "account", "name"), lines, left_columns=4))
+    header = ("ingested at", "sha256", "account", "from", "to", "name")
+    print(_table(header, lines, left_columns=6))
     return 0
 
 
@@ -893,7 +927,19 @@ def _table(
     )
 
 
-def _ingest(export_path: Path, account_name: str, ingest_service: IngestService) -> int:
+def _ingest(
+    export_path: Path,
+    account_name: str,
+    first_day: date,
+    last_day: date,
+    ingest_service: IngestService,
+) -> int:
+    try:
+        period = Period(first_day, last_day)
+    except ValueError as err:
+        _print_error(str(err))
+        return 2
+
     try:
         export_file = export_path.open("rb")
     except OSError as err:
@@ -902,7 +948,9 @@ def _ingest(export_path: Path, account_name: str, ingest_service: IngestService)
 
     try:
         with export_file:
-            report = ingest_service.ingest(export_file, export_path.name, account_name)
+            report = ingest_service.ingest(
+                export_file, export_path.name, account_name, period
+            )
     except UnknownAccountError as err:
         _print_error(f"failed to ingest {export_path}: {_unknown_account(err)}")
         return 1

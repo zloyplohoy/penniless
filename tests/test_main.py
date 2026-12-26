@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from cli_runner import OCTOBER
 from seb_credit_workbook import (
     CARD_1,
     CARDHOLDER_1,
@@ -48,7 +49,7 @@ def test_rebuild_after_overlapping_exports_gives_the_ingested_count(
     add_accounts(database_path, "revolut")
     for export in (FIXTURE, OVERLAP_FIXTURE, FIXTURE):
         main(
-            ["export", "add", str(export), "--account", "revolut"],
+            ["export", "add", str(export), "--account", "revolut", *OCTOBER],
             database_path=database_path,
         )
     main(["transaction", "list"], database_path=database_path)
@@ -81,7 +82,7 @@ def run_commands(
         return capsys.readouterr().out
 
     run_command("account", "add", "revolut-main", "--type", "revolut")
-    run_command("export", "add", str(FIXTURE), "--account", "revolut-main")
+    run_command("export", "add", str(FIXTURE), "--account", "revolut-main", *OCTOBER)
     return run_command
 
 
@@ -157,7 +158,7 @@ def test_report_by_account_shows_the_account_of_each_type(
     seb_credit_export.write_bytes(xlsx(FIXTURE_ROWS))
     ingest_exit_codes = [
         main(
-            ["export", "add", str(export), "--account", account],
+            ["export", "add", str(export), "--account", account, *OCTOBER],
             database_path=database_path,
         )
         for export, account in (
@@ -216,10 +217,12 @@ def test_a_top_up_from_the_card_account_to_revolut_is_a_transfer(
         main(list(argv), database_path=database_path)
         return capsys.readouterr().out
 
-    revolut_ingest = run("export", "add", str(FIXTURE), "--account", "revolut")
+    revolut_ingest = run(
+        "export", "add", str(FIXTURE), "--account", "revolut", *OCTOBER
+    )
     report_before = run("report", "by-account")
     card_ingest = run(
-        "export", "add", str(seb_credit_export), "--account", "seb-credit"
+        "export", "add", str(seb_credit_export), "--account", "seb-credit", *OCTOBER
     )
     report_after = run("report", "by-account")
     rebuild = run("transaction", "rebuild")
@@ -280,7 +283,15 @@ def test_main_without_argv_reads_the_arguments_of_the_process(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["penniless", "export", "add", "no-such-export.csv", "--account", "x"],
+        [
+            "penniless",
+            "export",
+            "add",
+            "no-such-export.csv",
+            "--account",
+            "x",
+            *OCTOBER,
+        ],
     )
 
     exit_code = main(database_path=tmp_path / "penniless.sqlite")

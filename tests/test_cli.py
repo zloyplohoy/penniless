@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from cli_runner import NOW, run_cli
+from cli_runner import NOW, OCTOBER, run_cli
 
 from penniless.adapters.driven.sqlite_storage.merchant_repository import (
     SQLiteMerchantRepository,
@@ -60,10 +60,12 @@ def test_ingest_prints_the_counts_and_the_total(
         "-45.00,0.00,SEK,COMPLETED,9409.59\n",
         encoding="utf-8",
     )
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     capsys.readouterr()
 
-    exit_code = run_cli(["export", "add", str(later), "--account", ACCOUNT], database)
+    exit_code = run_cli(
+        ["export", "add", str(later), "--account", ACCOUNT, *OCTOBER], database
+    )
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
@@ -71,15 +73,56 @@ def test_ingest_prints_the_counts_and_the_total(
     )
 
 
-def test_ingest_without_account_is_a_usage_error(
+@pytest.mark.parametrize("missing", ["--account", "--from", "--to"])
+def test_ingest_without_a_required_option_is_a_usage_error(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    """The export add command requires the account and both days of the period.
+
+    The name of the file has a period, and the command does not use it.
+    """
+    options = ["--account", ACCOUNT, *OCTOBER]
+    start = options.index(missing)
+    del options[start : start + 2]
+    name = "account-statement_2026-10-01_2026-10-31_sv_a1.csv"
+
+    with pytest.raises(SystemExit, match="2"):
+        run_cli(["export", "add", name, *options], connection)
+
+    assert f"required: {missing}\n" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("day", ["2026-02-30", "31.10.2026", ""])
+def test_ingest_with_a_day_that_is_not_a_date_is_a_usage_error(
+    connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str], day: str
+) -> None:
+    """The error tells the form of a date."""
+    argv = ["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER[:3], day]
+
+    with pytest.raises(SystemExit, match="2"):
+        run_cli(argv, connection)
+
+    assert (
+        f"argument --to: {day!r} is not a date of the form YYYY-MM-DD"
+        in capsys.readouterr().err
+    )
+
+
+def test_ingest_with_a_reversed_period_opens_no_file_and_returns_2(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The export add command requires --account. Argparse exits with code 2."""
-    with pytest.raises(SystemExit) as excinfo:
-        run_cli(["export", "add", str(FIXTURE)], connection)
+    """The file does not exist, and the error is about the period."""
+    days = ["--from", "2026-10-31", "--to", "2026-10-01"]
 
-    assert excinfo.value.code == 2
-    assert "--account" in capsys.readouterr().err
+    exit_code = run_cli(
+        ["export", "add", "missing.csv", "--account", ACCOUNT, *days], connection
+    )
+
+    assert exit_code == 2
+    assert capsys.readouterr().err == (
+        "penniless: period must not end before it starts, got 2026-10-31 to"
+        " 2026-10-01\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -122,7 +165,7 @@ def test_bad_export_prints_the_error_and_returns_1(
     export_path.write_text("Type,Product\nCard Payment\n")
 
     exit_code = run_cli(
-        ["export", "add", str(export_path), "--account", ACCOUNT], database
+        ["export", "add", str(export_path), "--account", ACCOUNT, *OCTOBER], database
     )
 
     captured = capsys.readouterr()
@@ -149,7 +192,7 @@ def test_path_that_cannot_be_opened_prints_cannot_open_and_returns_2(
     export_path = tmp_path / name
 
     exit_code = run_cli(
-        ["export", "add", str(export_path), "--account", ACCOUNT], database
+        ["export", "add", str(export_path), "--account", ACCOUNT, *OCTOBER], database
     )
 
     captured = capsys.readouterr()
@@ -183,7 +226,7 @@ def test_oserror_after_the_open_is_not_caught(database: sqlite3.Connection) -> N
     """
     with pytest.raises(OSError, match="disk full"):
         run_cli(
-            ["export", "add", str(FIXTURE), "--account", ACCOUNT],
+            ["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER],
             database,
             FailingRepository(database),
         )
@@ -211,7 +254,7 @@ def test_rebuild_prints_the_counts(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The command prints the count of transactions and of exports."""
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     capsys.readouterr()
 
     exit_code = run_cli(["transaction", "rebuild"], database)
@@ -233,6 +276,7 @@ def test_rebuild_with_a_bad_stored_export_prints_the_error_and_returns_1(
                 name="export.csv",
                 ingested_at=NOW,
                 account=ACCOUNT,
+                period=None,
             ),
             FIXTURE.read_bytes().replace(b"-237.00", b"abc"),
             (),
@@ -262,6 +306,7 @@ def test_list_prints_each_stored_transaction_and_the_count(
                 name="export.csv",
                 ingested_at=NOW,
                 account=ACCOUNT,
+                period=None,
             ),
             b"export",
             (
@@ -300,24 +345,39 @@ def test_exports_prints_each_ingested_file_once(
 ) -> None:
     """The table of exports has one line for each export, in the order of ingestion.
 
-    The line has the time, the start of the hash, the account and the file
-    name. The name is the file name without its folder.
+    The line has the time, the start of the hash, the account, the period and
+    the file name. The name is the file name without its folder. An export
+    from before periods were stored has none.
     """
-    hashes = [
-        hashlib.sha256(export.read_bytes()).hexdigest()[:12]
-        for export in (FIXTURE, OVERLAP_FIXTURE)
-    ]
-    for export in (FIXTURE, OVERLAP_FIXTURE):
-        run_cli(["export", "add", str(export), "--account", ACCOUNT], database)
+    with SQLiteTransactionRepository(database).exclusive_change() as change:
+        change.add_export(
+            IngestedExport(
+                sha256="a" * 64,
+                name="old.csv",
+                ingested_at=NOW,
+                account=ACCOUNT,
+                period=None,
+            ),
+            FIXTURE.read_bytes(),
+            (),
+            (),
+        )
+    run_cli(
+        ["export", "add", str(OVERLAP_FIXTURE), "--account", ACCOUNT, *OCTOBER],
+        database,
+    )
+    sha256 = hashlib.sha256(OVERLAP_FIXTURE.read_bytes()).hexdigest()
     capsys.readouterr()
 
     exit_code = run_cli(["export", "list"], database)
 
     assert exit_code == 0
     assert capsys.readouterr().out == (
-        "ingested at                sha256        account       name\n"
-        f"2026-12-17 10:00:00+00:00  {hashes[0]}  {ACCOUNT}  revolut-export.csv\n"
-        f"2026-12-17 10:00:00+00:00  {hashes[1]}  {ACCOUNT}"
+        "ingested at                sha256        account       from        to"
+        "          name\n"
+        f"2026-12-17 10:00:00+00:00  aaaaaaaaaaaa  {ACCOUNT}                        "
+        "  old.csv\n"
+        f"2026-12-17 10:00:00+00:00  {sha256[:12]}  {ACCOUNT}  2026-10-01  2026-10-31"
         "  revolut-export-overlap.csv\n"
     )
 
@@ -444,11 +504,11 @@ def test_ingest_of_an_export_of_another_account_prints_that_account(
 ) -> None:
     """The error tells which account has the export already."""
     run_cli(["account", "add", "revolut-b", "--type", "revolut"], database)
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     capsys.readouterr()
 
     exit_code = run_cli(
-        ["export", "add", str(FIXTURE), "--account", "revolut-b"], database
+        ["export", "add", str(FIXTURE), "--account", "revolut-b", *OCTOBER], database
     )
 
     assert exit_code == 1
@@ -464,7 +524,7 @@ def test_ingest_of_an_account_that_is_not_registered_prints_the_accounts(
 ) -> None:
     """The error of a misspelled account tells how to fix it."""
     exit_code = run_cli(
-        ["export", "add", str(FIXTURE), "--account", "revolut-mian"], database
+        ["export", "add", str(FIXTURE), "--account", "revolut-mian", *OCTOBER], database
     )
 
     assert exit_code == 1
@@ -479,7 +539,7 @@ def test_ingest_without_registered_accounts_tells_that_there_are_none(
     connection: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The first ingest of a new database names no registered accounts."""
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], connection)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], connection)
 
     assert "Registered accounts: none." in capsys.readouterr().err
 
@@ -489,7 +549,7 @@ def test_move_export_prints_both_accounts(
 ) -> None:
     """The command takes the start of the hash that export list prints."""
     run_cli(["account", "add", "revolut-b", "--type", "revolut"], database)
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 
@@ -505,7 +565,7 @@ def test_remove_export_prints_the_removed_export(
     database: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """After the command, the list has no transactions."""
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 
@@ -557,7 +617,7 @@ def test_a_bad_move_or_removal_prints_the_error_and_returns_1(
 ) -> None:
     """The error is one line on stderr. The export stays."""
     run_cli(["account", "add", "card", "--type", "seb-credit"], database)
-    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT], database)
+    run_cli(["export", "add", str(FIXTURE), "--account", ACCOUNT, *OCTOBER], database)
     start = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()[:12]
     capsys.readouterr()
 

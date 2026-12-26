@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from cli_runner import run_cli
+from cli_runner import OCTOBER, run_cli
 
 FIXTURE = Path(__file__).parent / "fixtures" / "revolut-export.csv"
 
@@ -178,7 +178,9 @@ def test_categorize_and_uncategorize_change_the_tables(
     """
     succeed(["account", "add", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(
-        ["export", "add", str(FIXTURE), "--account", "revolut-main"], connection, capsys
+        ["export", "add", str(FIXTURE), "--account", "revolut-main", *OCTOBER],
+        connection,
+        capsys,
     )
     for name, text in (("Commute", "Transit"), ("Pizza", "Pizza Place")):
         succeed(["merchant", "add-alias", name, text], connection, capsys)
@@ -281,7 +283,9 @@ def test_set_kind_corrects_the_reports_of_stored_transactions(
     """
     succeed(["account", "add", "revolut-main", "--type", "revolut"], connection, capsys)
     succeed(
-        ["export", "add", str(FIXTURE), "--account", "revolut-main"], connection, capsys
+        ["export", "add", str(FIXTURE), "--account", "revolut-main", *OCTOBER],
+        connection,
+        capsys,
     )
     succeed(["merchant", "add-alias", "Bank", "Top-up by *1111"], connection, capsys)
     succeed(["category", "add", "Own", "--kind", "expense"], connection, capsys)
