@@ -19,7 +19,7 @@ _default:
 alias p := penniless
 
 # Install the app on a Raspberry Pi and use it there
-mod remote 'deploy/remote.just'
+mod remote 'just/remote.just'
 
 # Run the command line. A relative path starts at the project root
 [group('app')]

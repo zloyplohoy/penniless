@@ -1,7 +1,8 @@
 # Commands for the Raspberry Pi. They read its user and host from deploy/.env, which configure writes
-set dotenv-load
+set dotenv-path := '../deploy/.env'
+set working-directory := '../deploy'
 
-import '../just/_helpers.just'
+import '_helpers.just'
 
 # Ansible starts a library that warns about its own old code
 export PYTHONWARNINGS := 'ignore'
