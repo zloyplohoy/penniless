@@ -35,7 +35,6 @@ python-no-suppressions:
 python-coverage: sync css
     @just step {{ recipe_name() }} sh -c 'uv run --no-sync coverage run -m pytest -q --no-header && uv run --no-sync coverage report'
 
-# Find known vulnerabilities in the dependencies. Needs the network
 [private]
 python-uv-audit:
     @just step {{ recipe_name() }} uv audit --locked

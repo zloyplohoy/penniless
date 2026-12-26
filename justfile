@@ -50,8 +50,6 @@ format:
 build: css
     uv build
 
-# Run one step of a check, and show its status, and its output after a failure. Steps run at the same time, and cat
-# writes the report in one piece, but printf writes each line separately
 [no-exit-message]
 [private]
 [script('sh')]

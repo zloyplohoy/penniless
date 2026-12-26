@@ -14,7 +14,6 @@ import 'check-python.just'
 [parallel]
 all: ansible git html just python
 
-# Install all tools once, before the parallel steps, so that no step changes the environment of another
 [private]
 sync:
     @just step {{ recipe_name() }} uv sync --quiet --locked --all-groups
