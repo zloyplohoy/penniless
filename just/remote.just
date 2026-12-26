@@ -1,8 +1,8 @@
-# Commands for the Raspberry Pi. They read its user and host from deploy/.env, which configure writes
-set dotenv-path := '../deploy/.env'
+# Commands for the Raspberry Pi. They read its user and host from .env, which configure writes
+set dotenv-path := '../.env'
 set working-directory := '../deploy'
 
-import '_helpers.just'
+import '_module.just'
 
 # Ansible starts a library that warns about its own old code
 export PYTHONWARNINGS := 'ignore'
@@ -22,20 +22,16 @@ _default:
 [arg('user', pattern='[\w.-]+')]
 [arg('host', pattern='[\w.-]+')]
 configure user host:
-    @printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{quote(user)}} {{quote(host)}} > .env
+    @others=$(grep -sv '^PENNILESS_REMOTE_' ../.env); { [ -z "$others" ] || printf '%s\n' "$others"; printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{quote(user)}} {{quote(host)}}; } > ../.env
     @echo {{quote('Stored ' + user + '@' + host)}}
 
 # Check the saved user and host, and the SSH connection. It changes nothing on the Pi
 [no-exit-message]
 check:
-    #!/bin/sh
-    {{result_functions}}
-    [ -n {{quote(remote_user)}} ] || fail 'No user: just remote configure USER HOST'
-    [ -n {{quote(remote_host)}} ] || fail 'No host: just remote configure USER HOST'
-    address={{quote(ssh_address)}}
-    error=$(ssh -o ConnectTimeout=10 "$address" true 2>&1) ||
-        fail "No SSH connection to $address: $(printf %s "$error" | tr -d '\r' | tail -n 1)"
-    ok "Connected to $address"
+    @[ -n {{quote(remote_user)}} ] || just remote _fail 'No user: just remote configure USER HOST'
+    @[ -n {{quote(remote_host)}} ] || just remote _fail 'No host: just remote configure USER HOST'
+    @error=$(ssh -o ConnectTimeout=10 {{quote(ssh_address)}} true 2>&1) || just remote _fail {{quote('No SSH connection to ' + ssh_address + ': ')}}"$(printf %s "$error" | tr -d '\r' | tail -n 1)"
+    @just remote _ok {{quote('Connected to ' + ssh_address)}}
 
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
 install: check _build
