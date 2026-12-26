@@ -32,6 +32,12 @@ penniless *args:
 dev: css
     uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
 
+# Make the sample database again, and start the web app on it. Real data stays as it is
+[group('app')]
+sample *args: css
+    uv run python tests/sample_data.py
+    uv run uvicorn --factory sample_data:sample_app --app-dir tests --host 127.0.0.1 --reload --reload-dir src "$@"
+
 # Run everything that must pass before a change is complete
 [group('quality')]
 check: lint coverage
