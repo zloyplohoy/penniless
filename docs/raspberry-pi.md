@@ -99,13 +99,14 @@ git switch main && git pull
 
 Run all the commands below in this folder.
 
-**2.6** Save the user and the name of your Pi, so that the commands below can find it:
+**2.6** Save the user of your Pi and your address. The commands below use the address to find the Pi, and Penniless
+opens at it:
 
 ```sh
-just remote configure pi raspberrypi.local
+just remote configure pi money.example.com
 ```
 
-✅ It prints `Stored pi@raspberrypi.local`. You do this once on each Mac. Run it again if the user or the name changes.
+✅ It prints `Stored pi@money.example.com`. You do this once on each Mac. Run it again if the user or the address changes.
 
 **2.7** Give the key to the Pi:
 
@@ -113,8 +114,9 @@ just remote configure pi raspberrypi.local
 just remote set-secret godaddy
 ```
 
-1. If it asks for the password of `pi`, type the password from step 1.4. You do not see what you type.
-2. At `godaddy:`, type the key, then a colon, then the secret, with no spaces: `KEY:SECRET`. Press Enter.
+1. Type `yes` if it asks about the fingerprint. The Pi has a new name now, so it can ask again.
+2. If it asks for the password of `pi`, type the password from step 1.4. You do not see what you type.
+3. At `godaddy:`, type the key, then a colon, then the secret, with no spaces: `KEY:SECRET`. Press Enter.
 
 ✅ It prints `Stored godaddy`. A yellow line about `encrypted media` is normal.
 
@@ -125,7 +127,7 @@ just remote set-secret godaddy
 **3.1** Install:
 
 ```sh
-just remote install money.example.com
+just remote install
 ```
 
 At `BECOME password:`, type the password of the Pi from step 1.4. The first time can take 15 minutes.
@@ -221,7 +223,7 @@ just remote set-secret alert
 **4.13** Install again. It now finds the key and the secrets:
 
 ```sh
-just remote install money.example.com
+just remote install
 ```
 
 ✅ It prints `The nightly backup is on.` It has also made your first backup, so the check on healthchecks.io is now green.
@@ -289,7 +291,8 @@ Without a time at the end, it takes the newest backup.
 
 ### The Pi or its SD card is broken
 
-**6.3** Prepare a new SD card with part 1. If SSH says `REMOTE HOST IDENTIFICATION HAS CHANGED`, run `ssh-keygen -R raspberrypi.local` and try again.
+**6.3** Prepare a new SD card with part 1. If SSH says `REMOTE HOST IDENTIFICATION HAS CHANGED`, run `ssh-keygen -R raspberrypi.local` and
+`ssh-keygen -R money.example.com`, and try again.
 
 **6.4** Do steps 2.5 and 2.7, and then step 3.1.
 
@@ -329,7 +332,7 @@ just remote logs caddy
 
 | You see | Do this |
 |---|---|
-| `Could not resolve hostname` or `No route to host` | Check that the Pi has power and is on the same network. Or do step 2.6 with its number in place of the name, such as `just remote configure pi 192.168.1.50` |
+| `Could not resolve hostname` or `No route to host` | Check that the Pi has power and is on the same network. If `ssh pi@raspberrypi.local` works, the problem is your address: see the last row |
 | `Permission denied (publickey)` | The SSH key is wrong. Do part 1 again |
 | `Incorrect sudo password` or `Missing sudo password` | Type the password of the Pi from step 1.4, not the one of your Mac |
 | `invalid_grant` | Google ended the access. Check that step 4.7 is done, then do step 4.10 |
@@ -343,4 +346,4 @@ just remote logs caddy
 | `the schema version of the backup must be` | The backup is from a newer Penniless. Update first, then restore |
 | An email from healthchecks.io | There was no backup for 36 hours. Read the `backup` log |
 | The wait in step 3.1 ends with `failed=1` | Read the `caddy` log. An error `403` or `401` from GoDaddy means that the key is wrong or not allowed |
-| The phone or the installation cannot find `money.example.com` | Check step 2.3 and wait an hour. Some routers block names that point to a home address. The setting is called **DNS rebind protection**: add your domain as an exception |
+| The phone, the installation or a `just remote` command cannot find `money.example.com` | Check step 2.3 and wait an hour. Some routers block names that point to a home address. The setting is called **DNS rebind protection**: add your domain as an exception |

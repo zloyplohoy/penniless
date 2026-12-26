@@ -15,16 +15,16 @@ secrets := '/etc/credstore.encrypted'
 _default:
     @just --list remote --unsorted
 
-# Save the user and the host of the Pi for the other commands, such as pi raspberrypi.local
+# Save the user and the host of the Pi, such as pi money.example.com. The host is also the domain of the app
 [arg('user', pattern='[\w.-]+')]
 [arg('host', pattern='[\w.-]+')]
 configure user host:
     @printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{quote(user)}} {{quote(host)}} > .env
     @echo {{quote('Stored ' + user + '@' + host)}}
 
-# Install the app, or update it, and serve it with HTTPS on a domain. It needs the secret godaddy
-install domain: _configured _build
-    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{quote(ssh_address + ',')}} --extra-vars {{quote('domain=' + domain)}} install.yml
+# Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
+install: _configured _build
+    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{quote(ssh_address + ',')}} --extra-vars {{quote('domain=' + remote_host)}} install.yml
 
 # Make the private key that opens the backups
 create-key: (_ssh 'sudo -u penniless env ' + database + ' ' + penniless + ' backup key')
@@ -51,7 +51,7 @@ logs service='web': (_ssh 'sudo journalctl --no-pager --lines 50 --unit penniles
 
 [no-exit-message]
 _configured:
-    @[ -n {{quote(remote_user)}} ] && [ -n {{quote(remote_host)}} ] || { echo 'First use: just remote configure pi raspberrypi.local' >&2; exit 1; }
+    @[ -n {{quote(remote_user)}} ] && [ -n {{quote(remote_host)}} ] || { echo 'First use: just remote configure pi money.example.com' >&2; exit 1; }
 
 _ssh command: _configured
     @ssh -t {{quote(ssh_address)}} {{quote(command)}}
