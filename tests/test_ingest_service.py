@@ -41,6 +41,7 @@ from penniless.services.ingest_service import (
     ExportAccountError,
     IngestService,
     StoredExportError,
+    SuggestedPeriod,
     UnknownAccountError,
     UnknownExportError,
 )
@@ -315,10 +316,32 @@ def test_suggest_period_asks_the_reader_of_the_account_type(
     readers[AccountType.SEB_CREDIT].given_periods = {NAME: OCTOBER}
     service = IngestService(tuple(readers.values()), repository, lambda: NOW)
 
-    assert service.suggest_period(NAME, CARD.name) == OCTOBER
-    assert service.suggest_period(NAME, ACCOUNT) is None
+    export = io.BytesIO(b"abc")
+
+    assert service.suggest_period(export, NAME, CARD.name) == SuggestedPeriod(
+        OCTOBER, is_guess=False
+    )
+    assert service.suggest_period(export, NAME, ACCOUNT) is None
     with pytest.raises(UnknownAccountError):
-        service.suggest_period(NAME, "revolut-b")
+        service.suggest_period(export, NAME, "revolut-b")
+
+
+def test_suggest_period_guesses_from_the_transactions_if_the_name_has_no_period(
+    service: IngestService, reader: StubExportReader, repository: TransactionRepository
+) -> None:
+    """The rows can be in any order. A suggestion stores nothing."""
+    reader.given_transactions = tuple(
+        replace(make_transaction(f"key-{day}"), started_on=date(2026, 10, day))
+        for day in (12, 3, 28, 7)
+    )
+
+    suggested = service.suggest_period(io.BytesIO(b"abc"), NAME, ACCOUNT)
+
+    assert suggested == SuggestedPeriod(
+        Period(date(2026, 10, 3), date(2026, 10, 28)), is_guess=True
+    )
+    assert repository.list_exports() == ()
+    assert repository.list_all() == ()
 
 
 def test_the_same_export_for_another_account_changes_nothing(

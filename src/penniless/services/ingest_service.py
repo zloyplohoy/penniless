@@ -135,6 +135,21 @@ class StoredExportError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class SuggestedPeriod:
+    """A period for an export that the owner did not confirm yet.
+
+    Attributes:
+        period: The period.
+        is_guess: True if the period comes from the first and the last
+            transaction, because the name of the file has none. The export can
+            cover more days, on which the account had no transactions.
+    """
+
+    period: Period
+    is_guess: bool
+
+
+@dataclass(frozen=True, slots=True)
 class IngestReport:
     """Tell what one ingest did.
 
@@ -249,25 +264,49 @@ class IngestService:
             raise AccountTypeError(registered, account_type)
         return added
 
-    def suggest_period(self, name: str, account: str) -> Period | None:
-        """Give the period that the name of an export file tells.
+    def suggest_period(
+        self, export: BinaryIO, name: str, account: str
+    ) -> SuggestedPeriod | None:
+        """Suggest a period to the owner, who can give a different one.
 
-        It is a suggestion for the owner, who can give a different period.
+        The name of the file gives the period. If it has none, the service
+        guesses the period from the transactions. It stores nothing.
 
         Args:
+            export: The export as a binary stream, as for ingest. The service
+                reads it only if the name has no period.
             name: The name of the export file, without its folder.
             account: The name of the account of the export. Its type tells how
                 the source names its files.
 
         Returns:
-            The period, or None if the name tells none.
+            The suggestion, or None if the name has no period and the export
+            has no transactions.
 
         Raises:
             UnknownAccountError: If the account is not registered.
+            InvalidExportError: If the name has no period and the export is
+                bad.
             StorageError: If the repository cannot read the accounts.
         """
         reader = self._readers[self._registered_account(account).type]
-        return reader.period_from_name(name)
+        period = reader.period_from_name(name)
+        if period is not None:
+            return SuggestedPeriod(period, is_guess=False)
+
+        content = export.read()
+        # A reader needs a register entry. This one is never stored.
+        entry = IngestedExport(
+            sha256=hashlib.sha256(content).hexdigest(),
+            name=name,
+            ingested_at=self._clock(),
+            account=account,
+            period=None,
+        )
+        days = [t.started_on for t in reader.read(content, entry)]
+        if not days:
+            return None
+        return SuggestedPeriod(Period(min(days), max(days)), is_guess=True)
 
     def ingest(
         self, export: BinaryIO, name: str, account: str, period: Period

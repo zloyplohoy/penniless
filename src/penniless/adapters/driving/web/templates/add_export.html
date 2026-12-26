@@ -63,7 +63,7 @@
                 </select>
             </div>
             {# The account comes first, because its type decides how to read the
-               period from the name of the file. #}
+               period from the file. #}
             <div class="flex flex-col gap-4 group-has-[#account:invalid]:hidden">
                 <div class="flex flex-col gap-1">
                     <label for="export" class="text-sm font-medium">Export file</label>
@@ -78,7 +78,7 @@
                 <fieldset hx-post="{{ url_for('suggest_period').path }}"
                           hx-encoding="multipart/form-data"
                           hx-trigger="change from:#export, change from:#account">
-                    {% with first_day = first_day if error else None, last_day = last_day if error else None %}
+                    {% with first_day = first_day if error else None, last_day = last_day if error else None, is_guess = False %}
                         {% include "period_fields.html" %}
                     {% endwith %}
                 </fieldset>

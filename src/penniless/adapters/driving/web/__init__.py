@@ -36,6 +36,7 @@ from penniless.services.ingest_service import (
     IngestReport,
     IngestService,
     StoredExportError,
+    SuggestedPeriod,
     UnknownAccountError,
 )
 from penniless.services.invalid_input import InvalidInputError
@@ -265,16 +266,22 @@ def _pages(
         export: Annotated[UploadFile | None, File()] = None,
         account: Annotated[str, Form()] = "",
     ) -> HTMLResponse:
-        name = export.filename if export else None
-        period: Period | None = None
-        with suppress(UnknownAccountError, StorageError), open_services() as services:
-            period = services.ingest_service.suggest_period(name or "", account)
+        suggested: SuggestedPeriod | None = None
+        if export and export.filename:
+            with (
+                suppress(UnknownAccountError, InvalidExportError, StorageError),
+                open_services() as services,
+            ):
+                suggested = services.ingest_service.suggest_period(
+                    export.file, export.filename, account
+                )
         return _templates.TemplateResponse(
             request,
             "period_fields.html",
             {
-                "first_day": period and period.first_day,
-                "last_day": period and period.last_day,
+                "first_day": suggested and suggested.period.first_day,
+                "last_day": suggested and suggested.period.last_day,
+                "is_guess": suggested and suggested.is_guess,
             },
         )
 

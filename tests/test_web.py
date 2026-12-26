@@ -738,9 +738,11 @@ def _suggest_address(client: TestClient) -> str:
 
 
 def _suggested(
-    client: TestClient, address: str, account: str, name: str
-) -> dict[str, str]:
+    client: TestClient, address: str, account: str, name: str, content: str = ""
+) -> tuple[dict[str, str], bool]:
     """Give the dates that the form gets when the owner chooses a file.
+
+    The second value tells whether the form says that the dates are a guess.
 
     htmx sends the whole form, also the dates that are there already. An empty
     name is a form without a file.
@@ -753,7 +755,7 @@ def _suggested(
     # A browser sends an empty filename, which the test client leaves out
     body += (
         f'--b\r\nContent-Disposition: form-data; name="export"; filename="{name}"\r\n'
-        "Content-Type: application/octet-stream\r\n\r\n\r\n--b--\r\n"
+        f"Content-Type: application/octet-stream\r\n\r\n{content}\r\n--b--\r\n"
     )
     response = client.post(
         address,
@@ -761,7 +763,8 @@ def _suggested(
         headers={"content-type": "multipart/form-data; boundary=b"},
     )
     assert response.status_code == 200
-    return _days(_Page(f'<form action="">{response.text}</form>'))
+    page = _Page(f'<form action="">{response.text}</form>')
+    return _days(page), "This is a guess" in page.text
 
 
 @pytest.mark.parametrize(
@@ -792,13 +795,50 @@ def test_the_form_gets_the_period_of_the_file_name(
 ) -> None:
     """The type of the account decides how the page reads the name.
 
-    Without a period, the fields are empty, so that no dates of a different
-    file stay in the form.
+    Without a period and transactions, the fields are empty, so that no dates of
+    a different file stay in the form.
     """
     for account_type in ("revolut", "seb-credit", "seb-debit"):
         run_command("account", "add", account_type, "--type", account_type)
 
-    assert _suggested(client, _suggest_address(client), account, name) == days
+    suggested = _suggested(client, _suggest_address(client), account, name)
+
+    assert suggested == (days, False)
+
+
+@pytest.mark.parametrize(
+    ("account", "name", "export", "days"),
+    [
+        (
+            "revolut",
+            "5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv",
+            REVOLUT_EXPORT,
+            {"first_day": "2026-10-01", "last_day": "2026-10-12"},
+        ),
+        (
+            "seb-debit",
+            "kontoutdrag 20261101-0900.csv",
+            FIXTURES / "seb-debit-export.csv",
+            {"first_day": "2026-10-22", "last_day": "2026-10-30"},
+        ),
+    ],
+    ids=["revolut", "seb-debit"],
+)
+def test_the_form_gets_a_guess_when_the_file_name_has_no_period(
+    client: TestClient,
+    run_command: Callable[..., str],
+    account: str,
+    name: str,
+    export: Path,
+    days: dict[str, str],
+) -> None:
+    """The form tells that it is a guess, because the export can cover more days."""
+    run_command("account", "add", account, "--type", account)
+    content = export.read_text(encoding="utf-8")
+
+    suggested = _suggested(client, _suggest_address(client), account, name, content)
+
+    assert suggested == (days, True)
 
 
 def test_the_form_gets_no_period_when_the_storage_fails(
@@ -815,7 +855,9 @@ def test_the_form_gets_no_period_when_the_storage_fails(
 
     monkeypatch.setattr(SQLiteTransactionRepository, "list_accounts", fail)
 
-    assert _suggested(client, address, "revolut", REVOLUT_NAME) == NO_DAYS
+    suggested = _suggested(client, address, "revolut", REVOLUT_NAME)
+
+    assert suggested == (NO_DAYS, False)
 
 
 def test_add_export_shows_html_in_a_file_name_as_text(

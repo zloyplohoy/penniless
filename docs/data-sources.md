@@ -23,8 +23,8 @@ previous balance, the payment and the new period's transactions.
 ## Revolut — account statement CSV
 
 - Export: app → account → Statement → Excel/CSV, per month. Filename `account-statement_<from>_<to>_<lang>_<id>.csv`.
-  Some files have a name without the dates, such as `5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv`. Then the owner
-  types the period.
+  Some files have a name without the dates, such as `5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv`. Then the upload
+  page guesses the period from the first and the last transaction.
 - UTF-8, no BOM, `,` delimiter, `\n` line endings, `.` decimal point, no thousands separator, no quoting seen.
 - One currency per file (one row per currency pocket would need one export each).
 
@@ -200,8 +200,8 @@ and rate; check an export covering September to confirm `Valuta`/`Utl. belopp` a
 ## SEB debit account — transactions CSV ("kontoutdrag")
 
 - Export: internet bank → account → transactions → export, **any period**. Filename
-  `kontoutdrag <YYYYMMDD-HHMM>.csv` (export time, not period, so the owner always types the period). SEB offers
-  this for the debit account only — there is no equivalent for the credit card (use the XLSX there).
+  `kontoutdrag <YYYYMMDD-HHMM>.csv` (export time, not period, so the upload page guesses the period from the
+  first and the last transaction). SEB offers this for the debit account only — there is no equivalent for the credit card (use the XLSX there).
 - **UTF-8 with BOM** (`EF BB BF`; strip it or the first header becomes `﻿Booking date`), `;` delimiter,
   `\n` line endings, `.` decimal point with **3 decimals** (`-849.000`), no thousands separator.
 - English headers even though the content is Swedish. **Rows are newest first.**
