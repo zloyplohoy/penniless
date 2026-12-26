@@ -1,6 +1,8 @@
 # Commands for the Raspberry Pi. They read its user and host from deploy/.env, which configure writes
 set dotenv-load
 
+import '../just/_helpers.just'
+
 # Ansible starts a library that warns about its own old code
 export PYTHONWARNINGS := 'ignore'
 
@@ -26,14 +28,13 @@ configure user host:
 [no-exit-message]
 check:
     #!/bin/sh
-    if [ -t 1 ]; then red={{quote(RED)}} green={{quote(GREEN)}} normal={{quote(NORMAL)}}; fi
-    fail() { echo "${red}FAIL${normal} $1"; exit 1; }
+    {{result_functions}}
     [ -n {{quote(remote_user)}} ] || fail 'No user: just remote configure USER HOST'
     [ -n {{quote(remote_host)}} ] || fail 'No host: just remote configure USER HOST'
     address={{quote(ssh_address)}}
     error=$(ssh -o ConnectTimeout=10 "$address" true 2>&1) ||
         fail "No SSH connection to $address: $(printf %s "$error" | tr -d '\r' | tail -n 1)"
-    echo "${green}OK${normal} Connected to $address"
+    ok "Connected to $address"
 
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
 install: check _build
