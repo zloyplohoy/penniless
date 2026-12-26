@@ -108,15 +108,24 @@ just remote configure pi money.example.com
 
 ✅ It prints `Stored pi@money.example.com`. You do this once on each Mac. Run it again if the user or the address changes.
 
+Then check the connection:
+
+```sh
+just remote check
+```
+
+Type `yes` if it asks about the fingerprint. The Pi has a new name now, so it can ask again.
+
+✅ The last line is `OK SSH connection`.
+
 **2.7** Give the key to the Pi:
 
 ```sh
 just remote set-secret godaddy
 ```
 
-1. Type `yes` if it asks about the fingerprint. The Pi has a new name now, so it can ask again.
-2. If it asks for the password of `pi`, type the password from step 1.4. You do not see what you type.
-3. At `godaddy:`, type the key, then a colon, then the secret, with no spaces: `KEY:SECRET`. Press Enter.
+1. If it asks for the password of `pi`, type the password from step 1.4. You do not see what you type.
+2. At `godaddy:`, type the key, then a colon, then the secret, with no spaces: `KEY:SECRET`. Press Enter.
 
 ✅ It prints `Stored godaddy`. A yellow line about `encrypted media` is normal.
 
@@ -254,6 +263,7 @@ Paste the key from your password manager.
 | I want to | Command |
 |---|---|
 | Update Penniless | `git switch main && git pull`, then the command from step 3.1 |
+| Check the connection to the Pi | `just remote check` |
 | Back up now | `just remote backup` |
 | List the backups | `just remote backups` |
 | Read the log | `just remote logs` |
@@ -337,7 +347,8 @@ just remote logs caddy
 | `Incorrect sudo password` or `Missing sudo password` | Type the password of the Pi from step 1.4, not the one of your Mac |
 | `invalid_grant` | Google ended the access. Check that step 4.7 is done, then do step 4.10 |
 | `invalid_client` | The client ID or secret is wrong, or the type is not **TVs and Limited Input devices**. Do steps 4.8 to 4.10 |
-| `First use: just remote configure` | Do step 2.6 |
+| `First use: just remote configure`, `No user` or `No host` | Do step 2.6 |
+| `No SSH connection` | Read the line above it, and find that line in this table |
 | `First use: just remote set-secret` | Do step 2.7 |
 | `there is no Google login` | Do step 4.10 |
 | `cannot read the public key` | Do step 4.1 |

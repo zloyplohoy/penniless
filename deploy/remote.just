@@ -22,6 +22,21 @@ configure user host:
     @printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{quote(user)}} {{quote(host)}} > .env
     @echo {{quote('Stored ' + user + '@' + host)}}
 
+# Check the saved user and host, and the SSH connection. It changes nothing on the Pi
+[no-exit-message]
+check:
+    #!/bin/sh
+    if [ -t 1 ]; then red={{quote(RED)}} green={{quote(GREEN)}} normal={{quote(NORMAL)}}; fi
+    ok() { echo "${green}OK${normal} $1"; }
+    fail() { echo "${red}FAILED${normal} $1"; exit 1; }
+    user={{quote(remote_user)}} host={{quote(remote_host)}}
+    [ -n "$user" ] || fail 'No user: just remote configure pi money.example.com'
+    ok "User $user"
+    [ -n "$host" ] || fail 'No host: just remote configure pi money.example.com'
+    ok "Host $host"
+    ssh -o ConnectTimeout=10 {{quote(ssh_address)}} true || fail "No SSH connection to $user@$host"
+    ok 'SSH connection'
+
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
 install: _configured _build
     uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{quote(ssh_address + ',')}} --extra-vars {{quote('domain=' + remote_host)}} install.yml
