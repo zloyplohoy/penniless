@@ -1,5 +1,6 @@
 # Check the Git settings
-git: _git-data-ignored
+[arg('verbose', long, value='true')]
+git verbose='false': (_git-data-ignored verbose)
 
-_git-data-ignored:
-    @just _step {{ recipe_name() }} sh -c 'git check-ignore -q data/statement.csv || { echo "data/ must be in .gitignore: it holds real financial data"; exit 1; }'
+_git-data-ignored verbose='false':
+    @just _step {{ verbose }} {{ recipe_name() }} sh -c 'git check-ignore -q data/statement.csv || { echo "data/ must be in .gitignore: it holds real financial data"; exit 1; }'

@@ -1,5 +1,6 @@
 # Check the just files
-just: _just-fmt
+[arg('verbose', long, value='true')]
+just verbose='false': (_just-fmt verbose)
 
-_just-fmt:
-    @just _step {{ recipe_name() }} sh -c 'status=0; for file in justfile just/*.just; do just --fmt --check --justfile "$file" || status=1; done; exit $status'
+_just-fmt verbose='false':
+    @just _step {{ verbose }} {{ recipe_name() }} sh -c 'status=0; for file in justfile just/*.just; do just --fmt --check --justfile "$file" || status=1; done; exit $status'

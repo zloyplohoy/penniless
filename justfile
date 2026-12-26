@@ -12,12 +12,11 @@ alias p := penniless
 # Install the app on a Raspberry Pi and use it there
 mod remote 'just/remote.just'
 
-# Run all checks, or the checks of one part
+# Run all checks or one part. --verbose shows the output
 [group('quality')]
 mod check 'just/check.just'
 
 import 'just/_config.just'
-import 'just/_module.just'
 import 'just/_web.just'
 
 # Run the command line. A relative path starts at the project root
@@ -50,17 +49,19 @@ format:
 build: css
     uv build
 
-# Run one step of a check, and show its output only after a failure. Steps run at the same time, and cat writes the
-# output in one piece, but printf writes each line separately
+# Run one step of a check, and show its status, or also its output. Steps run at the same time, and cat writes the
+# report in one piece, but printf writes each line separately
 [no-exit-message]
 [script('sh')]
-_step name +command:
-    name=$1
-    shift
-    if output=$("$@" 2>&1); then exec just _ok "$name"; fi
-    if [ -t 1 ]; then fail='{{ RED }}FAIL{{ NORMAL }}'; else fail=FAIL; fi
+_step verbose name +command:
+    verbose=$1 name=$2
+    shift 2
+    if output=$("$@" 2>&1); then code=0 status=OK color='{{ GREEN }}'; else code=1 status=FAIL color='{{ RED }}'; fi
+    if [ -t 1 ]; then status="$color$status{{ NORMAL }}"; fi
+    report="$status $name"
+    if [ "$verbose" = true ] && [ -n "$output" ]; then report="$report
+    $output"; fi
     cat <<END
-    $fail $name
-    $output
+    $report
     END
-    exit 1
+    exit $code

@@ -1,6 +1,6 @@
 set default-list
 
-# A failed step already prints its name and its output
+# A failed step already prints its name
 set no-exit-message
 set working-directory := '..'
 
@@ -11,9 +11,10 @@ import 'check-just.just'
 import 'check-python.just'
 
 # Run all checks
+[arg('verbose', long, value='true')]
 [parallel]
-all: ansible git html just python
+all verbose='false': (ansible verbose) (git verbose) (html verbose) (just verbose) (python verbose)
 
 # Install all tools once, before the parallel steps, so that no step changes the environment of another
-_sync:
-    @uv sync --quiet --locked --all-groups
+_sync verbose='false':
+    @just _step {{ verbose }} {{ recipe_name() }} uv sync --quiet --locked --all-groups
