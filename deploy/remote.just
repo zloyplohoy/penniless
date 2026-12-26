@@ -36,7 +36,7 @@ check:
     echo "${green}OK${normal} Connected to $address"
 
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
-install: _configured _build
+install: check _build
     uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{quote(ssh_address + ',')}} --extra-vars {{quote('domain=' + remote_host)}} install.yml
 
 # Make the private key that opens the backups
@@ -62,11 +62,7 @@ restore timestamp='': (_backup 'restore ' + timestamp)
 [arg('service', pattern='web|backup|caddy')]
 logs service='web': (_ssh 'sudo journalctl --no-pager --lines 50 --unit penniless-' + service)
 
-[no-exit-message]
-_configured:
-    @[ -n {{quote(remote_user)}} ] && [ -n {{quote(remote_host)}} ] || { echo 'First use: just remote configure USER HOST' >&2; exit 1; }
-
-_ssh command: _configured
+_ssh command: check
     @ssh -t {{quote(ssh_address)}} {{quote(command)}}
 
 # Ask for a secret on the Pi, and let systemd encrypt it there. An empty answer changes nothing
