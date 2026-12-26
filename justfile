@@ -45,7 +45,7 @@ sample *args: css
 [group('quality')]
 check: lint coverage
 
-# Check the types, the style, the templates and the import rules
+# Check the types, the style, the templates, the import rules and the just files
 [group('quality')]
 lint: no-suppressions data-is-ignored safe-templates
     uv check
@@ -54,6 +54,7 @@ lint: no-suppressions data-is-ignored safe-templates
     uv run djlint --lint {{ web }}/templates
     uv run djlint --check {{ web }}/templates
     uv run lint-imports
+    for file in justfile just/*.just; do just --fmt --check --justfile "$file" || exit 1; done
     uv run --group deploy ansible-playbook --syntax-check --inventory localhost, deploy/*.yml
 
 # Run the tests without coverage. Arguments go to pytest, such as -k merchant
@@ -67,12 +68,13 @@ coverage: css
     uv run coverage run -m pytest
     uv run coverage report
 
-# Format the code and the templates
+# Format the code, the templates and the just files
 [group('quality')]
 format:
     uv run ruff format
     @# djlint exits with 1 when it changes a file, so check the result
     uv run djlint --reformat --quiet {{ web }}/templates || uv run djlint --check --quiet {{ web }}/templates
+    for file in justfile just/*.just; do just --fmt --quiet --justfile "$file" || exit 1; done
 
 # Find known vulnerabilities in the dependencies. Needs the network
 [group('release')]
