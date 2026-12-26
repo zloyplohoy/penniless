@@ -51,8 +51,8 @@ lint: no-suppressions data-is-ignored safe-templates
     uv check
     uv run ruff check
     uv run ruff format --check
-    uv run djlint --lint {{web}}/templates
-    uv run djlint --check {{web}}/templates
+    uv run djlint --lint {{ web }}/templates
+    uv run djlint --check {{ web }}/templates
     uv run lint-imports
     uv run --group deploy ansible-playbook --syntax-check --inventory localhost, deploy/*.yml
 
@@ -72,7 +72,7 @@ coverage: css
 format:
     uv run ruff format
     @# djlint exits with 1 when it changes a file, so check the result
-    uv run djlint --reformat --quiet {{web}}/templates || uv run djlint --check --quiet {{web}}/templates
+    uv run djlint --reformat --quiet {{ web }}/templates || uv run djlint --check --quiet {{ web }}/templates
 
 # Find known vulnerabilities in the dependencies. Needs the network
 [group('release')]
@@ -87,15 +87,15 @@ build: css
 # Make the stylesheet of the web pages from the classes in the templates
 [private]
 css:
-    uv run tailwindcss --input {{web}}/app.css --output {{web}}/static/app.css --minify
+    uv run tailwindcss --input {{ web }}/app.css --output {{ web }}/static/app.css --minify
 
 [private]
 no-suppressions:
-    @! git grep --untracked -n -E '{{suppression_comment}}' -- '*.py'
+    @! git grep --untracked -n -E '{{ suppression_comment }}' -- '*.py'
 
 [private]
 safe-templates:
-    @! git grep --untracked -n -i -P '{{unsafe_template}}' -- '*.html'
+    @! git grep --untracked -n -i -P '{{ unsafe_template }}' -- '*.html'
 
 [private]
 data-is-ignored:

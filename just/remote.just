@@ -17,23 +17,23 @@ _default:
     @just --list remote --unsorted
 
 # Save the user and the host of the Pi. The host is also the domain of the app
-[arg('user', pattern='[\w.-]+')]
 [arg('host', pattern='[\w.-]+')]
+[arg('user', pattern='[\w.-]+')]
 configure user host:
-    @others=$(grep -sv '^PENNILESS_REMOTE_' ../.env); { [ -z "$others" ] || printf '%s\n' "$others"; printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{quote(user)}} {{quote(host)}}; } > ../.env
-    @echo {{quote('Stored ' + user + '@' + host)}}
+    @others=$(grep -sv '^PENNILESS_REMOTE_' ../.env); { [ -z "$others" ] || printf '%s\n' "$others"; printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{ quote(user) }} {{ quote(host) }}; } > ../.env
+    @echo {{ quote('Stored ' + user + '@' + host) }}
 
 # Check the saved user and host, and the SSH connection. It changes nothing on the Pi
 [no-exit-message]
 check:
-    @[ -n {{quote(remote_user)}} ] || just remote _fail 'No user: just remote configure USER HOST'
-    @[ -n {{quote(remote_host)}} ] || just remote _fail 'No host: just remote configure USER HOST'
-    @error=$(ssh -o ConnectTimeout=10 {{quote(ssh_address)}} true 2>&1) || just remote _fail {{quote('No SSH connection to ' + ssh_address + ': ')}}"$(printf %s "$error" | tr -d '\r' | tail -n 1)"
-    @just remote _ok {{quote('Connected to ' + ssh_address)}}
+    @[ -n {{ quote(remote_user) }} ] || just remote _fail 'No user: just remote configure USER HOST'
+    @[ -n {{ quote(remote_host) }} ] || just remote _fail 'No host: just remote configure USER HOST'
+    @error=$(ssh -o ConnectTimeout=10 {{ quote(ssh_address) }} true 2>&1) || just remote _fail {{ quote('No SSH connection to ' + ssh_address + ': ') }}"$(printf %s "$error" | tr -d '\r' | tail -n 1)"
+    @just remote _ok {{ quote('Connected to ' + ssh_address) }}
 
 # Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
 install: check _build
-    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{quote(ssh_address + ',')}} --extra-vars {{quote('domain=' + remote_host)}} install.yml
+    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{ quote(ssh_address + ',') }} --extra-vars {{ quote('domain=' + remote_host) }} install.yml
 
 # Make the private key that opens the backups
 create-key: (_ssh 'sudo -u penniless env ' + database + ' ' + penniless + ' backup key')
@@ -59,7 +59,7 @@ restore timestamp='': (_backup 'restore ' + timestamp)
 logs service='web': (_ssh 'sudo journalctl --no-pager --lines 50 --unit penniless-' + service)
 
 _ssh command: check
-    @ssh -t {{quote(ssh_address)}} {{quote(command)}}
+    @ssh -t {{ quote(ssh_address) }} {{ quote(command) }}
 
 # Ask for a secret on the Pi, and let systemd encrypt it there. An empty answer changes nothing
 _store name ask: (_ssh 'sudo bash -c ' + quote('mkdir -p -m 700 ' + secrets + ' && s=$(' + ask + ') && [ -n "$s" ] && printf %s "$s" | systemd-creds encrypt --name=' + name + ' - ' + secrets + '/' + name + ' && echo Stored ' + name))
@@ -72,4 +72,4 @@ _build:
     just css
     uv build --quiet --wheel --clear --out-dir build/app ..
     uv export --quiet --locked --no-dev --no-emit-project --output-file build/app/requirements.txt
-    cd caddy && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 {{go}} build -o ../build/caddy .
+    cd caddy && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 {{ go }} build -o ../build/caddy .
