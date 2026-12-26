@@ -10,7 +10,7 @@ import 'check-git.just'
 _default:
     @just --list check --unsorted
 
-# Run everything that must pass before a change is complete
+# Run all checks
 [parallel]
 all: python html ansible just git
 

@@ -1,4 +1,4 @@
-# Check that git ignores the real financial data
+# Check the Git settings
 git: _git-data-ignored
 
 _git-data-ignored:

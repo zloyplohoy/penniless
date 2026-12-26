@@ -1,4 +1,4 @@
-# Check the format of the just files
+# Check the just files
 just: _just-fmt
 
 _just-fmt:

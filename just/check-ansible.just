@@ -1,4 +1,4 @@
-# Check the playbooks that install the app on the Pi
+# Check the Ansible files
 [parallel]
 ansible: _ansible-yamllint _ansible-lint
 

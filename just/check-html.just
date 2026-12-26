@@ -1,7 +1,7 @@
 # Text from a bank must stay escaped, and scripts and styles must stay in files
 unsafe_template := '\|\s*safe\b|autoescape|<script(?![^>]*\ssrc=)|<style|\s(on[a-z]+|hx-on[^=\s]*|style)=|\bjs:|djlint:\s*off'
 
-# Check the style and the safety of the web templates
+# Check the HTML templates
 [parallel]
 html: _html-djlint-lint _html-djlint-format _html-no-unsafe
 

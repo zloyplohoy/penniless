@@ -5,7 +5,7 @@ pylint_suppression := 'pylint: *disable'
 coverage_suppression := 'pragma: *no *(cover|branch)'
 suppression_comment := '#.*(' + lint_suppression + '|' + format_suppression + '|' + type_check_suppression + '|' + pylint_suppression + '|' + coverage_suppression + ')'
 
-# Check the types, the style, the import rules, the tests with 100% branch coverage, and the dependencies
+# Check the Python code
 [parallel]
 python: _python-uv-check _python-ruff-check _python-ruff-format _python-import-linter _python-no-suppressions _python-coverage _python-uv-audit
 
