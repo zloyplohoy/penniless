@@ -1,7 +1,7 @@
 """The web pages. They are a driving adapter: they call the core."""
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -21,7 +21,7 @@ from penniless.adapters.driving.web.expense_graph import (
     WIDTH,
     expense_graph,
 )
-from penniless.domain import MAX_CATEGORIES, Kind
+from penniless.domain import MAX_CATEGORIES, Kind, Period
 from penniless.ports import (
     InvalidExportError,
     MerchantExistsError,
@@ -199,7 +199,13 @@ def _pages(
         return _templates.TemplateResponse(
             request,
             "add_export.html",
-            {"accounts": accounts, "report": None, "error": None},
+            {
+                "accounts": accounts,
+                "report": None,
+                "error": None,
+                "first_day": None,
+                "last_day": None,
+            },
         )
 
     @pages.post("/exports/add")
@@ -207,6 +213,8 @@ def _pages(
         request: Request,
         export: Annotated[UploadFile, File()],
         account: Annotated[str, Form()],
+        first_day: Annotated[date, Form()],
+        last_day: Annotated[date, Form()],
     ) -> HTMLResponse:
         # Starlette makes an UploadFile only for a form part with a file name.
         name = export.filename or ""
@@ -216,13 +224,24 @@ def _pages(
         with open_services() as services:
             accounts = services.transaction_repository.list_accounts()
             try:
-                report = services.ingest_service.ingest(export.file, name, account)
-            except (UnknownAccountError, ExportAccountError, InvalidExportError) as err:
+                period = Period(first_day, last_day)
+            except ValueError as err:
                 error, status_code = err, 422
-            except StoredExportError as err:
-                error, status_code = err, 500
-            except StorageError as err:
-                error, status_code = err, 503
+            else:
+                try:
+                    report = services.ingest_service.ingest(
+                        export.file, name, account, period
+                    )
+                except (
+                    UnknownAccountError,
+                    ExportAccountError,
+                    InvalidExportError,
+                ) as err:
+                    error, status_code = err, 422
+                except StoredExportError as err:
+                    error, status_code = err, 500
+                except StorageError as err:
+                    error, status_code = err, 503
         return _templates.TemplateResponse(
             request,
             "add_export.html",
@@ -232,8 +251,31 @@ def _pages(
                 "account": account,
                 "report": report,
                 "error": error,
+                "first_day": first_day,
+                "last_day": last_day,
             },
             status_code=status_code,
+        )
+
+    # The page puts each response in the form. The suggestion is only help, so a
+    # failure gives empty fields and never an error page.
+    @pages.post("/exports/suggest-period")
+    def suggest_period(
+        request: Request,
+        export: Annotated[UploadFile | None, File()] = None,
+        account: Annotated[str, Form()] = "",
+    ) -> HTMLResponse:
+        name = export.filename if export else None
+        period: Period | None = None
+        with suppress(UnknownAccountError, StorageError), open_services() as services:
+            period = services.ingest_service.suggest_period(name or "", account)
+        return _templates.TemplateResponse(
+            request,
+            "period_fields.html",
+            {
+                "first_day": period and period.first_day,
+                "last_day": period and period.last_day,
+            },
         )
 
     @pages.get("/categories")

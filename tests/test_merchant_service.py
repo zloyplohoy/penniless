@@ -164,6 +164,7 @@ def store_transactions(connection: sqlite3.Connection, *descriptions: str) -> No
         name="export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="account-a",
+        period=None,
     )
     transactions = SQLiteTransactionRepository(connection)
     transactions.add_account(Account("account-a", AccountType.REVOLUT))

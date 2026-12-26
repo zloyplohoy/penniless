@@ -15,7 +15,7 @@ This is the spec for the export readers and the input to the `Transaction` model
 | SEB debit (Privatkonto) | CSV "kontoutdrag" | **primary** | trivial | none in file — owner comes from config |
 | SEB debit (Privatkonto) | PDF "utskrift" | not needed | moderate | n/a |
 
-**Export ranges.** Revolut, SEB debit CSV and SEB credit XLSX can be exported for **any date range**, so
+**Periods.** Revolut, SEB debit CSV and SEB credit XLSX can be exported for **any period**, so
 overlapping exports are normal — ingestion must expect overlap (see "Cross-source observations"). SEB credit
 invoices instead follow fixed billing cycles (~20th–19th) and are **cumulative**: each one carries the
 previous balance, the payment and the new period's transactions.
@@ -23,6 +23,8 @@ previous balance, the payment and the new period's transactions.
 ## Revolut — account statement CSV
 
 - Export: app → account → Statement → Excel/CSV, per month. Filename `account-statement_<from>_<to>_<lang>_<id>.csv`.
+  Some files have a name without the dates, such as `5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv`. Then the owner
+  types the period.
 - UTF-8, no BOM, `,` delimiter, `\n` line endings, `.` decimal point, no thousands separator, no quoting seen.
 - One currency per file (one row per currency pocket would need one export each).
 
@@ -52,9 +54,9 @@ was followed by a `COMPLETED` row with the same amount at 23:51, with a differen
 - `State = PENDING`, `Completed Date` empty, `Balance` empty, but `Amount` and `Fee` filled.
 - They sit outside the balance chain (the check above skips them and still holds).
 - A foreign-currency purchase shows a provisional SEK amount plus an FX fee while pending; whether amount or
-  fee change on completion is **not yet verified** (needs a re-export of the same range a few days later).
+  fee change on completion is **not yet verified** (needs a re-export of the same period a few days later).
 
-**Re-export comparison** (verified 2026-11-22): the same September range exported on 2026-09-08 (28 rows,
+**Re-export comparison** (verified 2026-11-22): the same September period exported on 2026-09-08 (28 rows,
 6 `PENDING`) and on 2026-11-22 (full month):
 - All 28 old rows are present in the new export; no row disappeared, none was added inside the old window.
 - All 6 pending rows became `COMPLETED` with the **same `Started Date`, `Amount` and `Fee`** (all SEK).
@@ -73,7 +75,8 @@ Identical purchases do happen: two `-38.00` transit tickets on the same day, tol
 `Started Date` time.
 
 No owner, account number or IBAN appears anywhere in the file: which person/account it belongs to must come
-from ingest configuration (e.g. `account add revolut-<person> --type revolut` one time, then `export add --account revolut-<person> file.csv`).
+from ingest configuration (e.g. `account add revolut-<person> --type revolut` one time, then
+`export add --account revolut-<person> --from 2026-10-01 --to 2026-10-31 file.csv`).
 
 Example (made up):
 ```csv
@@ -86,7 +89,7 @@ Card Payment,Current,2026-10-11 15:15:58,2026-10-14 11:06:23,Software Co,-153.21
 
 ## SEB credit card — transactions XLSX ("Transaktionsexport")
 
-- Export: SEB Kort / Mitt Kort web → transactions → export for a date range. Filename
+- Export: SEB Kort / Mitt Kort web → transactions → export for a period. Filename
   `transactions-<to>-to-<from>.xlsx`. One sheet, `Transaktioner`.
 - Real Excel types: dates are datetime cells (`yyyy-mm-dd`), amounts are numeric cells. **Amounts come back as
   floats** (`5595.030000000001`) — round to 2 places / convert via `Decimal(str(round(x, 2)))` at the edge.
@@ -155,7 +158,7 @@ order. The cardholder name stays out of the key.
 holder. The masked card number (last 4) is the stable key; the name is a label.
 
 Edge cases seen in November: the "other events" section can be empty (only its summary line appears, when no
-payment fell in the range); `City` can be a placeholder like `X`; purchases abroad (a hotel booked via an
+payment fell in the period); `City` can be a placeholder like `X`; purchases abroad (a hotel booked via an
 Amsterdam site, a Copenhagen attraction) were charged **in SEK** with `Foreign amount = 0` — so "abroad" does
 not imply a foreign currency.
 
@@ -196,9 +199,9 @@ and rate; check an export covering September to confirm `Valuta`/`Utl. belopp` a
 
 ## SEB debit account — transactions CSV ("kontoutdrag")
 
-- Export: internet bank → account → transactions → export, **arbitrary date range**. Filename
-  `kontoutdrag <YYYYMMDD-HHMM>.csv` (export time, not period). SEB offers this for the debit account only —
-  there is no equivalent for the credit card (use the XLSX there).
+- Export: internet bank → account → transactions → export, **any period**. Filename
+  `kontoutdrag <YYYYMMDD-HHMM>.csv` (export time, not period, so the owner always types the period). SEB offers
+  this for the debit account only — there is no equivalent for the credit card (use the XLSX there).
 - **UTF-8 with BOM** (`EF BB BF`; strip it or the first header becomes `﻿Booking date`), `;` delimiter,
   `\n` line endings, `.` decimal point with **3 decimals** (`-849.000`), no thousands separator.
 - English headers even though the content is Swedish. **Rows are newest first.**
@@ -259,7 +262,7 @@ Superseded by the CSV export above; kept for reference.
 - **Account ≠ person**: a credit account is shared, a card belongs to a person, a Revolut account belongs to
   one person who is not named in the file. See "Open questions".
 
-- **No source has a transaction ID.** With arbitrary, overlapping export ranges this is the core of the
+- **No source has a transaction ID.** With arbitrary, overlapping export periods this is the core of the
   dedup decision (D14):
   - Two genuinely identical purchases (same day, merchant, amount — two coffees) are normal. A key of
     date + text + amount alone would merge them.
@@ -275,9 +278,9 @@ Superseded by the CSV export above; kept for reference.
   - Recent rows may still change, but only in Revolut (`PENDING` rows). SEB credit exports only posted
     rows. Exporting only up to a few days ago, or skipping/replacing pending rows, avoids keys that later
     shift.
-  - The flip side of SEB hiding reserved purchases: **re-exporting a range already ingested can contain
+  - The flip side of SEB hiding reserved purchases: **re-exporting a period already ingested can contain
     new rows** (a purchase dated the 21st that got posted after the first export). So idempotency must work
-    per row, not per file — "skip this file, I've seen this date range" would lose them.
+    per row, not per file — "skip this file, I've seen this period" would lose them.
 
 ## Open questions
 

@@ -56,6 +56,11 @@ MIGRATIONS: tuple[str, ...] = (
         merchant_id INTEGER NOT NULL REFERENCES merchants (id) ON DELETE CASCADE
     );
     """,
+    """
+    ALTER TABLE exports ADD COLUMN first_day TEXT;
+    ALTER TABLE exports ADD COLUMN last_day TEXT
+        CHECK ((first_day IS NULL) = (last_day IS NULL));
+    """,
 )
 """Scripts in version order. The script at index 0 is version 1.
 

@@ -269,7 +269,9 @@ class IngestService:
         reader = self._readers[self._registered_account(account).type]
         return reader.period_from_name(name)
 
-    def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
+    def ingest(
+        self, export: BinaryIO, name: str, account: str, period: Period
+    ) -> IngestReport:
         """Read one export, and store the export and its transactions.
 
         The type of the account tells which export reader reads the export.
@@ -277,8 +279,12 @@ class IngestService:
 
         The service reads all exports before it stores anything. Thus a bad
         export changes nothing. The register identifies the export by the
-        SHA-256 hash of its bytes. An ingest of a stored export changes
-        nothing.
+        SHA-256 hash of its bytes. An ingest of a stored export replaces its
+        period and changes nothing else. Thus the owner can correct a period.
+
+        The transactions can be outside the period, and this is not an error.
+        For example, a Revolut export can have a transaction that started on
+        the day before the first day.
 
         If two exports give the same transaction with different values, the
         export that is later in the register gives the stored values.
@@ -290,6 +296,7 @@ class IngestService:
             name: The name of the export file, without its folder.
             account: The name of the account that all transactions of the
                 export belong to. It must be registered.
+            period: The period of the export, as the owner gives it.
 
         Returns:
             The report of this ingest. It counts only the transactions of this
@@ -318,10 +325,16 @@ class IngestService:
                 if stored.sha256 == sha256:
                     if stored.account != account:
                         raise ExportAccountError(stored, account)
-                    return self._report_stored(reader.read(content, stored))
+                    report = self._report_stored(reader.read(content, stored))
+                    change.set_period(sha256, period)
+                    return report
 
             ingested_export = IngestedExport(
-                sha256=sha256, name=name, ingested_at=self._clock(), account=account
+                sha256=sha256,
+                name=name,
+                ingested_at=self._clock(),
+                account=account,
+                period=period,
             )
             from_export = reader.read(content, ingested_export)
             transactions = deduplicate(

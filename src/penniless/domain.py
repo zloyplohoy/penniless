@@ -442,7 +442,7 @@ class Account:
 
 @dataclass(frozen=True, slots=True)
 class Period:
-    """The days that an export covers.
+    """The days that the owner asked the bank for in an export.
 
     Attributes:
         first_day: The first day of the period.
@@ -482,12 +482,15 @@ class IngestedExport:
             belong to. The person who ingests the export gives it, because an
             export does not always name its account. The type of the account
             tells which export reader reads the export.
+        period: The period of the export. It is None only for an export that
+            was ingested before the app stored periods.
     """
 
     sha256: str
     name: str
     ingested_at: datetime
     account: str
+    period: Period | None
 
     def __post_init__(self) -> None:
         """Check the fields. Reject a value that is not valid.

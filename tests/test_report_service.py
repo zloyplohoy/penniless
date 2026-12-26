@@ -38,6 +38,7 @@ EXPORT = IngestedExport(
     name="export.csv",
     ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
     account="account-a",
+    period=None,
 )
 
 

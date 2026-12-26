@@ -15,6 +15,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
     TransferPair,
@@ -85,6 +86,8 @@ class SQLiteExportChange:
                 content,
             ),
         )
+        if export.period is not None:
+            self.set_period(export.sha256, export.period)
         self.replace_transactions(transactions, pairs)
 
     def replace_transactions(
@@ -171,6 +174,18 @@ class SQLiteExportChange:
         )
         self.replace_transactions(transactions, pairs)
 
+    def set_period(self, sha256: str, period: Period) -> None:
+        """Update the first and the last day of the export.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            period: The new period.
+        """
+        self._connection.execute(
+            "UPDATE exports SET first_day = ?, last_day = ? WHERE sha256 = ?",
+            (period.first_day.isoformat(), period.last_day.isoformat(), sha256),
+        )
+
     def remove_export(
         self,
         sha256: str,
@@ -199,9 +214,11 @@ class SQLiteTransactionRepository:
     The repository does not open the file, apply scripts, or close the
     connection. amount holds the number of AMOUNT_QUANTUM steps in the
     transaction amount. export_id and line hold the source row of the
-    transaction. ingested_at holds ISO 8601 text in UTC. content holds the
-    bytes of the export file. transfers holds the ids of the outgoing and the
-    incoming transaction of each transfer link.
+    transaction. ingested_at holds ISO 8601 text in UTC. first_day and
+    last_day hold the period as ISO 8601 text, or NULL for an export from
+    before periods were stored. content holds the bytes of the export file.
+    transfers holds the ids of the outgoing and the incoming transaction of
+    each transfer link.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -333,7 +350,8 @@ class SQLiteTransactionRepository:
     def list_exports(self) -> tuple[IngestedExport, ...]:
         """Build an IngestedExport for each row of the exports table, oldest first.
 
-        ingested_at comes back from ISO text, in UTC.
+        ingested_at comes back from ISO text, in UTC. The period comes back
+        from the two ISO texts, or as None if they are NULL.
 
         Returns:
             The stored exports, in insert order.
@@ -344,7 +362,7 @@ class SQLiteTransactionRepository:
         with storage_failures("read the exports"):
             result = self._connection.execute(
                 """
-                SELECT sha256, name, ingested_at, account
+                SELECT sha256, name, ingested_at, account, first_day, last_day
                 FROM exports
                 ORDER BY id
                 """
@@ -355,8 +373,14 @@ class SQLiteTransactionRepository:
                 name=name,
                 ingested_at=datetime.fromisoformat(ingested_at),
                 account=account,
+                period=None
+                if first_day is None
+                else Period(
+                    first_day=date.fromisoformat(first_day),
+                    last_day=date.fromisoformat(last_day),
+                ),
             )
-            for sha256, name, ingested_at, account in result
+            for sha256, name, ingested_at, account, first_day, last_day in result
         )
 
     def export_content(self, sha256: str) -> bytes:

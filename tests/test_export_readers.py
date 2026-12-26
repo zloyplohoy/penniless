@@ -74,6 +74,7 @@ EXPORT = IngestedExport(
     name="export",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account="account",
+    period=None,
 )
 
 

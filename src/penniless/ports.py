@@ -108,6 +108,21 @@ class ExportChange(Protocol):
         """
         ...
 
+    def set_period(self, sha256: str, period: Period) -> None:
+        """Give a stored export a period, in place of the one it has.
+
+        All else stays as it is, also the place of the export in the order of
+        ``list_exports``.
+
+        Args:
+            sha256: The SHA-256 hash of a stored export.
+            period: The new period.
+
+        Raises:
+            StorageError: If the storage fails for a reason outside the app.
+        """
+        ...
+
     def remove_export(
         self,
         sha256: str,

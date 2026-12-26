@@ -137,6 +137,7 @@ def make_export() -> IngestedExport:
         name="revolut-export.csv",
         ingested_at=datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
         account="revolut-a",
+        period=None,
     )
 
 

@@ -49,6 +49,7 @@ EXPORT = IngestedExport(
     name="transactions-2026-11-22-to-2026-10-01.xlsx",
     ingested_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
     account=ACCOUNT,
+    period=None,
 )
 SHEET = "xl/worksheets/sheet1.xml"
 
