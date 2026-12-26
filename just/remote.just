@@ -31,9 +31,11 @@ check:
     @error=$(ssh -o ConnectTimeout=10 {{ quote(ssh_address) }} true 2>&1) || just remote _fail {{ quote('No SSH connection to ' + ssh_address + ': ') }}"$(printf %s "$error" | tr -d '\r' | tail -n 1)"
     @just remote _ok {{ quote('Connected to ' + ssh_address) }}
 
-# Install the app, or update it, and serve it with HTTPS. It needs the secret godaddy
-install: check _build
-    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{ quote(ssh_address + ',') }} --extra-vars {{ quote('domain=' + remote_host) }} install.yml
+# Prepare the Pi, deploy the app, serve it with HTTPS, and turn on the backups. It needs the secret godaddy
+install: check _build-app _build-caddy (_playbook 'install.yml')
+
+# Update only the app. The Pi must be installed
+deploy: check _build-app (_playbook 'deploy.yml')
 
 # Make the private key that opens the backups
 create-key: (_ssh 'sudo -u penniless env ' + database + ' ' + penniless + ' backup key')
@@ -67,9 +69,15 @@ _store name ask: (_ssh 'sudo bash -c ' + quote('mkdir -p -m 700 ' + secrets + ' 
 # Run a backup command with the Google login, which only systemd can decrypt
 _backup command: (_ssh 'sudo systemd-run --quiet --pty --wait --collect --uid=penniless --setenv=' + database + ' --property=LoadCredentialEncrypted=google:' + secrets + '/google ' + penniless + ' backup ' + command)
 
-# Build the package and Caddy, and list the locked versions of the packages that the app needs
-_build:
+_playbook file:
+    uv run --quiet --group deploy ansible-playbook --ask-become-pass --inventory {{ quote(ssh_address + ',') }} --extra-vars {{ quote('domain=' + remote_host) }} {{ quote(file) }}
+
+# Build the package, and list the locked versions of the packages that the app needs
+_build-app:
     just css
     uv build --quiet --wheel --clear --out-dir build/app ..
     uv export --quiet --locked --no-dev --no-emit-project --output-file build/app/requirements.txt
+
+# Build Caddy with the GoDaddy module
+_build-caddy:
     cd caddy && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 {{ go }} build -o ../build/caddy .

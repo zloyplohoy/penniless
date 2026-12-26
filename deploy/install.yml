@@ -1,12 +1,9 @@
-- name: Install or update Penniless
+- name: Prepare the Pi for the app
   hosts: all
   become: true
   gather_facts: false
   vars:
-    ansible_python_interpreter: /usr/bin/python3
     uv_version: 0.14.0
-    data: /var/lib/penniless
-    secrets: /etc/credstore.encrypted
   tasks:
     - name: Find the GoDaddy key
       ansible.builtin.stat:
@@ -38,28 +35,6 @@
         - { path: /opt/penniless-package, owner: root, mode: "0755" }
         - { path: /opt/penniless-caddy, owner: root, mode: "0755" }
 
-    - name: Find what the backup needs
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - "{{ data }}/backup-key.pub"
-        - "{{ secrets }}/google"
-        - "{{ secrets }}/alert"
-      register: backup_needs
-
-    - name: Find the backup service of an earlier installation
-      ansible.builtin.stat:
-        path: /etc/systemd/system/penniless-backup.service
-      register: backup_service
-
-    - name: Back up before the update
-      ansible.builtin.systemd_service:
-        name: penniless-backup.service
-        state: started
-      when: backup_service.stat.exists and backup_can_run
-      vars: &backup_can_run
-        backup_can_run: "{{ backup_needs.results | map(attribute='stat.exists') is all }}"
-
     - name: Install uv for all users
       ansible.builtin.unarchive:
         src: https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-aarch64-unknown-linux-gnu.tar.gz
@@ -69,37 +44,15 @@
         group: root
         extra_opts: [--strip-components=1]
 
-    - name: Create the environment of the app, with its own Python
-      ansible.builtin.command:
-        cmd: /usr/local/bin/uv venv --managed-python --python 3.14 /opt/penniless
-        creates: /opt/penniless/bin/python
-      environment:
-        UV_PYTHON_INSTALL_DIR: /opt/uv-python
+- name: Deploy the app
+  import_playbook: deploy.yml
 
-    - name: Copy the app
-      ansible.builtin.copy:
-        src: build/app/
-        dest: /opt/penniless-package/
-        mode: "0644"
-
-    - name: Stop the web app and the backup timer
-      ansible.builtin.systemd_service:
-        name: "{{ item }}"
-        state: stopped
-      loop: [penniless-web.service, penniless-backup.timer]
-      when: backup_service.stat.exists
-
-    - name: Install the app with the locked versions of its packages
-      ansible.builtin.command: >-
-        /usr/local/bin/uv pip install --python /opt/penniless/bin/python --compile-bytecode
-        {{ item }}
-      loop:
-        - --require-hashes --requirements /opt/penniless-package/requirements.txt
-        - --no-deps --reinstall {{ lookup('fileglob', 'build/app/*.whl') | basename }}
-      args:
-        chdir: /opt/penniless-package
-      changed_when: true
-
+# After the app, because the backup before an update must use the old service with the old app
+- name: Serve the app with HTTPS and back it up
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
     - name: Copy Caddy and its configuration
       ansible.builtin.copy:
         src: "{{ item.src }}"
@@ -115,31 +68,17 @@
         dest: /etc/systemd/system/
         mode: "0644"
 
-    - name: Copy the other services
+    - name: Copy the service and the timer of the backup
       ansible.builtin.copy:
         src: units/{{ item }}
         dest: /etc/systemd/system/
         mode: "0644"
-      loop: [penniless-web.service, penniless-backup.service, penniless-backup.timer]
-
-    - name: Start the web app
-      ansible.builtin.systemd_service:
-        name: penniless-web.service
-        daemon_reload: true
-        enabled: true
-        state: restarted
-
-    - name: Wait until the web app answers
-      ansible.builtin.uri:
-        url: http://127.0.0.1:8000/
-      register: answer
-      until: answer is success
-      retries: 15
-      delay: 2
+      loop: [penniless-backup.service, penniless-backup.timer]
 
     - name: Start Caddy
       ansible.builtin.systemd_service:
         name: penniless-caddy.service
+        daemon_reload: true
         enabled: true
         state: restarted
 
@@ -157,11 +96,9 @@
         enabled: true
         state: started
       when: backup_can_run
-      vars: *backup_can_run
 
     - name: Tell the result
       ansible.builtin.debug:
         msg: >-
           https://{{ domain }} works. The nightly backup is
           {{ 'on' if backup_can_run else 'off, because a key or a secret is missing' }}.
-      vars: *backup_can_run

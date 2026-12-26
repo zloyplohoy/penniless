@@ -1,0 +1,5 @@
+ansible_python_interpreter: /usr/bin/python3
+data: /var/lib/penniless
+secrets: /etc/credstore.encrypted
+# deploy.yml registers backup_needs. install.yml imports it, so it can use the result too
+backup_can_run: "{{ backup_needs.results | map(attribute='stat.exists') is all }}"
