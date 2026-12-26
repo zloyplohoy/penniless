@@ -1,7 +1,7 @@
 """Tests that hold for each adapter of the ExportReader port."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import permutations
 from pathlib import Path
 
@@ -11,7 +11,7 @@ from seb_credit_workbook import FIXTURE_ROWS, xlsx
 from penniless.adapters.driven.revolut_export_reader import RevolutExportReader
 from penniless.adapters.driven.seb_credit_export_reader import SebCreditExportReader
 from penniless.adapters.driven.seb_debit_export_reader import SebDebitExportReader
-from penniless.domain import IngestedExport
+from penniless.domain import IngestedExport, Period
 from penniless.ports import ExportReader, InvalidExportError
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -113,3 +113,34 @@ def test_rejects_an_export_of_another_account_type(
 
     assert excinfo.value.account_type is source.reader.account_type
     assert excinfo.value.line is None
+
+
+OCTOBER = Period(date(2026, 10, 1), date(2026, 10, 31))
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "period"),
+    [
+        ("revolut", "account-statement_2026-10-01_2026-10-31_en-us_a1.csv", OCTOBER),
+        ("revolut", "account-statement_2026-10-01_2026-10-31_sv_a1 (1).csv", OCTOBER),
+        ("revolut", "5C1D7A20-3B4E-4F6A-9D8C-0A1B2C3D4E5F.csv", None),
+        ("revolut", "account-statement_2026-10-31_2026-10-01_en-us_a1.csv", None),
+        ("revolut", "account-statement_2026-02-01_2026-02-30_en-us_a1.csv", None),
+        ("revolut", "transactions-2026-10-31-to-2026-10-01.xlsx", None),
+        ("seb-credit", "transactions-2026-10-31-to-2026-10-01.xlsx", OCTOBER),
+        ("seb-credit", "transactions-2026-10-31-to-2026-10-01 (1).xlsx", OCTOBER),
+        ("seb-credit", "transactions-2026-10-01-to-2026-10-31.xlsx", None),
+        ("seb-credit", "transactions-2026-02-30-to-2026-02-01.xlsx", None),
+        ("seb-credit", "transactions.xlsx", None),
+        ("seb-debit", "kontoutdrag 20261101-0900.csv", None),
+    ],
+)
+def test_reads_the_period_from_the_name_of_the_export(
+    source: str, name: str, period: Period | None
+) -> None:
+    """A name without a period that is valid gives None, and is not an error.
+
+    The name of an SEB credit export has the last day first. The name of an
+    SEB debit export has only the time of the export.
+    """
+    assert SOURCES[source].reader.period_from_name(name) == period

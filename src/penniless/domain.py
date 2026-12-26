@@ -441,6 +441,33 @@ class Account:
 
 
 @dataclass(frozen=True, slots=True)
+class Period:
+    """The days that an export covers.
+
+    Attributes:
+        first_day: The first day of the period.
+        last_day: The last day of the period. It is part of the period, so a
+            period of one day has the same first and last day.
+    """
+
+    first_day: date
+    last_day: date
+
+    def __post_init__(self) -> None:
+        """Check the order of the days.
+
+        Raises:
+            ValueError: If the last day is before the first day. The owner
+                gives the days, so the message is for the owner.
+        """
+        if self.last_day < self.first_day:
+            raise ValueError(
+                "period must not end before it starts, got"
+                f" {self.first_day} to {self.last_day}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class IngestedExport:
     """One export file that the app ingested.
 

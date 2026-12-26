@@ -14,6 +14,7 @@ from penniless.domain import (
     IngestedExport,
     Kind,
     MerchantList,
+    Period,
     Transaction,
     TransferPair,
 )
@@ -540,6 +541,22 @@ class ExportReader(Protocol):
     @property
     def account_type(self) -> AccountType:
         """The type of the accounts whose exports this export reader reads."""
+        ...
+
+    def period_from_name(self, name: str) -> Period | None:
+        """Read the period of an export from its file name.
+
+        How a source names its files is a rule of the source. The period is
+        only a suggestion for the owner, so a name without one is not an error.
+
+        Args:
+            name: The name of the export file, without its folder.
+
+        Returns:
+            The period, or ``None`` if the name does not have a period that is
+            valid. The owner or a browser can change a name, and a source can
+            leave the period out of it.
+        """
         ...
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:

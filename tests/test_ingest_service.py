@@ -25,6 +25,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
     TransferPair,
@@ -67,12 +68,22 @@ def make_transaction(identity_key: str = "key-1") -> Transaction:
     )
 
 
+class PeriodlessReader:
+    """The part of a stub reader that finds no period in a name."""
+
+    @staticmethod
+    def period_from_name(name: str) -> Period | None:
+        """Give no period."""
+        return None
+
+
 class StubExportReader:
     """Give fixed transactions or raise a fixed error, and record each call.
 
     This class implements the `ExportReader` port. A test sets
     `given_transactions` or `error` before it calls the service. The stub
-    records the bytes of the export, but does not parse them. As the port
+    records the bytes of the export, but does not parse them. It finds a
+    period only in the names in `given_periods`. As the port
     tells, the source row of each transaction it gives has the sha256 of the
     export that it gets. The line of the source stays as the test set it.
     """
@@ -85,8 +96,13 @@ class StubExportReader:
         """
         self.account_type = account_type
         self.given_transactions: tuple[Transaction, ...] = ()
+        self.given_periods: dict[str, Period] = {}
         self.error: InvalidExportError | None = None
         self.received: list[tuple[bytes, IngestedExport]] = []
+
+    def period_from_name(self, name: str) -> Period | None:
+        """Give the period that the test set for the name, or None."""
+        return self.given_periods.get(name)
 
     def read(self, content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
         """Record the call. Then raise the error, if set, or give the transactions.
@@ -285,6 +301,24 @@ def test_ingest_gives_the_export_to_the_reader_of_the_account_type(
     }
 
 
+def test_suggest_period_asks_the_reader_of_the_account_type(
+    repository: TransactionRepository,
+) -> None:
+    """The rule for a file name belongs to one source.
+
+    An account that is not registered has no type, so no reader can answer.
+    """
+    readers = stub_readers()
+    october = Period(date(2026, 10, 1), date(2026, 10, 31))
+    readers[AccountType.SEB_CREDIT].given_periods = {NAME: october}
+    service = IngestService(tuple(readers.values()), repository, lambda: NOW)
+
+    assert service.suggest_period(NAME, CARD.name) == october
+    assert service.suggest_period(NAME, ACCOUNT) is None
+    with pytest.raises(UnknownAccountError):
+        service.suggest_period(NAME, "revolut-b")
+
+
 def test_the_same_export_for_another_account_changes_nothing(
     service: IngestService, reader: StubExportReader, repository: TransactionRepository
 ) -> None:
@@ -452,7 +486,7 @@ def test_rebuild_stores_the_transfers_again(
     assert repository.list_transfers() == (top_up,)
 
 
-class DecodingReader:
+class DecodingReader(PeriodlessReader):
     """Give one transaction whose description is the whole export as text.
 
     This class implements the `ExportReader` port. Two readers with different
@@ -492,7 +526,7 @@ def test_a_rebuild_applies_a_fix_in_the_decoding_to_a_stored_export(
     assert [t.description for t in repository.list_all()] == ["Café"]
 
 
-class LineReader:
+class LineReader(PeriodlessReader):
     """Make one transaction from each line ``key;amount;description``.
 
     This class implements the `ExportReader` port. A test writes each export

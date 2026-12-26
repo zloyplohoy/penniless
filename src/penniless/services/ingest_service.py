@@ -11,6 +11,7 @@ from penniless.domain import (
     Account,
     AccountType,
     IngestedExport,
+    Period,
     Transaction,
     TransferPair,
     deduplicate,
@@ -247,6 +248,26 @@ class IngestService:
         if registered.type is not account_type:
             raise AccountTypeError(registered, account_type)
         return added
+
+    def suggest_period(self, name: str, account: str) -> Period | None:
+        """Give the period that the name of an export file tells.
+
+        It is a suggestion for the owner, who can give a different period.
+
+        Args:
+            name: The name of the export file, without its folder.
+            account: The name of the account of the export. Its type tells how
+                the source names its files.
+
+        Returns:
+            The period, or None if the name tells none.
+
+        Raises:
+            UnknownAccountError: If the account is not registered.
+            StorageError: If the repository cannot read the accounts.
+        """
+        reader = self._readers[self._registered_account(account).type]
+        return reader.period_from_name(name)
 
     def ingest(self, export: BinaryIO, name: str, account: str) -> IngestReport:
         """Read one export, and store the export and its transactions.

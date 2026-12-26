@@ -1,10 +1,11 @@
 """An export reader for the Revolut CSV."""
 
 import csv
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from io import BytesIO, TextIOWrapper
@@ -15,12 +16,16 @@ from penniless.domain import (
     AMOUNT_QUANTUM,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
 )
 from penniless.ports import InvalidExportError
 
 _ACCOUNT_TYPE = AccountType.REVOLUT
+_EXPORT_NAME = re.compile(
+    r"account-statement_(?P<first_day>\d{4}-\d\d-\d\d)_(?P<last_day>\d{4}-\d\d-\d\d)_"
+)
 _ENCODING = "utf-8"
 _REQUIRED_COLUMNS = (
     "Type",
@@ -71,6 +76,28 @@ class RevolutExportReader:
     """
 
     account_type = _ACCOUNT_TYPE
+
+    @staticmethod
+    def period_from_name(name: str) -> Period | None:
+        """Read the period from ``account-statement_<first day>_<last day>_...``.
+
+        Args:
+            name: The name of the export file. Revolut also gives names
+                without a period, for example a UUID.
+
+        Returns:
+            The period, or None if the name has no valid period.
+        """
+        match = _EXPORT_NAME.match(name)
+        if match is None:
+            return None
+        try:
+            return Period(
+                first_day=date.fromisoformat(match["first_day"]),
+                last_day=date.fromisoformat(match["last_day"]),
+            )
+        except ValueError:
+            return None
 
     @staticmethod
     def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:

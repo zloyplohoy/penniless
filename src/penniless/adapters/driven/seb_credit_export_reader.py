@@ -18,12 +18,16 @@ from penniless.domain import (
     AMOUNT_QUANTUM,
     AccountType,
     IngestedExport,
+    Period,
     SourceRow,
     Transaction,
 )
 from penniless.ports import InvalidExportError
 
 _ACCOUNT_TYPE = AccountType.SEB_CREDIT
+_EXPORT_NAME = re.compile(
+    r"transactions-(?P<last_day>\d{4}-\d\d-\d\d)-to-(?P<first_day>\d{4}-\d\d-\d\d)\b"
+)
 _SHEET_NAMES = ("Transaktioner", "Transactions")
 _TITLES = ("Transaktionsexport", "Transactions Export")
 _DATA_COLUMNS = "ABCDEFG"
@@ -101,6 +105,27 @@ class SebCreditExportReader:
     """
 
     account_type = _ACCOUNT_TYPE
+
+    @staticmethod
+    def period_from_name(name: str) -> Period | None:
+        """Read the period from ``transactions-<last day>-to-<first day>.xlsx``.
+
+        Args:
+            name: The name of the export file. SEB puts the last day first.
+
+        Returns:
+            The period, or None if the name has no valid period.
+        """
+        match = _EXPORT_NAME.match(name)
+        if match is None:
+            return None
+        try:
+            return Period(
+                first_day=date.fromisoformat(match["first_day"]),
+                last_day=date.fromisoformat(match["last_day"]),
+            )
+        except ValueError:
+            return None
 
     @staticmethod
     def read(content: bytes, export: IngestedExport) -> tuple[Transaction, ...]:
