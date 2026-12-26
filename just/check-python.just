@@ -10,26 +10,33 @@ suppression_comment := '#.*(' + lint_suppression + '|' + format_suppression + '|
 # Check the Python code
 [arg('verbose', long, value='true')]
 [parallel]
-python verbose='false': (_python-uv-check verbose) (_python-ruff-check verbose) (_python-ruff-format verbose) (_python-import-linter verbose) (_python-no-suppressions verbose) (_python-coverage verbose) (_python-uv-audit verbose)
+python verbose='false': (python-uv-check verbose) (python-ruff-check verbose) (python-ruff-format verbose) (python-import-linter verbose) (python-no-suppressions verbose) (python-coverage verbose) (python-uv-audit verbose)
 
-_python-uv-check verbose='false': (_sync verbose)
-    @just _step {{ verbose }} {{ recipe_name() }} uv check --no-sync
+[private]
+python-uv-check verbose='false': (sync verbose)
+    @just step {{ verbose }} {{ recipe_name() }} uv check --no-sync
 
-_python-ruff-check verbose='false': (_sync verbose)
-    @just _step {{ verbose }} {{ recipe_name() }} uv run --no-sync ruff check
+[private]
+python-ruff-check verbose='false': (sync verbose)
+    @just step {{ verbose }} {{ recipe_name() }} uv run --no-sync ruff check
 
-_python-ruff-format verbose='false': (_sync verbose)
-    @just _step {{ verbose }} {{ recipe_name() }} uv run --no-sync ruff format --check
+[private]
+python-ruff-format verbose='false': (sync verbose)
+    @just step {{ verbose }} {{ recipe_name() }} uv run --no-sync ruff format --check
 
-_python-import-linter verbose='false': (_sync verbose)
-    @just _step {{ verbose }} {{ recipe_name() }} uv run --no-sync lint-imports
+[private]
+python-import-linter verbose='false': (sync verbose)
+    @just step {{ verbose }} {{ recipe_name() }} uv run --no-sync lint-imports
 
-_python-no-suppressions verbose='false':
-    @just _step {{ verbose }} {{ recipe_name() }} sh -c {{ quote("git grep --untracked -n -E '" + suppression_comment + "' -- '*.py'; [ $? -eq 1 ]") }}
+[private]
+python-no-suppressions verbose='false':
+    @just step {{ verbose }} {{ recipe_name() }} sh -c {{ quote("git grep --untracked -n -E '" + suppression_comment + "' -- '*.py'; [ $? -eq 1 ]") }}
 
-_python-coverage verbose='false': (_sync verbose) (css verbose)
-    @just _step {{ verbose }} {{ recipe_name() }} sh -c 'uv run --no-sync coverage run -m pytest -q --no-header && uv run --no-sync coverage report'
+[private]
+python-coverage verbose='false': (sync verbose) (css verbose)
+    @just step {{ verbose }} {{ recipe_name() }} sh -c 'uv run --no-sync coverage run -m pytest -q --no-header && uv run --no-sync coverage report'
 
 # Find known vulnerabilities in the dependencies. Needs the network
-_python-uv-audit verbose='false':
-    @just _step {{ verbose }} {{ recipe_name() }} uv audit --locked
+[private]
+python-uv-audit verbose='false':
+    @just step {{ verbose }} {{ recipe_name() }} uv audit --locked

@@ -16,5 +16,6 @@ import 'check-python.just'
 all verbose='false': (ansible verbose) (git verbose) (html verbose) (just verbose) (python verbose)
 
 # Install all tools once, before the parallel steps, so that no step changes the environment of another
-_sync verbose='false':
-    @just _step {{ verbose }} {{ recipe_name() }} uv sync --quiet --locked --all-groups
+[private]
+sync verbose='false':
+    @just step {{ verbose }} {{ recipe_name() }} uv sync --quiet --locked --all-groups

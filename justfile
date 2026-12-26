@@ -4,7 +4,8 @@ set positional-arguments
 # Load .env for all recipes, also for those in modules
 set dotenv-load
 
-_default:
+[private]
+default:
     @just --list --unsorted
 
 alias p := penniless
@@ -52,8 +53,9 @@ build: css
 # Run one step of a check, and show its status, or also its output. Steps run at the same time, and cat writes the
 # report in one piece, but printf writes each line separately
 [no-exit-message]
+[private]
 [script('sh')]
-_step verbose name +command:
+step verbose name +command:
     verbose=$1 name=$2
     shift 2
     if output=$("$@" 2>&1); then code=0 status=OK color='{{ GREEN }}'; else code=1 status=FAIL color='{{ RED }}'; fi
