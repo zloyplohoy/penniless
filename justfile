@@ -16,6 +16,7 @@ mod remote 'just/remote.just'
 [group('quality')]
 mod check 'just/check.just'
 
+import 'just/_config.just'
 import 'just/_module.just'
 import 'just/_web.just'
 
@@ -41,7 +42,7 @@ sample *args: css
 format:
     uv run ruff format
     @# djlint exits with 1 when it changes a file, so check the result
-    uv run djlint --reformat --quiet {{ web }}/templates || uv run djlint --check --quiet {{ web }}/templates
+    uv run djlint --reformat --quiet {{ web_dir }}/templates || uv run djlint --check --quiet {{ web_dir }}/templates
     for file in justfile just/*.just; do just --fmt --quiet --justfile "$file" || exit 1; done
 
 # Build the package in dist/, with the stylesheet that git ignores

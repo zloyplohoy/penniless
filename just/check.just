@@ -1,6 +1,5 @@
 set working-directory := '..'
 
-import '_web.just'
 import 'check-ansible.just'
 import 'check-git.just'
 import 'check-html.just'

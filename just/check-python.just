@@ -1,3 +1,5 @@
+import '_web.just'
+
 lint_suppression := 'noqa'
 format_suppression := '(fmt|isort): *(off|on|skip)'
 type_check_suppression := '(type|ty|pyright|mypy): *ignore'
