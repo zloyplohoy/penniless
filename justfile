@@ -27,7 +27,7 @@ sample-server: css
 # Run the quality checks
 mod check 'just/check.just'
 
-# Manage the app on the Raspberry Pi
+# Manage the app on the remote host
 mod remote 'just/remote.just'
 
 [no-exit-message]
