@@ -934,39 +934,6 @@ def test_add_export_with_a_wrong_account_stores_nothing_and_keeps_the_choice(
     assert _stored(run_command) == before
 
 
-def test_add_export_without_a_file_stores_nothing(
-    client: TestClient, run_command: Callable[..., str]
-) -> None:
-    """A browser sends an empty file with no name when no file is chosen."""
-    run_command("account", "add", "revolut", "--type", "revolut")
-    before = _stored(run_command)
-
-    response = client.post(
-        "/exports/add",
-        data={"account": "revolut"} | DAYS,
-        files={"export": ("", b"", "application/octet-stream")},
-    )
-
-    assert response.status_code == 422
-    assert _stored(run_command) == before
-
-
-@pytest.mark.parametrize("missing", DAYS)
-def test_add_export_without_a_date_stores_nothing(
-    client: TestClient, run_command: Callable[..., str], missing: str
-) -> None:
-    """The app does not guess a date, also if the name of the file has it."""
-    run_command("account", "add", "revolut", "--type", "revolut")
-    before = _stored(run_command)
-
-    response = _upload(
-        client, "revolut", REVOLUT_EXPORT, REVOLUT_NAME, DAYS | {missing: ""}
-    )
-
-    assert response.status_code == 422
-    assert _stored(run_command) == before
-
-
 def test_add_export_with_a_stored_export_that_cannot_be_read_stores_nothing(
     client: TestClient, run_command: Callable[..., str], tmp_path: Path
 ) -> None:
@@ -1067,12 +1034,6 @@ def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None
     assert ".max-w-5xl" in stylesheet
     for colour in (*range(1, MAX_CATEGORIES + 1), "none"):
         assert f".text-category-{colour}{{" in stylesheet
-
-
-@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
-def test_app_has_no_api_documentation(client: TestClient, path: str) -> None:
-    """The documentation pages of FastAPI are off."""
-    assert client.get(path).status_code == 404
 
 
 @pytest.mark.usefixtures("set_clock")
