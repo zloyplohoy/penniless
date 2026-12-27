@@ -161,7 +161,7 @@ def web_app(
 ) -> FastAPI:
     """Build the web app, once for each start of the web server.
 
-    The server command calls this. `just dev` gives its name to uvicorn, which can
+    The server command calls this. `just server` gives its name to uvicorn, which can
     then load the code again after a change.
 
     Each request opens the database and closes it, as each command does.

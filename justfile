@@ -8,7 +8,7 @@ set dotenv-load
 default:
     @just --list --unsorted
 
-alias p := penniless
+alias p := cli
 
 # Manage the app on the Raspberry Pi
 mod remote 'just/remote.just'
@@ -21,11 +21,11 @@ import 'just/_web.just'
 
 # Run the command line
 [no-exit-message]
-penniless *args:
+cli *args:
     @uv run penniless "$@"
 
 # Start the web app
-dev: css
+server: css
     uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
 
 # Start the web app with sample data
