@@ -16,7 +16,6 @@ mod remote 'just/remote.just'
 # Run the quality checks
 mod check 'just/check.just'
 
-import 'just/_config.just'
 import 'just/_web.just'
 
 # Run the command line
@@ -32,13 +31,6 @@ server: css
 sample-server: css
     uv run python tests/sample_data.py
     PENNILESS_DATABASE=sandbox/sample.sqlite uv run penniless server --reload
-
-# Format the code
-format:
-    uv run ruff format
-    @# djlint exits with 1 when it changes a file, so check the result
-    uv run djlint --reformat --quiet {{ web_dir }}/templates || uv run djlint --check --quiet {{ web_dir }}/templates
-    for file in justfile just/*.just; do just --fmt --quiet --justfile "$file" || exit 1; done
 
 # Build the package
 build: css
