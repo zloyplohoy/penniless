@@ -26,12 +26,12 @@ cli *args:
 
 # Start the web app
 server: css
-    uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
+    uv run penniless server --reload
 
 # Start the web app with sample data
-sample *args: css
+sample-server: css
     uv run python tests/sample_data.py
-    uv run uvicorn --factory sample_data:sample_app --app-dir tests --host 127.0.0.1 --reload --reload-dir src "$@"
+    PENNILESS_DATABASE=sandbox/sample.sqlite uv run penniless server --reload
 
 # Format the code
 format:

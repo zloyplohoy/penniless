@@ -5,8 +5,8 @@ database always has the current schema, and transactions that the current
 readers and the current core made. No database file is in git.
 
 The tables below are the data. All of it is made up. The dates are fixed, and
-nothing is random, so a test can state a total. `just sample` shows the data in
-the web app.
+nothing is random, so a test can state a total. `just sample-server` shows the
+data in the web app.
 """
 
 import csv
@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from seb_credit_workbook import (
     CARD_1,
@@ -33,16 +32,13 @@ from seb_credit_workbook import (
 
 from penniless.adapters.driven.json_merchant_list import JsonMerchantList
 from penniless.domain import Category, Kind, Merchant, MerchantList, Period
-from penniless.main import main, web_app
-
-if TYPE_CHECKING:
-    from fastapi import FastAPI
+from penniless.main import main
 
 TODAY = date(2026, 10, 15)
-"""The last day of the data, and the date of today for an app that shows it."""
+"""The last day of the data, and the date of today for a test of the web app."""
 
 DATABASE = Path(__file__).parents[1] / "sandbox" / "sample.sqlite"
-"""The file that `just sample` makes. Git ignores the folder."""
+"""The file that `just sample-server` makes. Git ignores the folder."""
 
 MONTHS = tuple(
     date(2025 + number // 12, number % 12 + 1, 1) for number in range(9, 9 + 13)
@@ -383,11 +379,8 @@ def _run(database: Path, *argv: str) -> None:
         raise RuntimeError(f"penniless {' '.join(argv)} gave exit code {exit_code}")
 
 
-def sample_app() -> FastAPI:
-    """Build the web app on the file of `just sample`, on the last day of the data."""
-    return web_app(database_path=DATABASE, today=lambda: TODAY)
-
-
 if __name__ == "__main__":
     DATABASE.unlink(missing_ok=True)
     build(DATABASE)
+    # The web app opens on the current month, which has no sample data
+    print(f"The sample data ends in http://127.0.0.1:8000/?month={TODAY:%Y-%m}")

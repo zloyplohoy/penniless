@@ -104,6 +104,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=8000,
         help="The port of the web app. The default is %(default)s.",
     )
+    server.add_argument(
+        "--reload",
+        action="store_true",
+        help="Start the web app again after each change of its code.",
+    )
     return parser
 
 

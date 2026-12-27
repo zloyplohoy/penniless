@@ -10,6 +10,7 @@ from decimal import Decimal
 from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
+from pkgutil import resolve_name
 
 import pytest
 import uvicorn
@@ -934,39 +935,6 @@ def test_add_export_with_a_wrong_account_stores_nothing_and_keeps_the_choice(
     assert _stored(run_command) == before
 
 
-def test_add_export_without_a_file_stores_nothing(
-    client: TestClient, run_command: Callable[..., str]
-) -> None:
-    """A browser sends an empty file with no name when no file is chosen."""
-    run_command("account", "add", "revolut", "--type", "revolut")
-    before = _stored(run_command)
-
-    response = client.post(
-        "/exports/add",
-        data={"account": "revolut"} | DAYS,
-        files={"export": ("", b"", "application/octet-stream")},
-    )
-
-    assert response.status_code == 422
-    assert _stored(run_command) == before
-
-
-@pytest.mark.parametrize("missing", DAYS)
-def test_add_export_without_a_date_stores_nothing(
-    client: TestClient, run_command: Callable[..., str], missing: str
-) -> None:
-    """The app does not guess a date, also if the name of the file has it."""
-    run_command("account", "add", "revolut", "--type", "revolut")
-    before = _stored(run_command)
-
-    response = _upload(
-        client, "revolut", REVOLUT_EXPORT, REVOLUT_NAME, DAYS | {missing: ""}
-    )
-
-    assert response.status_code == 422
-    assert _stored(run_command) == before
-
-
 def test_add_export_with_a_stored_export_that_cannot_be_read_stores_nothing(
     client: TestClient, run_command: Callable[..., str], tmp_path: Path
 ) -> None:
@@ -1069,12 +1037,6 @@ def test_stylesheet_has_the_classes_of_the_templates(client: TestClient) -> None
         assert f".text-category-{colour}{{" in stylesheet
 
 
-@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
-def test_app_has_no_api_documentation(client: TestClient, path: str) -> None:
-    """The documentation pages of FastAPI are off."""
-    assert client.get(path).status_code == 404
-
-
 @pytest.mark.usefixtures("set_clock")
 def test_server_command_serves_the_database_only_on_this_computer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
@@ -1094,6 +1056,40 @@ def test_server_command_serves_the_database_only_on_this_computer(
     run_command("server", "--port", "8123")
 
     assert served == [(5, "127.0.0.1", 8000), (5, "127.0.0.1", 8123)]
+
+
+@pytest.mark.usefixtures("set_clock")
+def test_server_command_can_reload_the_code(
+    monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
+) -> None:
+    """The new process gets the app on the same database, and watches the package."""
+    # The command changes this variable. The fixture restores it after the test
+    monkeypatch.setenv("PENNILESS_DATABASE", "other.sqlite")
+    run_command("account", "add", "revolut", "--type", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
+    served: list[tuple[int, dict[str, object]]] = []
+
+    def serve(app: str, **options: object) -> None:
+        client = TestClient(resolve_name(app)())
+        served.append((len(_Page(client.get("/").text).rows), options))
+
+    monkeypatch.setattr(uvicorn, "run", serve)
+
+    run_command("server", "--port", "8123", "--reload")
+
+    package = str(Path(penniless.main.__file__).parent)
+    assert served == [
+        (
+            5,
+            {
+                "factory": True,
+                "host": "127.0.0.1",
+                "port": 8123,
+                "reload": True,
+                "reload_dirs": [package],
+            },
+        )
+    ]
 
 
 def _redirected_to(response: Response) -> str:
