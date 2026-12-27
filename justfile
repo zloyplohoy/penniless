@@ -8,12 +8,6 @@ set dotenv-load
 default:
     @just --list --unsorted
 
-# Manage the app on the Raspberry Pi
-mod remote 'just/remote.just'
-
-# Run the quality checks
-mod check 'just/check.just'
-
 import 'just/_web.just'
 
 # Run the command line
@@ -29,6 +23,12 @@ server: css
 sample-server: css
     uv run python tests/sample_data.py
     PENNILESS_DATABASE=sandbox/sample.sqlite uv run penniless server --reload
+
+# Run the quality checks
+mod check 'just/check.just'
+
+# Manage the app on the Raspberry Pi
+mod remote 'just/remote.just'
 
 [no-exit-message]
 [private]
