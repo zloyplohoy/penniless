@@ -8,9 +8,9 @@ set dotenv-load
 default:
     @just --list --unsorted
 
-alias p := penniless
+alias p := cli
 
-# Install the app on a Raspberry Pi and use it there
+# Manage the app on the Raspberry Pi
 mod remote 'just/remote.just'
 
 # Run the quality checks
@@ -19,33 +19,28 @@ mod check 'just/check.just'
 import 'just/_config.just'
 import 'just/_web.just'
 
-# Run the command line. A relative path starts at the project root
-[group('app')]
+# Run the command line
 [no-exit-message]
-penniless *args:
+cli *args:
     @uv run penniless "$@"
 
-# Start the web app on this computer, and start it again when the code changes
-[group('app')]
-dev: css
+# Start the web app
+server: css
     uv run uvicorn --factory penniless.main:web_app --host 127.0.0.1 --reload --reload-dir src
 
-# Make the sample database again, and start the web app on it. Real data stays as it is
-[group('app')]
+# Start the web app with sample data
 sample *args: css
     uv run python tests/sample_data.py
     uv run uvicorn --factory sample_data:sample_app --app-dir tests --host 127.0.0.1 --reload --reload-dir src "$@"
 
-# Format the code, the templates and the just files
-[group('dev')]
+# Format the code
 format:
     uv run ruff format
     @# djlint exits with 1 when it changes a file, so check the result
     uv run djlint --reformat --quiet {{ web_dir }}/templates || uv run djlint --check --quiet {{ web_dir }}/templates
     for file in justfile just/*.just; do just --fmt --quiet --justfile "$file" || exit 1; done
 
-# Build the package in dist/, with the stylesheet that git ignores
-[group('release')]
+# Build the package
 build: css
     uv build
 
