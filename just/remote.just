@@ -16,14 +16,14 @@ secrets := '/etc/credstore.encrypted'
 _default:
     @just --list remote --unsorted
 
-# Save the user and the host of the Pi. The host is also the domain of the app
+# Save the user and the address of the remote host. The address is also the domain of the app
 [arg('host', pattern='[\w.-]+')]
 [arg('user', pattern='[\w.-]+')]
 configure user host:
     @others=$(grep -sv '^PENNILESS_REMOTE_' ../.env); { [ -z "$others" ] || printf '%s\n' "$others"; printf 'PENNILESS_REMOTE_USER=%s\nPENNILESS_REMOTE_HOST=%s\n' {{ quote(user) }} {{ quote(host) }}; } > ../.env
     @echo {{ quote('Stored ' + user + '@' + host) }}
 
-# Check the saved user and host, and the SSH connection. It changes nothing on the Pi
+# Check the saved user and address, and the SSH connection. It changes nothing on the remote host
 [no-exit-message]
 check:
     @[ -n {{ quote(remote_user) }} ] || just remote _fail 'No user: just remote configure USER HOST'
@@ -31,10 +31,10 @@ check:
     @error=$(ssh -o ConnectTimeout=10 {{ quote(ssh_address) }} true 2>&1) || just remote _fail {{ quote('No SSH connection to ' + ssh_address + ': ') }}"$(printf %s "$error" | tr -d '\r' | tail -n 1)"
     @just remote _ok {{ quote('Connected to ' + ssh_address) }}
 
-# Prepare the Pi, deploy the app, serve it with HTTPS, and turn on the backups. It needs the secret godaddy
+# Prepare the remote host, deploy the app, serve it with HTTPS, and turn on the backups. It needs the secret godaddy
 install: check _build-app _build-caddy (_playbook 'install.yml')
 
-# Update only the app. The Pi must be installed
+# Update only the app. The remote host must be installed
 deploy: check _build-app (_playbook 'deploy.yml')
 
 # Make the private key that opens the backups
@@ -63,7 +63,7 @@ logs service='web': (_ssh 'sudo journalctl --no-pager --lines 50 --unit penniles
 _ssh command: check
     @ssh -t {{ quote(ssh_address) }} {{ quote(command) }}
 
-# Ask for a secret on the Pi, and let systemd encrypt it there. An empty answer changes nothing
+# Ask for a secret on the remote host, and let systemd encrypt it there. An empty answer changes nothing
 _store name ask: (_ssh 'sudo bash -c ' + quote('mkdir -p -m 700 ' + secrets + ' && s=$(' + ask + ') && [ -n "$s" ] && printf %s "$s" | systemd-creds encrypt --name=' + name + ' - ' + secrets + '/' + name + ' && echo Stored ' + name))
 
 # Run a backup command with the Google login, which only systemd can decrypt

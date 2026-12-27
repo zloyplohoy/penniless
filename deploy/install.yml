@@ -1,4 +1,4 @@
-- name: Prepare the Pi for the app
+- name: Prepare the remote host for the app
   hosts: all
   become: true
   gather_facts: false

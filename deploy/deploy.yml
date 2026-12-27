@@ -8,7 +8,7 @@
         path: /usr/local/bin/uv
       register: uv
 
-    - name: Stop if the Pi is not installed
+    - name: Stop if the remote host is not installed
       ansible.builtin.assert:
         that: uv.stat.exists
         fail_msg: "First use: just remote install"
