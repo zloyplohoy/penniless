@@ -30,10 +30,6 @@ sample-server: css
     uv run python tests/sample_data.py
     PENNILESS_DATABASE=sandbox/sample.sqlite uv run penniless server --reload
 
-# Build the package
-build: css
-    uv build
-
 [no-exit-message]
 [private]
 [script('sh')]
