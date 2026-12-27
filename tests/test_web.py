@@ -10,6 +10,7 @@ from decimal import Decimal
 from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
+from pkgutil import resolve_name
 
 import pytest
 import uvicorn
@@ -1055,6 +1056,40 @@ def test_server_command_serves_the_database_only_on_this_computer(
     run_command("server", "--port", "8123")
 
     assert served == [(5, "127.0.0.1", 8000), (5, "127.0.0.1", 8123)]
+
+
+@pytest.mark.usefixtures("set_clock")
+def test_server_command_can_reload_the_code(
+    monkeypatch: pytest.MonkeyPatch, run_command: Callable[..., str]
+) -> None:
+    """The new process gets the app on the same database, and watches the package."""
+    # The command changes this variable. The fixture restores it after the test
+    monkeypatch.setenv("PENNILESS_DATABASE", "other.sqlite")
+    run_command("account", "add", "revolut", "--type", "revolut")
+    run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
+    served: list[tuple[int, dict[str, object]]] = []
+
+    def serve(app: str, **options: object) -> None:
+        client = TestClient(resolve_name(app)())
+        served.append((len(_Page(client.get("/").text).rows), options))
+
+    monkeypatch.setattr(uvicorn, "run", serve)
+
+    run_command("server", "--port", "8123", "--reload")
+
+    package = str(Path(penniless.main.__file__).parent)
+    assert served == [
+        (
+            5,
+            {
+                "factory": True,
+                "host": "127.0.0.1",
+                "port": 8123,
+                "reload": True,
+                "reload_dirs": [package],
+            },
+        )
+    ]
 
 
 def _redirected_to(response: Response) -> str:

@@ -112,7 +112,7 @@ def main(
     args = cli.parse(argv)
     database_path = database_path or _database_path()
     if args.command == "server":
-        return _run_server(args.port, database_path)
+        return _run_server(args.port, database_path, reload=args.reload)
     if args.command.startswith("backup "):
         return _run_backup(args, database_path)
 
@@ -126,10 +126,25 @@ def main(
         )
 
 
-def _run_server(port: int, database_path: Path) -> int:
+def _run_server(port: int, database_path: Path, *, reload: bool) -> int:
     import uvicorn
 
-    uvicorn.run(web_app(database_path=database_path), host="127.0.0.1", port=port)
+    host = "127.0.0.1"
+    if not reload:
+        uvicorn.run(web_app(database_path=database_path), host=host, port=port)
+        return 0
+
+    # Each reload builds the app in a new process, which gets only the name of
+    # web_app and the environment
+    os.environ["PENNILESS_DATABASE"] = str(database_path)
+    uvicorn.run(
+        "penniless.main:web_app",
+        factory=True,
+        host=host,
+        port=port,
+        reload=True,
+        reload_dirs=[str(Path(__file__).parent)],
+    )
     return 0
 
 
@@ -161,16 +176,16 @@ def web_app(
 ) -> FastAPI:
     """Build the web app, once for each start of the web server.
 
-    The server command calls this. `just server` gives its name to uvicorn, which can
-    then load the code again after a change.
+    The server command calls this. With --reload it gives the name of this function to
+    uvicorn, which can then load the code again after a change.
 
     Each request opens the database and closes it, as each command does.
 
     Args:
         database_path: The database file, as for main. Tests give a temporary
             file. The web server gives none.
-        today: Gives the date of today. The sample database has fixed dates, so
-            its app gets a fixed date. If it is None, the clock gives the date.
+        today: Gives the date of today. Tests give a fixed date. If it is None,
+            the clock gives the date.
 
     Returns:
         The web app.
