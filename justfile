@@ -8,8 +8,6 @@ set dotenv-load
 default:
     @just --list --unsorted
 
-alias p := cli
-
 # Manage the app on the Raspberry Pi
 mod remote 'just/remote.just'
 
