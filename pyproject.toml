@@ -28,7 +28,7 @@ deploy = [
 ]
 dev = [
     "coverage>=7.18.0",
-    "djlint>=1.54.9",
+    "djlint>=1.54.20",
     "httpx2>=2.18.1",
     "import-linter>=2.18",
     "pyrage-stubs>=1.4.0",
