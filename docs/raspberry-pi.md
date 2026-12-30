@@ -277,7 +277,7 @@ the data on the Pi.
 `deploy/deploy.yml` and `deploy/units/penniless-web.service`. It deploys the app too, so it is always a safe choice.
 
 **New files from your bank:** open your address and choose **Add an export**. It adds an export only to a registered
-account, and the Pi has no command yet that registers one.
+account, and the Pi has no command yet that registers one. To delete a wrong export, choose **Exports**.
 
 **Every 3 months,** do step 4.15 again.
 
