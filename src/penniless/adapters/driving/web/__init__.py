@@ -38,6 +38,7 @@ from penniless.services.ingest_service import (
     StoredExportError,
     SuggestedPeriod,
     UnknownAccountError,
+    UnknownExportError,
 )
 from penniless.services.invalid_input import InvalidInputError
 from penniless.services.merchant_service import (
@@ -126,12 +127,12 @@ class Services(Protocol):
 
     @property
     def ingest_service(self) -> IngestService:
-        """Ingests the exports."""
+        """Ingests and removes the exports."""
         ...
 
     @property
     def transaction_repository(self) -> TransactionRepository:
-        """Lists the registered accounts."""
+        """Lists the registered accounts and the exports."""
         ...
 
     @property
@@ -192,6 +193,31 @@ def _pages(
                 "next_month": next_month,
             },
         )
+
+    @pages.get("/exports")
+    def exports(request: Request) -> HTMLResponse:
+        with open_services() as services:
+            return _exports_page(request, services)
+
+    @pages.post("/exports/delete")
+    def delete_export(request: Request, sha256: Annotated[str, Form()]) -> Response:
+        with open_services() as services:
+            try:
+                services.ingest_service.remove_export(sha256)
+            except UnknownExportError:
+                error, status_code = "the export is not stored any more", 404
+            except StoredExportError as err:
+                error, status_code = str(err), 500
+            except StorageError as err:
+                error, status_code = str(err), 503
+            else:
+                return _see_other(request.url_for("exports"))
+            return _exports_page(
+                request,
+                services,
+                error=f"Failed to delete the export: {error}",
+                status_code=status_code,
+            )
 
     @pages.get("/exports/add")
     def add_export_form(request: Request) -> HTMLResponse:
@@ -510,6 +536,21 @@ def _see_other(url: URL) -> RedirectResponse:
     # Status 303 makes the browser get the page, so that a reload does not send
     # the form again.
     return RedirectResponse(_relative(url), status_code=303)
+
+
+def _exports_page(
+    request: Request,
+    services: Services,
+    *,
+    error: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    return _templates.TemplateResponse(
+        request,
+        "exports.html",
+        {"exports": services.transaction_repository.list_exports(), "error": error},
+        status_code=status_code,
+    )
 
 
 def _categories_page(

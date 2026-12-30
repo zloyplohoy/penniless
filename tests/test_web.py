@@ -430,6 +430,7 @@ def test_home_page_without_transactions_tells_how_to_add_them(
         ("/", "Penniless"),
         ("/merchants", "Merchants"),
         ("/categories", "Categories"),
+        ("/exports", "Exports"),
         ("/exports/add", "Add an export"),
         ("/exports/add", "Add an export"),
     ]
@@ -941,9 +942,7 @@ def test_add_export_with_a_stored_export_that_cannot_be_read_stores_nothing(
     """A fault of the app gives status 500, and the page names the stored export."""
     run_command("account", "add", "revolut", "--type", "revolut")
     run_command("export", "add", str(REVOLUT_EXPORT), "--account", "revolut", *OCTOBER)
-    with sqlite3.connect(tmp_path / "penniless.sqlite") as connection:
-        connection.execute("UPDATE exports SET content = x'00'")
-    connection.close()
+    _break_stored_export(tmp_path / "penniless.sqlite", "revolut-export.csv")
     before = _stored(run_command)
 
     response = _upload(client, "revolut", REVOLUT_EXPORT_OVERLAP)
@@ -988,6 +987,156 @@ def test_add_export_while_the_database_is_locked_stores_nothing(
         )
     ]
     assert page.options[1] == ("revolut (revolut)", "revolut", True)
+    assert _stored(run_command) == before
+
+
+def _break_stored_export(database: Path, name: str) -> None:
+    """Give the stored export bytes that no export reader can read."""
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE exports SET content = x'00' WHERE name = ?", (name,))
+    connection.close()
+
+
+def test_exports_page_shows_each_export(
+    ledger_client: TestClient, tmp_path: Path
+) -> None:
+    """The order is the same as in export list. An old export has no period."""
+    with sqlite3.connect(tmp_path / "penniless.sqlite") as connection:
+        connection.execute(
+            "UPDATE exports SET first_day = NULL, last_day = NULL"
+            " WHERE name = 'card.xlsx'"
+        )
+    connection.close()
+
+    response = ledger_client.get("/exports")
+
+    page = _Page(response.text)
+    ingested_at = "2026-10-15 12:00:00+00:00"
+    assert response.status_code == 200
+    assert page.column_names == [
+        "Ingested at",
+        "Account",
+        "From",
+        "To",
+        "Name",
+        "Delete",
+    ]
+    assert page.rows == [
+        (
+            *(ingested_at, "revolut", "2026-10-01", "2026-10-31"),
+            *("revolut-export.csv", "Delete"),
+        ),
+        (ingested_at, "seb-credit", "", "", "card.xlsx", "Delete"),
+    ]
+    assert page.alerts == []
+
+
+def test_exports_page_without_exports_tells_that_there_are_none(
+    client: TestClient,
+) -> None:
+    """There is nothing to delete."""
+    page = _get(client, "/exports")
+
+    assert page.column_names == []
+    assert page.forms == []
+    assert "There are no exports yet." in page.text
+
+
+def test_delete_export_deletes_the_transactions_that_only_it_gave(
+    client: TestClient, run_command: Callable[..., str]
+) -> None:
+    """The result is the same as if the export was never ingested.
+
+    The two exports overlap. The browser asks before it sends the form.
+    """
+    run_command("account", "add", "revolut", "--type", "revolut")
+    _upload(client, "revolut", REVOLUT_EXPORT)
+    before = _stored(run_command)
+    _upload(client, "revolut", REVOLUT_EXPORT_OVERLAP)
+    assert _stored(run_command) != before
+    page = _get(client, "/exports")
+    button = "Delete the export revolut-export-overlap.csv from revolut"
+
+    response = _submit(client, page, button)
+
+    assert _form(page, button).confirm == (
+        "Delete the export revolut-export-overlap.csv from revolut? This deletes the"
+        " stored file and the transactions that only this export gave."
+    )
+    assert _redirected_to(response) == "/exports"
+    assert [row[4] for row in _Page(response.text).rows] == ["revolut-export.csv"]
+    assert _stored(run_command) == before
+
+
+def test_delete_of_a_deleted_export_tells_that_it_is_gone(
+    ledger_client: TestClient,
+) -> None:
+    """A page that is older than the change still has the export."""
+    page = _get(ledger_client, "/exports")
+    button = "Delete the export card.xlsx from seb-credit"
+    _submit(ledger_client, page, button)
+
+    response = _submit(ledger_client, page, button)
+
+    failed = _Page(response.text)
+    assert response.status_code == 404
+    assert failed.alerts == [
+        "Failed to delete the export: the export is not stored any more"
+    ]
+    assert [row[4] for row in failed.rows] == ["revolut-export.csv"]
+
+
+def test_delete_export_when_another_export_cannot_be_read_deletes_nothing(
+    ledger_client: TestClient, run_command: Callable[..., str], tmp_path: Path
+) -> None:
+    """The page names the export that is bad, and the owner can delete that one."""
+    _break_stored_export(tmp_path / "penniless.sqlite", "revolut-export.csv")
+    before = _stored(run_command)
+    page = _get(ledger_client, "/exports")
+
+    response = _submit(
+        ledger_client, page, "Delete the export card.xlsx from seb-credit"
+    )
+
+    (alert,) = _Page(response.text).alerts
+    assert response.status_code == 500
+    assert alert.startswith(
+        "Failed to delete the export: cannot read the stored export"
+        " 'revolut-export.csv': revolut: "
+    )
+    assert _stored(run_command) == before
+
+    response = _submit(
+        ledger_client, page, "Delete the export revolut-export.csv from revolut"
+    )
+    assert [row[4] for row in _Page(response.text).rows] == ["card.xlsx"]
+
+
+def test_delete_export_while_the_database_is_locked_deletes_nothing(
+    ledger_client: TestClient,
+    run_command: Callable[..., str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner can try again later, so the status is 503."""
+    before = _stored(run_command)
+    page = _get(ledger_client, "/exports")
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+    other = sqlite3.connect(tmp_path / "penniless.sqlite", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+
+    response = _submit(
+        ledger_client, page, "Delete the export card.xlsx from seb-credit"
+    )
+
+    other.execute("ROLLBACK")
+    other.close()
+    failed = _Page(response.text)
+    assert response.status_code == 503
+    assert failed.alerts == [
+        "Failed to delete the export: cannot change the exports: database is locked"
+    ]
+    assert failed.rows == page.rows
     assert _stored(run_command) == before
 
 
